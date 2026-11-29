@@ -147,3 +147,11 @@ Desktop.ini
 # -----------------------------------------------------------------------------
 *.png
 !Kitty Vs Everything/assets/*.png
+
+# -----------------------------------------------------------------------------
+# Home-lab / infra notes (NEVER commit - home lab details, not game code)
+# -----------------------------------------------------------------------------
+INFRA-NOTES.md
+NETWORK-MAP.md
+fix_persistence.py
+monitor-backup/
