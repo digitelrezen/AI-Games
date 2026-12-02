@@ -1,7 +1,7 @@
 # Cats of Purfection Double Felix 3D — Architecture Log
 
 > Living document. Update this log with every significant change.
-> Last updated: 2026-12-02 (4) — **Task 2 done: movement system** — velocity-based grounded controller (bunny hop with preserved air velocity, jump buffer 0.15 s + coyote 0.1 s, contextual Ctrl: slide while running / crouch otherwise, hold OR toggle per binding) on a new data-driven `Keybinds` module. Headless-verified: walk 5.5 / sprint 9.0 / crouch 2.75 m/s, slide boost 9→13.5 decaying linearly, 3-hop chain at constant 9.0 in the air, buffered jump fires on landing. Earlier: roadmap v2 (gore task 4, portals in task 8) (§13/§15); no-screenshot policy removed; v8 fixes. **Step 1: project init, test arena, FPS controller, build validation.**
+> Last updated: 2026-12-02 (5) — **Roadmap v3** — user's scope additions folded in as tasks 3, 8 (leveling/history), 9 (chat), 10 (home/starting area) and 11 (mail/vault/vendors); task 14 = spin-up-a-server with friends connecting; new structural decisions 9–11 (§15). Task 2 (movement) done the same day: `Keybinds` data module + velocity-based grounded controller (bunny hop / jump buffer / coyote / contextual Ctrl slide+crouch), headless-verified. Earlier: roadmap v2 (gore task 5, portals in task 10); v1 (§13/§15); no-screenshot policy removed; v8 fixes. **Step 1: project init, test arena, FPS controller, build validation.**
 
 ---
 
@@ -173,11 +173,14 @@ land in step 3.
 
 - `LanHooks` (`admin/LanHooks.ts`): status machine
   (`disconnected/connecting/hosting/joined`), peer list, `maxPlayers = 6`.
-- Plan: **host-authoritative WebSocket relay** (no dedicated server) —
-  host simulates, clients send inputs, receive state snapshots; client-side
-  interpolation + prediction. Vite `host: true` already exposes dev/preview
-  on the LAN.
-- Step 4: relay implementation + input/state protocol.
+- **Roadmap v3 shape** (goal 18): a player **spins up a server**, friends /
+  LAN people connect and play. Server model is the open question —
+  browser-host relay (KVE-style) vs a small **Node ws server**; leaning the
+  Node server because mail / vault / accounts / history must persist to
+  disk and survive the host's browser. Decided in task 14's protocol
+  design (host-authoritative either way: host simulates, clients send
+  inputs, receive state snapshots; client-side interpolation + prediction).
+- `Vite host: true` already exposes dev/preview on the LAN.
 
 ## 11. Admin / Developer Tools
 
@@ -217,15 +220,28 @@ on earlier items, so later shape is always known.
 |---|------|----------------|
 | 1 | **Bank the foundation batch.** The 2026-12-02 batch is on disk uncommitted (`systems/` stats/settings/inventory/pipeline/registry, `audio/` SFX synth + MP3 player, `GameFlow`, `LootDrop`, edits to `EntityBase`/`EventBus`/`GameConfig`/`LootTable`/`tsconfig`). Make it compile, build green, commit. No behavior change — `Game.ts` doesn't reference it yet. | Clean tree before new work |
 | 2 | ~~**Movement system.**~~ **DONE 2026-12-02.** Velocity-based grounded controller: bunny hop (air velocity preserved, `airAcceleration` 0), custom jumps (jump buffer 0.15 s + coyote 0.1 s), contextual Ctrl (slide while running / crouch otherwise) with **hold OR toggle per binding** in the new `Keybinds` module. Verified headless (see header note). | Most load-bearing system; bots, PvP and all polish ride on it |
-| 3 | **Actor model + bots.** Player and bots are the same `Actor` (team, health, score, visible `CatAvatar`, respawn rules) + simple AI movement; the actor root owns a **segmented body** (head/torso/arms/legs) ready for task 4. | The "see it in the world" test bed |
-| 4 | **Destructible bodies + gore.** Segmented bodies: heavy hits **detach arms/legs/heads** (segments fly off as free bodies), death → ragdoll + organ chunks + blood spray + growing blood pools (§7). Shared by enemies, actors and later bosses. Physics approach (Babylon built-in vs homebrew impulse chunks) decided at task start. | The user's favorite spectacle — PvP deaths must look right before the modes task |
-| 5 | **PvP modes.** Mode manager + **TDM → CTF → Team Point Control** as separate rules modules with scoreboards; bots fill teams; kills use the destructible body. | User-requested test vehicle for movement/gore "in action" |
-| 6 | **Robust dev admin panel.** Replaces `DevConsole`: action registry (systems self-register commands), sections, live readouts, headless `__cop.run()` bridge. | Dev tool for everything above and below |
-| 7 | **PvE loop.** Finish the foundation batch: `EnemyBase` damage events, `GruntEnemy` + spawner, player HP/lives model, damage pipeline wired into `Game`, grunt deaths run the destructible body, loot drops → inventory. | The MAIN game's core loop (PvE is the focus) |
-| 8 | **Open world + portals + map importer.** Persistent hub world with **portal entities** → zones/dungeons; zone manager (load/unload, position continuity); all maps as DATA (bounds, colliders, spawns, objectives, portals, loot tables) + generic builder + sample importer; convert `TestArena` to data. | "Lots of maps, easy way to add them" + the portal structure the world needs |
-| 9 | **Abilities (real).** `AbilityBase` implementation: CatPounce, ClawDash, FelineAgility, ... on the keybind system. | "There should already be an abilities module" |
-| 10 | **Audio pass.** MP3 auto-discovery from `src/assets/audio/`, SFX tuning, music volume/ducking. | Soundtrack is MP3 |
-| 11 | **LAN 6p.** Protocol design FIRST (host-authoritative relay, `KVE`'s ws relay as reference) — **including host-authoritative zone membership/transitions** — then implementation + net HUD. | Riskiest item — last |
+| 3 | **Player profile & creation screen.** `PlayerProfile` (name, class, level/XP, lifetime history, vault refs, mail refs) + **creation screen UI**: name input, **class picker with preview**, start-run flow; solo persistence = localStorage, host persistence = server-side (task 14) behind the same interface. **Classes are data** — stat/ability presets in `GameConfig`, never code branches. | Everything after this (actors, PvP, server) needs player identity first |
+| 4 | **Actor model + bots.** Player and bots are the same `Actor` (profile ref, team, health, score, visible `CatAvatar`, respawn rules) + simple AI movement; the actor root owns a **segmented body** (head/torso/arms/legs) ready for task 5. | The "see it in the world" test bed |
+| 5 | **Destructible bodies + gore.** Segmented bodies: heavy hits **detach arms/legs/heads** (segments fly off as free bodies), death → ragdoll + organ chunks + blood spray + growing blood pools (§7). Shared by enemies, actors and later bosses. Physics approach (Babylon built-in vs homebrew impulse chunks) decided at task start. | The user's favorite spectacle — PvP deaths must look right before the modes task |
+| 6 | **PvP modes.** Mode manager + **TDM → CTF → Team Point Control** as separate rules modules with scoreboards; bots fill teams (each bot = an actor with a class profile); kills use the destructible body. | User-requested test vehicle for movement/gore "in action" |
+| 7 | **Robust dev admin panel.** Replaces `DevConsole`: action registry (systems self-register commands), sections, live readouts, headless `__cop.run()` bridge. | Dev tool for everything above and below |
+| 8 | **PvE loop + leveling & history.** Finish the foundation batch wiring: `GruntEnemy` + spawner, player HP/lives model, damage pipeline into `Game`, grunt deaths run the destructible body, loot drops → inventory. **Plus `LevelSystem`**: XP from kills/loot/completes, XP curve + level-up rewards in `GameConfig`; per-run `StatsSystem` rolls up into the profile's lifetime history. | The MAIN game's core loop — leveling hooks straight into it |
+| 9 | **Chat system.** `ChatSystem`: message records on the EventBus (who/what/channel), GUI chat panel (recent lines + input line via keybinds), local echo for solo; **wire protocol lands with task 14** (chat rides the same connection). | "should have a chat system" — cheap to build early, protocol deferred |
+| 10 | **Open world + home/starting area.** Persistent **home = starting area**: the hub zone is the player's home (portal structure, §7/decision 7) with **mail, vault and vendor stations placed in its map data**; zone manager (load/unload, position continuity); all maps as DATA + generic builder + sample importer; convert `TestArena` to data. | "starting area" + "lots of maps, easy way to add them" |
+| 11 | **Player services: mail, bank/vault, vendors.** **Mail** — missed/overflow/death-dropped loot routes to a per-player mailbox, claimed at home; **vault** — deposit/withdraw, persistent per profile; **vendors** — NPC stations with `LootTable`-driven stock (buy/sell); **world consumables** — a consumable item type with on-pickup effects (health/ammo/buffs) spawable from map data. Solo = localStorage persistence; LAN = host-side storage (task 14) behind the same interfaces. | "missed loot goes to mail", "bank/vault/home", "vendors, consumables" |
+| 12 | **Abilities (real).** `AbilityBase` implementation: CatPounce, ClawDash, FelineAgility, ... on the keybind system; classes own their ability sets (task 3 data). | "There should already be an abilities module" |
+| 13 | **Audio pass.** MP3 auto-discovery from `src/assets/audio/`, SFX tuning, music volume/ducking. | Soundtrack is MP3 |
+| 14 | **Spin up a server — friends connect.** The user's words: a player spins up a server, LAN friends connect and play (max 6). **Protocol design FIRST**: host-authoritative, `KVE`'s ws relay as reference — includes zone transitions, chat, mail/vault/account persistence, class/profile sync. Server model open at v3 (browser-host vs small Node ws server); leaning Node ws server since mail/vault/history must outlive a browser tab. | The riskiest item — last; every system above gets its network face here |
+
+**Roadmap v3** — 2026-12-02: the user's expansion ("something epic"):
+**chat**, **mail** (missed loot → mailbox), **bank/vault/home**, **vendors
++ world consumables**, **player creation screen** (name/account + class),
+**starting area**, **leveling + player history**, and **spin up a server
+with friends connecting**. Folded in as tasks 3, 8 (leveling/history), 9
+(chat), 10 (home/starting area) and 11 (player services); the LAN task
+becomes the real server story (task 14). Open question at v3: server
+model — browser-host (KVE-style) vs small Node ws server (better for
+persistent mail/vault/accounts); defaulting to the Node ws server.
 
 **History:** Step 1 (done 2026-09, Cline): project init, rules, test arena,
 FPS controller, visible cat avatar + pistol viewmodel, build validation.
@@ -234,7 +250,9 @@ HUD lives top-left (§14.2), avatar grounded + facing (§14.3/14.4);
 no-screenshot policy removed. 2026-12-02 (2): roadmap v1 — one task at a
 time. 2026-12-02 (3): roadmap v2 — destructible/gore bodies became their own
 task (4) and open-world portals folded into the map task (8); old step
-2/3/4 items map to tasks 4, 7 and 11.
+2/3/4 items map to tasks 4, 7 and 11. 2026-12-02 (4): task 2 done (movement
+system — Keybinds + grounded controller, headless-verified). 2026-12-02 (5):
+roadmap v3 (scope additions above; decisions 9–11).
 
 ## 14. Babylon v8 Pitfalls (learned the hard way — 2026-12-02 headless audit)
 
@@ -287,6 +305,24 @@ additions land here the moment they're stated):
 9. **MP3 soundtrack.**
 10. **Backbone first** — all systems in place before content/design/polish
     ("before we really go ham").
+11. **Chat system** ("the game should have a chat system").
+12. **Mail system** — missed loot goes to the player's mailbox ("if you
+    miss certain loot it will go to the players mail box").
+13. **Player bank/vault/home** — a persistent player space ("players
+    bank/vault/home something").
+14. **Vendors + world consumables** — inventory with consumables and items
+    to pick up in the world ("maybe vendors"; "we are going to try and
+    build something epic").
+15. **Player creation screen** — name/account + picking what to play as,
+    **class** ("player creation screen.. for their name / account and
+    picking what they want to play as. class and so on").
+16. **Leveling system + player history stats** ("leveling system and
+    player history stats").
+17. **Starting area** ("we will making a starting area and so on") — home
+    doubles as it (goal 13, decision 10).
+18. **Spin up a server** — a player runs the server, friends/LAN people
+    connect and play ("the person should be able to spin of a server.. and
+    then have their friends or local lan people connect and play").
 
 **Structural decisions — lock these in early, retrofitting is expensive:**
 
@@ -318,8 +354,25 @@ additions land here the moment they're stated):
    transitions are host-authoritative.
 8. (standing discipline) cross-module comms only via `EventBus` +
    canonical names; tuning numbers only in `GameConfig`.
+9. **The player profile is THE persistence unit.** Name, class, level/XP,
+   lifetime history, vault contents and mailbox all live in ONE profile
+   record; an actor holds only a session reference to it. Solo =
+   localStorage store; LAN = host-side store — behind the SAME
+   profile-storage interface, so the swap is mechanical (task 14).
+   Never scatter player-owned state across systems.
+10. **Home IS the starting area.** The hub zone is the player's home:
+    mail terminal, vault and vendor stations live in its map data
+    (extends decisions 4 + 7). Every run starts at home; the portal world
+    radiates out from it. No separate "lobby" concept.
+11. **Player services are data + UI, not engine.** Mail/vault/vendors/
+    consumables are profile records, `GameConfig`/`LootTable` data (vendor
+    stock = loot tables; consumables = an item type with an on-pickup
+    effect; XP curve = config) plus GUI screens over the EventBus. Nothing
+    in them touches the renderer beyond ordinary entities.
 
 **Safe to placeholder for now:** per-segment animation polish (the
 destruction itself is the show), real cat animation rig (GLTF later),
 actual SFX/music files (user drops MP3s into `src/assets/audio/`),
-specific enemy/loot content, panel styling.
+specific enemy/loot content, panel styling, class roster beyond the first
+presets (names/flavor are the user's to set), and the full server protocol
+(task 14 designs it before implementing).
