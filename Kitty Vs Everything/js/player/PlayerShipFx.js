@@ -1,5 +1,5 @@
 // Filename: PlayerShipFx.js
-// Kitty Vs Everything — v3.79.0
+// Kitty Vs Everything — v3.80.0
 // Shared cat-ship art FX: front-paw weapon pods, back-paw thruster pods,
 // muzzle flashes. Used by both the main hull (PlayerShipArt) and the
 // docked minis (PlayerMiniArt).
@@ -37,7 +37,16 @@
 //         Math.sin energy pulse that breathes the core line width 1.5→3px
 //         and swells the stroke alpha, and a cyan/blue canvas shadow glow
 //         (shadowBlur / shadowColor) so the tether pops against deep space.
-export const VERSION = 'v3.79.0';
+// v3.80.0 (v4.33.2): TRUE GATLING RING for the vulkan hardpoint — the v3.44.0
+//         in-plane pivot still read as a windmill (two barrel LINES swinging
+//         in the screen plane). drawVulkanBarrels now draws the M61-style
+//         SIX-barrel cluster rotating around the FORWARD axis: every barrel
+//         stays parallel to the nose while its ring position sweeps
+//         (top-down projection with foreshortened depth axis + painter's
+//         order so barrels pass in front of / behind each other; hexagonal
+//         rest pose). Bullets/flashes still spawn at the paw-center tip
+//         (PlayerHardpoints) — the cluster is centered on the paw.
+export const VERSION = 'v3.80.0';
 import { TAU } from '../core/utils.js';
 import { hexA } from '../core/utils.js';
 import { SHIP_GEOMETRY, WEAPONS } from '../core/config.js';
@@ -149,33 +158,64 @@ export function drawWeaponPaw(ctx, px, py, c, a, flash, weaponColor, anim = {}) 
   }
 }
 
-// ─── v3.46.0: VULKAN — twin rotating Gatling barrels ───
+// ─── v4.33.2: VULKAN — true Gatling ring (M61-style six barrels) ───
+// The cluster rotates around the FORWARD axis (the nose direction), not in
+// the screen plane: every barrel STAYS PARALLEL to the nose while its
+// position sweeps the ring. The old twin-barrel art swung the two barrel
+// LINES around the assembly center — a clock-hand / windmill look in top-
+// down view. Here the ring lies in the plane perpendicular to the nose:
+//   x_i = R·cos(θ),  z_i = R·sin(θ),  θ = spin + i·(TAU/6)
+// Top-down orthographic projection with a slight camera tilt: the ring's
+// depth axis (ship "up") is foreshortened by K — z+ (near the camera,
+// which sits ABOVE the ship) projects toward the nose (-Y on screen), z−
+// toward the tail. Because base and tip share the same z-offset each
+// barrel projects to a straight line parallel to the nose axis. Painter's
+// order (sorted by z, far → near) swaps barrels in front of / behind
+// each other as the ring rotates. Rest pose (spin = 0) is a hexagon.
+function mixHex(a, b, t) {
+  const c = [1, 3, 5].map(i =>
+    Math.round(parseInt(a.slice(i, i + 2), 16) +
+      (parseInt(b.slice(i, i + 2), 16) - parseInt(a.slice(i, i + 2), 16)) * t));
+  return '#' + c.map(v => v.toString(16).padStart(2, '0')).join('');
+}
 function drawVulkanBarrels(ctx, px, py, BL, spin) {
-  const SP = 2.4;   // half-spacing between the twin barrels
-  const BW = 3.5;   // barrel stroke width
-  // v3.44.0: PIVOT FIX — anchor the spin at the CENTER of the barrel assembly
-  // (midpoint of the drawn barrels, local y = -(BL + 1.5)/2) instead of the
-  // paw center, so the barrels spin locally in place like a multi-barrel
-  // Gatling. Rest pose (spin = 0) is unchanged: (±SP, -1.5) → (±SP, -BL).
-  const BL_HALF = (BL + 1.5) / 2;
-  const cs = Math.cos(spin), sn = Math.sin(spin);
-  const rx = (lx, ly) => px + lx * cs - (ly + BL_HALF) * sn;
-  const ry = (lx, ly) => py - BL_HALF + lx * sn + (ly + BL_HALF) * cs;
-  // Barrel bodies (dark metal)
-  ctx.strokeStyle = '#39415c';
-  ctx.lineWidth = BW;
-  ctx.lineCap = 'round';
-  ctx.beginPath(); ctx.moveTo(rx(-SP, -1.5), ry(-SP, -1.5)); ctx.lineTo(rx(-SP, -BL), ry(-SP, -BL)); ctx.stroke();
-  ctx.beginPath(); ctx.moveTo(rx(SP, -1.5), ry(SP, -1.5)); ctx.lineTo(rx(SP, -BL), ry(SP, -BL)); ctx.stroke();
-  // Barrel highlight (lighter core for a 3D metal read)
-  ctx.strokeStyle = '#5a6a8c';
-  ctx.lineWidth = BW * 0.38;
-  ctx.beginPath(); ctx.moveTo(rx(-SP, -2.2), ry(-SP, -2.2)); ctx.lineTo(rx(-SP, -BL + 1.2), ry(-SP, -BL + 1.2)); ctx.stroke();
-  ctx.beginPath(); ctx.moveTo(rx(SP, -2.2), ry(SP, -2.2)); ctx.lineTo(rx(SP, -BL + 1.2), ry(SP, -BL + 1.2)); ctx.stroke();
-  // Muzzle rings (at the barrel tips)
-  ctx.fillStyle = '#9fb0cc';
-  ctx.beginPath(); ctx.arc(rx(-SP, -BL), ry(-SP, -BL), 1.7, 0, TAU); ctx.fill();
-  ctx.beginPath(); ctx.arc(rx(SP, -BL), ry(SP, -BL), 1.7, 0, TAU); ctx.fill();
+  const N = 6;                  // M61 Vulcan: six-barrel cluster
+  const R = BL * 0.24;          // ring radius (scales with barrel length)
+  const K = 0.45;               // foreshorten factor for the ring's depth axis
+  const BW = 2.4;               // barrel stroke width
+  const cx = px, cy = py - 1.5; // ring center (barrel-base plane, local y=-1.5)
+  const ringLen = BL - 1.5;     // barrel base(-1.5) → tip(-BL)
+  // Guide ellipse — the path the barrel bases trace (faint, under the
+  // barrels: it lies in the base plane, so it correctly tucks under each
+  // barrel at its base point).
+  ctx.strokeStyle = hexA('#5a6a8c', 0.30);
+  ctx.lineWidth = 0.7;
+  ctx.beginPath(); ctx.ellipse(cx, cy, R, R * K, 0, 0, TAU); ctx.stroke();
+  // Painter items: the six barrels (far → near; camera above ⇒ z+ nearest)
+  const items = [];
+  for (let i = 0; i < N; i++) {
+    const th = spin + i * TAU / N;
+    items.push({ z: R * Math.sin(th), x: R * Math.cos(th) });
+  }
+  items.sort((a, b) => a.z - b.z);
+  for (const it of items) {
+    const sx = cx + it.x;
+    const sy = cy - it.z * K;    // base & tip share the z-offset ⇒ parallel to the nose
+    const t = 0.5 + it.z / (2 * R); // 0 = far (tail side), 1 = near (nose side)
+    const w = BW * (1 + (t - 0.5) * 0.22); // subtle perspective swell
+    // Barrel body (near reads as brighter metal, far darker)
+    ctx.strokeStyle = mixHex('#2e3549', '#424c6e', t);
+    ctx.lineWidth = w;
+    ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx, sy - ringLen); ctx.stroke();
+    // Barrel highlight (lighter core for a 3D metal read)
+    ctx.strokeStyle = hexA('#8fa0c4', 0.30 + 0.45 * t);
+    ctx.lineWidth = w * 0.38;
+    ctx.beginPath(); ctx.moveTo(sx, sy - 0.7); ctx.lineTo(sx, sy - ringLen + 1.2); ctx.stroke();
+    // Muzzle ring (at the barrel tip)
+    ctx.fillStyle = '#9fb0cc';
+    ctx.beginPath(); ctx.arc(sx, sy - ringLen, 1.1, 0, TAU); ctx.fill();
+  }
 }
 
 // ─── v3.46.0: PLASMA — short blue emitter pods (twin) ───

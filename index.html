@@ -6,7 +6,7 @@
   <!-- Built by build.mjs — single-file standalone build. Rebuild with: node build.mjs -->
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
-  <title>Kitty Vs Everything — v4.33.1</title>
+  <title>Kitty Vs Everything — v4.33.2</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='0.9em' font-size='90'%3E%F0%9F%90%B1%3C/text%3E%3C/svg%3E" />
   <style>
 /* Filename: style.css */
@@ -3850,8 +3850,8 @@ body {
   }
 
   // js/combat/WeaponAnim.js
-  var VULKAN_SPIN_UP = 50;
-  var VULKAN_SPIN_DECAY = 45;
+  var VULKAN_SPIN_UP = 8;
+  var VULKAN_SPIN_DECAY = 16;
   var PLASMA_PULSE_HZ = 9;
   var PLASMA_DECAY = 6;
   function initWeaponAnimState(s) {
@@ -27309,41 +27309,51 @@ body {
       drawMuzzleFlash(ctx, px, py - BL, Math.min(1, flash / 0.07), weaponColor);
     }
   }
+  function mixHex(a, b, t) {
+    const c = [1, 3, 5].map((i) => Math.round(parseInt(a.slice(i, i + 2), 16) + (parseInt(b.slice(i, i + 2), 16) - parseInt(a.slice(i, i + 2), 16)) * t));
+    return "#" + c.map((v) => v.toString(16).padStart(2, "0")).join("");
+  }
   function drawVulkanBarrels(ctx, px, py, BL, spin) {
-    const SP = 2.4;
-    const BW = 3.5;
-    const BL_HALF = (BL + 1.5) / 2;
-    const cs = Math.cos(spin), sn = Math.sin(spin);
-    const rx = (lx, ly) => px + lx * cs - (ly + BL_HALF) * sn;
-    const ry = (lx, ly) => py - BL_HALF + lx * sn + (ly + BL_HALF) * cs;
-    ctx.strokeStyle = "#39415c";
-    ctx.lineWidth = BW;
-    ctx.lineCap = "round";
+    const N = 6;
+    const R = BL * 0.24;
+    const K = 0.45;
+    const BW = 2.4;
+    const cx = px, cy = py - 1.5;
+    const ringLen = BL - 1.5;
+    ctx.strokeStyle = hexA("#5a6a8c", 0.3);
+    ctx.lineWidth = 0.7;
     ctx.beginPath();
-    ctx.moveTo(rx(-SP, -1.5), ry(-SP, -1.5));
-    ctx.lineTo(rx(-SP, -BL), ry(-SP, -BL));
+    ctx.ellipse(cx, cy, R, R * K, 0, 0, TAU2);
     ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(rx(SP, -1.5), ry(SP, -1.5));
-    ctx.lineTo(rx(SP, -BL), ry(SP, -BL));
-    ctx.stroke();
-    ctx.strokeStyle = "#5a6a8c";
-    ctx.lineWidth = BW * 0.38;
-    ctx.beginPath();
-    ctx.moveTo(rx(-SP, -2.2), ry(-SP, -2.2));
-    ctx.lineTo(rx(-SP, -BL + 1.2), ry(-SP, -BL + 1.2));
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(rx(SP, -2.2), ry(SP, -2.2));
-    ctx.lineTo(rx(SP, -BL + 1.2), ry(SP, -BL + 1.2));
-    ctx.stroke();
-    ctx.fillStyle = "#9fb0cc";
-    ctx.beginPath();
-    ctx.arc(rx(-SP, -BL), ry(-SP, -BL), 1.7, 0, TAU2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.arc(rx(SP, -BL), ry(SP, -BL), 1.7, 0, TAU2);
-    ctx.fill();
+    const items = [];
+    for (let i = 0; i < N; i++) {
+      const th = spin + i * TAU2 / N;
+      items.push({ z: R * Math.sin(th), x: R * Math.cos(th) });
+    }
+    items.sort((a, b) => a.z - b.z);
+    for (const it of items) {
+      const sx = cx + it.x;
+      const sy = cy - it.z * K;
+      const t = 0.5 + it.z / (2 * R);
+      const w = BW * (1 + (t - 0.5) * 0.22);
+      ctx.strokeStyle = mixHex("#2e3549", "#424c6e", t);
+      ctx.lineWidth = w;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(sx, sy - ringLen);
+      ctx.stroke();
+      ctx.strokeStyle = hexA("#8fa0c4", 0.3 + 0.45 * t);
+      ctx.lineWidth = w * 0.38;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy - 0.7);
+      ctx.lineTo(sx, sy - ringLen + 1.2);
+      ctx.stroke();
+      ctx.fillStyle = "#9fb0cc";
+      ctx.beginPath();
+      ctx.arc(sx, sy - ringLen, 1.1, 0, TAU2);
+      ctx.fill();
+    }
   }
   function drawPlasmaPods(ctx, px, py, BL, weaponColor) {
     const SP = 3.2;
@@ -36611,7 +36621,7 @@ body {
   };
 
   // js/ui/HUD.js
-  var VERSION = "v4.33.1";
+  var VERSION = "v4.33.2";
   var HUD = class {
     constructor(game2) {
       this.game = game2;
@@ -42604,7 +42614,7 @@ body {
   };
 
   // js/core/Game.js
-  var VERSION3 = "v4.33.1";
+  var VERSION3 = "v4.33.2";
   var Game = class {
     constructor(canvas2) {
       this.canvas = canvas2;
@@ -43102,7 +43112,7 @@ body {
   };
 
   // js/core/main.js
-  var VERSION4 = "v4.33.1";
+  var VERSION4 = "v4.33.2";
   if (/[?#]autopause=off/.test(location.search + location.hash)) {
     document.documentElement.dataset.autopause = "off";
   }

@@ -1,5 +1,5 @@
 // Filename: WeaponAnim.js
-// Kitty Vs Everything — v3.16.0
+// Kitty Vs Everything — v3.17.0
 // Weapon animation state machine — the single owner of the per-weapon
 // visual animation values that the paw-hardpoint + nose-muzzle art reads:
 //   vulkanSpin  — gatling barrel spin (rad, wraps at TAU). Spins up while
@@ -11,11 +11,21 @@
 // Pure logic: no canvas, no DOM. Player.js (main hull) and MiniShip.js
 // (deployed minis) both tick this; docked minis tick with active=false,
 // which decays everything to zero (inert while docked — v3.16.0).
-export const VERSION = 'v3.16.0';
+// v3.17.0 (v4.33.2): VULKAN_SPIN_UP 50 → 8 rad/s + VULKAN_SPIN_DECAY 45 → 16.
+//   The old rates strobed: ~48°/frame at 60 fps vs a 60° pattern period on
+//   the six-barrel ring (aliasing past Nyquist). The ring art itself moved
+//   to PlayerShipFx v3.80.0 (true Gatling rotation about the forward axis).
+export const VERSION = 'v3.17.0';
 import { TAU, WEAPONS } from '../core/config.js';
 
-const VULKAN_SPIN_UP = 50;    // rad/s while the hardpoint is firing
-const VULKAN_SPIN_DECAY = 45; // rad/s spin-down when idle
+// v3.16.0: PER-WEAPON SPIN RATES — vulkan spins up while firing, decays to
+// rest when idle. (v3.17.0 / v4.33.2: the old 50 rad/s spin-up was ~48°/
+// frame at 60 fps — PAST the Nyquist limit of the six-barrel pattern's 60°
+// period, so the ring strobed/aliased instead of spinning. 8 rad/s ≈ 1.3
+// rev/s ≈ 7.6°/frame reads as a smooth, continuous Gatling spin; 16 rad/s
+// decay settles the ring in < 0.5 s.)
+const VULKAN_SPIN_UP = 8;      // rad/s while the hardpoint is firing
+const VULKAN_SPIN_DECAY = 16;  // rad/s spin-down when idle
 const PLASMA_PULSE_HZ = 9;    // idle breathing frequency
 const PLASMA_DECAY = 6;       // per-second decay when the weapon is switched away
 
