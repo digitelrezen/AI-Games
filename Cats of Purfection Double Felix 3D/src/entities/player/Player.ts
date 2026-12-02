@@ -34,9 +34,18 @@ export class Player {
     this.lives = new NineLives();
     this.lives.onLivesChanged = (lives) => this.eventBus.emit(GameEvents.LivesChanged, lives);
 
-    // Visible test avatar standing near spawn, facing the player.
-    this.avatar = new CatAvatar(scene, 'playerAvatar', spawnPoint.clone().add(new Vector3(2.5, 0, 2)), 1.1);
-    this.avatar.root.rotation.y = Math.PI; // face the spawn point
+    // Visible test avatar near spawn, standing on the ground and facing the
+    // player. Root is at ground level (the model's feet are at local y=0 —
+    // anchoring it at eye height made it float 1.7 m off the floor). The
+    // lost-life "ghost" float is a step-2 concern, not the test model's pose.
+    const avatarPos = spawnPoint.clone().add(new Vector3(2.5, -GameConfig.player.eyeHeight, 2));
+    this.avatar = new CatAvatar(scene, 'playerAvatar', avatarPos, 1.1);
+    // Face the spawn point. Babylon v8's rotation.y maps local +Z to
+    // (sin(yaw), 0, cos(yaw)) — the MIRROR of the forward convention the
+    // camera's setTarget uses ((-sin(yaw), cos(yaw))). Do not copy angles
+    // between the two; verify against engine readback (2026-12-02).
+    const toPlayer = spawnPoint.clone().subtract(avatarPos).normalize();
+    this.avatar.root.rotation.y = Math.atan2(toPlayer.x, toPlayer.z);
   }
 
   update(dt: number): void {

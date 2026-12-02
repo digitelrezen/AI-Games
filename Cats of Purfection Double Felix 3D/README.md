@@ -31,11 +31,12 @@ npm run preview    # serve the packaged build → http://localhost:4173
 
 ## Mandatory rules
 
-1. **No-screenshot policy** — the app blocks canvas/screen capture at boot
-   (`src/config/ScreenshotGuard.ts`), and tooling must never take
-   screenshots. Validate via console output + JS evaluation only.
-2. **Build validation** — after every code change, `npm run build` must
+1. **Build validation** — after every code change, `npm run build` must
    pass before testing.
+
+> The former no-screenshot policy was removed 2026-12-02 (environment
+> upgrade): headless validation may use browser screenshots for visual
+> checks, alongside console output + `window.__game` JS evaluation.
 
 ## Current state (Step 1)
 
@@ -48,3 +49,7 @@ npm run preview    # serve the packaged build → http://localhost:4173
 - 9-lives HUD (🐱/💀), dev console, debug overlay, LAN hooks scaffold
 - Gore/blood/destructible-body framework mapped (scaffolds in
   `src/effects/gore/`)
+- **2026-12-02 (v8 audit fixes):** pistol viewmodel now renders in front
+  of the camera (was behind it — invisible), lives HUD anchored top-left
+  (was dead-center), test cat stands on the floor and faces spawn (was
+  floating 1.7 m and facing 51° off), no-screenshot policy removed

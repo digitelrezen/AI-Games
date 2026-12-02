@@ -23,6 +23,11 @@ interface Fx {
  * Test pistol: procedural viewmodel (slide/frame/grip), muzzle flash,
  * raycast hitscan with tracer + impact spark. Proves weapon rendering,
  * firing logic and scene picking all work.
+ *
+ * VIEWMODEL ORIENTATION (Babylon v8, verified 2026-12-02): the camera looks
+ * down its LOCAL +Z axis (left-handed convention). "In front of the camera"
+ * is therefore POSITIVE z. Placing the viewmodel at negative z puts it
+ * behind the camera and it never renders (it was invisible for Step 1).
  */
 export class TestPistol extends WeaponBase {
   private muzzle: TransformNode;
@@ -56,8 +61,8 @@ export class TestPistol extends WeaponBase {
   }
 
   buildViewModel(): void {
-    // bottom-right of the player's view
-    this.root.position.set(0.28, -0.24, -0.55);
+    // bottom-right of the player's view (camera-local; +z = in front)
+    this.root.position.set(0.28, -0.24, 0.55);
 
     const slide = MeshBuilder.CreateBox('pistolSlide', { width: 0.06, height: 0.07, depth: 0.28 }, this.scene);
     slide.material = this.mat('#2b2f36');
@@ -69,7 +74,7 @@ export class TestPistol extends WeaponBase {
     frame.parent = this.root;
 
     const grip = MeshBuilder.CreateBox('pistolGrip', { width: 0.05, height: 0.14, depth: 0.07 }, this.scene);
-    grip.position.set(0, -0.13, 0.1);
+    grip.position.set(0, -0.13, -0.1);
     grip.rotation.x = 0.25;
     grip.material = this.mat('#1d2026');
     grip.parent = this.root;
@@ -79,7 +84,7 @@ export class TestPistol extends WeaponBase {
       m.isPickable = false;
     }
 
-    this.muzzle.position.set(0, 0, -0.16);
+    this.muzzle.position.set(0, 0, 0.16);
     this.muzzle.parent = this.root;
   }
 

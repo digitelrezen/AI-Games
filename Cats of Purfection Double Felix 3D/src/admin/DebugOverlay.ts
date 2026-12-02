@@ -25,6 +25,10 @@ export class DebugOverlay {
     this.text.color = '#7dff7d';
     this.text.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
     this.text.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
+    // v8: text placement is separate from control placement (both default
+    // to center) — anchor the readout to the top-right corner explicitly.
+    this.text.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
+    this.text.textVerticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
     this.text.isPointerBlocker = false;
     this.texture.addControl(this.text);
   }

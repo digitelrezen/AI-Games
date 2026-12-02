@@ -1,7 +1,7 @@
 # Cats of Purfection Double Felix 3D — Architecture Log
 
 > Living document. Update this log with every significant change.
-> Last updated: 2026-09-27 — **Step 1: project init, test arena, FPS controller, build validation.**
+> Last updated: 2026-12-02 — **No-screenshot policy removed** (environment upgrade — validation may now use browser screenshots). **Babylon v8 fixes:** pistol viewmodel moved in front of the camera (was behind it, invisible), HUD lives anchored top-left (v8 default is center), test cat grounded and facing spawn (was floating 1.7 m, facing 51° off). **Step 1: project init, test arena, FPS controller, build validation.**
 
 ---
 
@@ -20,17 +20,16 @@
 
 ## 2. Hard Rules (MANDATORY — never break)
 
-1. **No-screenshot policy.** The application, browser, or environment must
-   **never** take screenshots.
-   - Runtime: `src/config/ScreenshotGuard.ts` blocks `canvas.toDataURL`,
-     `canvas.toBlob`, and `navigator.mediaDevices.getDisplayMedia` at boot.
-   - Tooling: agent/test loops must never invoke screenshot actions.
-     Validation is done via **console output + JS evaluation only**
-     (e.g. `window.__game` inspection, `browser_console_messages`).
-2. **Automated build validation.** After *every* code revision or file
+1. **Automated build validation.** After *every* code revision or file
    update, run `npm run build` (`tsc --noEmit && vite build`). A green build
    is the gate before any testing. Output lands in `dist/` (playable via
    `npm run preview` or any static server).
+
+> **Policy change 2026-12-02:** the former rule 1 (no-screenshot policy) was
+> **removed** after an environment upgrade. `ScreenshotGuard.ts` was deleted
+> and tooling may now take browser screenshots for visual verification.
+> Console output + `window.__game` JS evaluation remain the primary
+> validation means; screenshots complement them.
 
 ---
 
@@ -52,9 +51,7 @@
 
 ```
 src/
-├── main.ts                  # entry: screenshot guard → Game boot
-├── config/
-│   └── ScreenshotGuard.ts   # RULE 1 runtime enforcement
+├── main.ts                  # entry: loaders → Game boot
 ├── game/
 │   ├── Game.ts              # orchestrator: engine, scene, loop, wiring
 │   └── GameConfig.ts        # all tuning constants (speeds, arena, lives)
@@ -108,8 +105,8 @@ tab-switch spikes.
 - Canvas is CSS `100% × 100%` of the window (no fixed resolution).
 - `window resize` → `engine.resize()` resizes the render buffer to the
   canvas client size.
-- Babylon computes camera aspect from the viewport, so 1920×1080,
-  2560×1440, **3440×1440 ultrawide**, etc. all render **without distortion
+- Babylon computes camera aspect from the viewport, so 1920×1080, 2560×1440,
+  **3440×1440 ultrawide**, etc. all render **without distortion
   or stretching**. No letterboxing, no FOV hacks.
 
 ### 5.3 Player & 9 lives
@@ -187,7 +184,8 @@ land in step 3.
 - **DebugOverlay** — top-right: FPS, draw calls, mesh count, player pos,
   lives (4 Hz refresh).
 - **LanHooks** — LAN status surface (see §10).
-- `window.__game` — headless validation handle (never used for screenshots).
+- `window.__game` — headless validation handle (state readback via JS
+  evaluation; screenshots allowed for visual verification).
 
 ## 12. Build & Validation Workflow
 
@@ -199,16 +197,47 @@ npm run preview    # serve the packaged build (port 4173)
 ```
 
 - **Every code change → `npm run build` must pass** before testing.
-- Headless validation (no screenshots): load preview URL, read console
-  messages, evaluate `window.__game` (mesh count, FPS, camera position,
-  render size after resize to 3440×1440).
+- Headless validation: load the preview URL, read console messages,
+  evaluate `window.__game` (mesh count, FPS, camera position, render size
+  after resize to 3440×1440), and capture browser screenshots for visual
+  checks (policy updated 2026-12-02).
 
 ## 13. Roadmap
 
 - **Step 1 (done):** project init, rules, test arena, FPS controller,
   visible cat avatar + pistol viewmodel, build validation.
+- **2026-12-02:** v8 fixes — pistol viewmodel in front of camera (§14.1),
+  HUD lives top-left (§14.2), avatar grounded + facing (§14.3/14.4);
+  no-screenshot policy removed.
 - **Step 2:** enemy base implementation + spawner, blood spray/pool,
   damage pipeline, capsule collision, GLTF cat models via loaders.
 - **Step 3:** bosses + phases, abilities, loot drops, destructible bodies,
   gore decals, PBR materials.
 - **Step 4:** LAN relay (6 players), input/state protocol, net HUD.
+
+## 14. Babylon v8 Pitfalls (learned the hard way — 2026-12-02 headless audit)
+
+1. **The camera looks down its LOCAL +Z axis** (left-handed convention).
+   Anything parented to the camera must use **positive z to be in front**.
+   The pistol viewmodel was at z=-0.55 → behind the camera → never rendered
+   during all of step 1.
+2. **TextBlock text placement moved to `textHorizontalAlignment` /
+   `textVerticalAlignment`** — both default to CENTER/CENTER (the old
+   implicit top-left is gone). The control's own `horizontalAlignment` /
+   `verticalAlignment` only positions the control's BOX, and for a
+   100%×100% control on a fullscreen ADT that is a no-op — setting it
+   alone has no visible effect. The entire HUD (lives, weapon, hint, debug
+   readout) rendered dead-center over the crosshair until every row was
+   anchored with the *text* alignments.
+3. **`rotation.y` mirrors `setTarget`'s forward convention.**
+   `rotation.y = θ` maps local +Z to `(sin θ, 0, cos θ)`, while the camera's
+   `setTarget`/`forward` uses `(-sin yaw, 0, cos yaw)`. Never copy an angle
+   between the two representations; verify against engine readback.
+   (Facing an entity: `rotation.y = Math.atan2(dir.x, dir.z)` where dir
+   points from the entity at the target.)
+4. **Absolute transforms are cached.** `getAbsolutePosition()` after a
+   parent transform change returns STALE values until the scene renders —
+   call `scene.render()` between the change and the read when validating.
+5. **GUI v8 API shape:** `AdvancedDynamicTexture._rootContainer.children`
+   (no `adt.children`), controls expose `widthInPixels`/`heightInPixels`,
+   package layout is `@babylonjs/gui/2D/...`.

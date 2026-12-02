@@ -1,11 +1,5 @@
 import '@babylonjs/loaders'; // GLTF/OBJ/DDS loaders registered for future cat models & maps
 import { Game } from './game/Game';
-import { installScreenshotGuard } from './config/ScreenshotGuard';
-
-// RULE 1 (mandatory): No-screenshot policy.
-// The runtime guard blocks canvas.toDataURL / toBlob / screen capture before
-// anything else can run. Agent/tooling loops must also never take screenshots.
-installScreenshotGuard();
 
 const canvas = document.getElementById('renderCanvas') as HTMLCanvasElement;
 if (!canvas) {
@@ -15,5 +9,6 @@ if (!canvas) {
 const game = new Game(canvas);
 game.start();
 
-// Exposed for the dev console / headless validation (never used for screenshots).
+// Exposed for the dev console / headless validation (state readback via JS
+// evaluation; browser screenshots are allowed for visual verification).
 (window as unknown as { __game: Game }).__game = game;
