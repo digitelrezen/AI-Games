@@ -1,7 +1,7 @@
 # Cats of Purfection Double Felix 3D — Architecture Log
 
 > Living document. Update this log with every significant change.
-> Last updated: 2026-12-02 (7) — **Server box provisioned** (CT 124 `cop`, 192.168.1.25, **CoP.powertrippin.arpa**, Debian 13 + Node, agent-key SSH) + user's combat additions: ADS (right mouse) + melee punch, Q grenades (per-class, pick pre-mission), "lots of weapons to find and acquire" — folded into goals 19–21, decisions 12–13 (weapons = data + one module; mouse is an input source), task 12 (abilities + weapons pass), task 3 (class roster: **Titan / Warlock / Hunter**). (6) server model settled: LXC + Node ws server, Babylon stays. (5) roadmap v3 (goals 11–18, decisions 9–11). (4) task 2 movement done — Keybinds + grounded controller, headless-verified. (3) roadmap v2. (2) roadmap v1. (1) v8 fixes. **Step 1: project init, test arena, FPS controller, build validation.**
+> Last updated: 2026-12-02 (8) — enemy tier ladder added per user: **Trash → Champion → Mini Boss → Boss** (goal 22; bases `EnemyBase`/`BossBase` already exist — the ladder is data on them, §6, lands in task 8); **characters keep evolving as the player progresses** (goal 16 extended) and **there is no end to the game** — endless scaling (goal 23). (7) server box provisioned (CT 124, CoP.powertrippin.arpa) + combat additions (ADS/melee/grenades/weapon economy; class roster Titan/Warlock/Hunter). (6) server model settled: LXC + Node ws server, Babylon stays. (5) roadmap v3. (4) task 2 movement done. (3) roadmap v2. (2) roadmap v1. (1) v8 fixes. **Step 1: project init, test arena, FPS controller, build validation.**
 
 ---
 
@@ -140,6 +140,12 @@ All cross-module communication goes through `EventBus`
     thresholds advance `phase` (1..maxPhases), `onPhaseEnter()` swaps
     attack patterns.
 - Step 2+: enemy registry/spawner in `Game`, per-map spawn tables.
+- **Enemy tier ladder (user, 2026-12-02): Trash → Champion → Mini Boss → Boss.**
+  The bases already exist: `EnemyBase` (health/damage/death hooks) +
+  `BossBase` (phase system). Trash / Champion / Mini Boss are **tiers as
+  data** on `EnemyBase` (stat multipliers, attack variants, loot quality —
+  maps/enemies are data, decision 4); Boss uses `BossBase`. All tiers share
+  the segmented destruction model (decision 6). The ladder lands in task 8.
 
 ## 7. Gore & Destructible Body System (design map — explicit content)
 
@@ -242,7 +248,7 @@ on earlier items, so later shape is always known.
 | 5 | **Destructible bodies + gore.** Segmented bodies: heavy hits **detach arms/legs/heads** (segments fly off as free bodies), death → ragdoll + organ chunks + blood spray + growing blood pools (§7). Shared by enemies, actors and later bosses. Physics approach (Babylon built-in vs homebrew impulse chunks) decided at task start. | The user's favorite spectacle — PvP deaths must look right before the modes task |
 | 6 | **PvP modes.** Mode manager + **TDM → CTF → Team Point Control** as separate rules modules with scoreboards; bots fill teams (each bot = an actor with a class profile); kills use the destructible body. | User-requested test vehicle for movement/gore "in action" |
 | 7 | **Robust dev admin panel.** Replaces `DevConsole`: action registry (systems self-register commands), sections, live readouts, headless `__cop.run()` bridge. | Dev tool for everything above and below |
-| 8 | **PvE loop + leveling & history.** Finish the foundation batch wiring: `GruntEnemy` + spawner, player HP/lives model, damage pipeline into `Game`, grunt deaths run the destructible body, loot drops → inventory. **Plus `LevelSystem`**: XP from kills/loot/completes, XP curve + level-up rewards in `GameConfig`; per-run `StatsSystem` rolls up into the profile's lifetime history. | The MAIN game's core loop — leveling hooks straight into it |
+| 8 | **PvE loop + leveling & history.** Finish the foundation batch wiring: **enemy tier ladder Trash → Champion → Mini Boss → Boss** (tiers as data on `EnemyBase`; Boss = `BossBase` phases — bases already exist) + spawner, player HP/lives model, damage pipeline into `Game`, grunt deaths run the destructible body, loot drops → inventory. **Plus `LevelSystem`**: XP from kills/loot/completes (scales by enemy tier), XP curve + level-up rewards in `GameConfig` — **character keeps evolving as the player progresses (goal 16)**; per-run `StatsSystem` rolls up into the profile's lifetime history; endless scaling, no end (goal 23). | The MAIN game's core loop — leveling hooks straight into it |
 | 9 | **Chat system.** `ChatSystem`: message records on the EventBus (who/what/channel), GUI chat panel (recent lines + input line via keybinds), local echo for solo; **wire protocol lands with task 14** (chat rides the same connection). | "should have a chat system" — cheap to build early, protocol deferred |
 | 10 | **Open world + home/starting area.** Persistent **home = starting area**: the hub zone is the player's home (portal structure, §7/decision 7) with **mail, vault and vendor stations placed in its map data**; zone manager (load/unload, position continuity); all maps as DATA + generic builder + sample importer; convert `TestArena` to data. | "starting area" + "lots of maps, easy way to add them" |
 | 11 | **Player services: mail, bank/vault, vendors.** **Mail** — missed/overflow/death-dropped loot routes to a per-player mailbox, claimed at home; **vault** — deposit/withdraw, persistent per profile; **vendors** — NPC stations with `LootTable`-driven stock (buy/sell); **world consumables** — a consumable item type with on-pickup effects (health/ammo/buffs) spawable from map data. Solo = localStorage persistence; LAN = host-side storage (task 14) behind the same interfaces. | "missed loot goes to mail", "bank/vault/home", "vendors, consumables" |
@@ -334,7 +340,9 @@ additions land here the moment they're stated):
     **class** ("player creation screen.. for their name / account and
     picking what they want to play as. class and so on").
 16. **Leveling system + player history stats** ("leveling system and
-    player history stats").
+    player history stats") — **and the character keeps evolving as the
+    player progresses** ("the players charecters will update as the player
+    progresses", 2026-12-02): stats, kit and presentation grow with level.
 17. **Starting area** ("we will making a starting area and so on") — home
     doubles as it (goal 13, decision 10).
 18. **Spin up a server** — a player runs the server, friends/LAN people
@@ -350,6 +358,13 @@ additions land here the moment they're stated):
 21. **Lots of weapons to find & acquire** — "not only guns we will have lots
     of weapons to find and aquire" (2026-12-02): weapons are a loot category
     (melee, ranged, throwables, ...), not a fixed gun list.
+22. **Enemy tiers: Trash / Champion / Mini Boss / Boss** — "enemies should
+    be Trash Champions Mini Boss and Boss. these should already be in
+    there" (2026-12-02): the bases ARE in there (`EnemyBase` + `BossBase`);
+    the four-tier ladder is data on them (§6).
+23. **No end to the game** — "there really is no end to the game"
+    (2026-12-02): endless by design — zones/content scale infinitely
+    (portal structure, scaling difficulty/loot), no final ending.
 
 **Structural decisions — lock these in early, retrofitting is expensive:**
 
