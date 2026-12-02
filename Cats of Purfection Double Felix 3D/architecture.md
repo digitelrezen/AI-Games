@@ -1,7 +1,7 @@
 # Cats of Purfection Double Felix 3D — Architecture Log
 
 > Living document. Update this log with every significant change.
-> Last updated: 2026-12-02 (5) — **Roadmap v3** — user's scope additions folded in as tasks 3, 8 (leveling/history), 9 (chat), 10 (home/starting area) and 11 (mail/vault/vendors); task 14 = spin-up-a-server with friends connecting; new structural decisions 9–11 (§15). Task 2 (movement) done the same day: `Keybinds` data module + velocity-based grounded controller (bunny hop / jump buffer / coyote / contextual Ctrl slide+crouch), headless-verified. Earlier: roadmap v2 (gore task 5, portals in task 10); v1 (§13/§15); no-screenshot policy removed; v8 fixes. **Step 1: project init, test arena, FPS controller, build validation.**
+> Last updated: 2026-12-02 (6) — **Server model settled** (user: "we can spin up a new VM just for it… or LXC"): a dedicated **LXC** on the PVE host runs a small **Node ws server** — LXC over VM (headless Node process; standardized template-clone flow; VM only if the host box ever needs Windows/its own kernel). **Babylon.js stays** the client engine — the user left the call open ("if you like babylon.js"); verdict: yes for our goals (§10). LXC provisioned at task 14 start. All of roadmap v3 (goals 11–18, decisions 9–11) stands as committed in (5). Earlier: task 2 movement done (Keybinds + grounded controller, headless-verified); roadmap v2; v1; v8 fixes. **Step 1: project init, test arena, FPS controller, build validation.**
 
 ---
 
@@ -173,14 +173,25 @@ land in step 3.
 
 - `LanHooks` (`admin/LanHooks.ts`): status machine
   (`disconnected/connecting/hosting/joined`), peer list, `maxPlayers = 6`.
-- **Roadmap v3 shape** (goal 18): a player **spins up a server**, friends /
-  LAN people connect and play. Server model is the open question —
-  browser-host relay (KVE-style) vs a small **Node ws server**; leaning the
-  Node server because mail / vault / accounts / history must persist to
-  disk and survive the host's browser. Decided in task 14's protocol
-  design (host-authoritative either way: host simulates, clients send
-  inputs, receive state snapshots; client-side interpolation + prediction).
-- `Vite host: true` already exposes dev/preview on the LAN.
+- **Server model SETTLED 2026-12-02** (user: "we can spin up a new VM
+  just for it… or LXC"): a dedicated **LXC** on the PVE host runs a small
+  **Node ws server** — authoritative simulation, per-player persistence
+  (mail / vault / accounts / history to disk), up to 6 clients, and it
+  serves the packaged `dist/`. LXC over VM: the service is a headless Node
+  process — no kernel of its own needed; we have the standardized
+  template-clone flow (`pct clone` of the Debian 13 template); boots in
+  seconds. A VM only if the host box ever needs Windows or its own kernel.
+  Provisioned at task 14 start (protocol design first, either way).
+- **Babylon.js stays** (user left the engine call open — "if you like
+  babylon.js"). Verdict: yes, for our goals. The client is
+  browser-native (friends open a URL, no install) and Babylon is the only
+  mainstream JS engine with a real 2D GUI framework — which is most of the
+  "epic" layer (creation screen, chat panel, mail/vault/vendor screens,
+  dev panel). Scene graph, particles and skeletal-animation hooks cover
+  gore + zones; the server is renderer-agnostic Node, so no conflict.
+  Only a physics module (cannon-es or homebrew) may be added for task 5
+  ragdolls — a module choice, not a framework swap.
+- `Vite host: true` already exposes dev/preview on the LAN (pre-server use).
 
 ## 11. Admin / Developer Tools
 
@@ -231,7 +242,7 @@ on earlier items, so later shape is always known.
 | 11 | **Player services: mail, bank/vault, vendors.** **Mail** — missed/overflow/death-dropped loot routes to a per-player mailbox, claimed at home; **vault** — deposit/withdraw, persistent per profile; **vendors** — NPC stations with `LootTable`-driven stock (buy/sell); **world consumables** — a consumable item type with on-pickup effects (health/ammo/buffs) spawable from map data. Solo = localStorage persistence; LAN = host-side storage (task 14) behind the same interfaces. | "missed loot goes to mail", "bank/vault/home", "vendors, consumables" |
 | 12 | **Abilities (real).** `AbilityBase` implementation: CatPounce, ClawDash, FelineAgility, ... on the keybind system; classes own their ability sets (task 3 data). | "There should already be an abilities module" |
 | 13 | **Audio pass.** MP3 auto-discovery from `src/assets/audio/`, SFX tuning, music volume/ducking. | Soundtrack is MP3 |
-| 14 | **Spin up a server — friends connect.** The user's words: a player spins up a server, LAN friends connect and play (max 6). **Protocol design FIRST**: host-authoritative, `KVE`'s ws relay as reference — includes zone transitions, chat, mail/vault/account persistence, class/profile sync. Server model open at v3 (browser-host vs small Node ws server); leaning Node ws server since mail/vault/history must outlive a browser tab. | The riskiest item — last; every system above gets its network face here |
+| 14 | **Spin up a server — friends connect.** The user's words: a player spins up a server, LAN friends connect and play (max 6). **Server = dedicated LXC running a Node ws server — settled 2026-12-02** (user offered a VM; LXC preferred; Babylon confirmed as client engine). Provision the LXC first (template clone + Node), then **protocol design**: host-authoritative (`KVE`'s ws relay as reference) — zone transitions, chat, mail/vault/account persistence, class/profile sync. | The riskiest item — last; every system above gets its network face here |
 
 **Roadmap v3** — 2026-12-02: the user's expansion ("something epic"):
 **chat**, **mail** (missed loot → mailbox), **bank/vault/home**, **vendors
