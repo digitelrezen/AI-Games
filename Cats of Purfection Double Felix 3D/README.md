@@ -40,6 +40,11 @@ npm run preview    # serve the packaged build → http://localhost:4173
 
 ## Current state (backbone — tasks 1–4 done)
 
+- **Displays:** any resolution — 1080p, 1440p, **3440×1440 ultrawide**
+  (21:9) all render edge-to-edge undistorted (camera derives aspect from
+  the viewport); HUD/radar/text scale with the render height (1080p
+  baseline × ratio, clamped 1–1.5) so ultrawide text stays readable;
+  everything re-anchors on window resize
 - Test arena: lit grid ground, perimeter walls, cover barriers, pillars,
   glowing cat-eye landmark, soft shadows
 - First-person controller (task 2): velocity-based grounded — bunny hop,

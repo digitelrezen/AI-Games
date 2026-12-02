@@ -58,6 +58,59 @@ export class HUD {
   private mapData: () => HudMapData;
   mapMode: 'radar' | 'full' = 'radar';
   private reviveLine = '';
+  /** UI scale factor: the HUD is designed on a 1080p baseline and scales
+   *  with the render height (1440p → 1.33, clamped 1–1.5) so a 3440×1440
+   *  ultrawide desktop looks right instead of tiny (project spec: any
+   *  resolution). Game applies it on boot and every resize. */
+  private scale = 1;
+
+  /** 1080p-baseline pixel size → scaled. */
+  private sx(px: number): number {
+    return Math.round(px * this.scale);
+  }
+
+  /** Re-apply every scaled size (fonts, boxes, radar, offsets). */
+  setScale(s: number): void {
+    this.scale = Math.min(1.5, Math.max(1, s));
+    this.applyScale();
+  }
+
+  private applyScale(): void {
+    this.squadText.fontSize = this.sx(22);
+    this.squadText.leftInPixels = this.sx(10);
+    this.squadText.topInPixels = this.sx(8);
+    this.hpText.fontSize = this.sx(18);
+    this.hpText.leftInPixels = this.sx(10);
+    this.hpText.topInPixels = this.sx(36);
+    this.mapTitle.fontSize = this.sx(13);
+    this.mapTitle.leftInPixels = this.sx(8);
+    this.mapTitle.topInPixels = this.sx(6);
+    this.mapPanel.thickness = this.sx(2);
+    this.mapRing.thickness = this.sx(1.5);
+    this.applyMapSize();
+    for (const d of [...this.squadDots, ...this.enemyDots]) {
+      d.widthInPixels = this.sx(7);
+      d.heightInPixels = this.sx(7);
+    }
+    for (const m of [this.playerMarker, this.safeMarker]) {
+      m.fontSize = this.sx(18);
+      m.widthInPixels = this.sx(18);
+      m.heightInPixels = this.sx(18);
+    }
+    this.downTitle.fontSize = this.sx(46);
+    this.downTitle.topInPixels = this.sx(8);
+    this.downSub.fontSize = this.sx(20);
+    this.downSub.topInPixels = this.sx(58);
+    this.downRevive.fontSize = this.sx(17);
+    this.downRevive.topInPixels = this.sx(88);
+    this.weaponText.fontSize = this.sx(20);
+    this.weaponText.widthInPixels = this.sx(320);
+    this.weaponText.heightInPixels = this.sx(28);
+    const hint = this.texture.getControlByName('hint') as TextBlock;
+    if (hint) hint.fontSize = this.sx(14);
+    const cross = this.texture.getControlByName('crosshair') as TextBlock;
+    if (cross) cross.fontSize = this.sx(28);
+  }
 
   /**
    * @param mapData world positions (Game provides; empty-safe before the run)
@@ -266,11 +319,11 @@ export class HUD {
 
   private applyMapSize(): void {
     if (this.mapMode === 'radar') {
-      // top-left corner (under the two rows), fixed size
-      this.mapPanel.widthInPixels = 160;
-      this.mapPanel.heightInPixels = 160;
-      this.mapPanel.leftInPixels = 10;
-      this.mapPanel.topInPixels = 64;
+      // top-left corner (under the two rows), fixed size — 1080p baseline
+      this.mapPanel.widthInPixels = this.sx(160);
+      this.mapPanel.heightInPixels = this.sx(160);
+      this.mapPanel.leftInPixels = this.sx(10);
+      this.mapPanel.topInPixels = this.sx(64);
       this.mapPanel.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
       this.mapPanel.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
       this.mapTitle.text = 'RADAR';
@@ -352,11 +405,11 @@ export class HUD {
 
     // player marker (radar mode pins it to the panel center)
     const [px, py] = radar ? [cx, cy] : project(d.playerPos);
-    this.placeAt(this.playerMarker, px - 9, py - 9);
+    this.placeAt(this.playerMarker, px - this.sx(9), py - this.sx(9));
 
     // safe spot
     const [sx, sy] = project(d.safePos);
-    this.placeAt(this.safeMarker, sx - 9, sy - 9);
+    this.placeAt(this.safeMarker, sx - this.sx(9), sy - this.sx(9));
 
     // squad dots
     for (let i = 0; i < this.squadDots.length; i++) {
@@ -364,7 +417,7 @@ export class HUD {
       const s = d.squad[i];
       if (s && s.name !== this.player.name) {
         const [x, y] = project(s.pos);
-        this.placeAt(dot, x - 3, y - 3);
+        this.placeAt(dot, x - this.sx(3), y - this.sx(3));
         dot.isVisible = true;
       } else {
         dot.isVisible = false;
@@ -376,7 +429,7 @@ export class HUD {
       const e = d.enemies[i];
       if (e) {
         const [x, y] = project(e.pos);
-        this.placeAt(dot, x - 3, y - 3);
+        this.placeAt(dot, x - this.sx(3), y - this.sx(3));
         dot.isVisible = true;
       } else {
         dot.isVisible = false;

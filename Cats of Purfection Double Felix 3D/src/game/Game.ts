@@ -65,9 +65,24 @@ export class Game {
     this.scene.fogColor = new Color3(0.05, 0.06, 0.09);
 
     // Fullscreen / ultrawide scaling hook
-    window.addEventListener('resize', () => this.engine.resize());
+    window.addEventListener('resize', () => {
+      this.engine.resize();
+      this.applyUiScale();
+    });
 
     this.buildWorld();
+    this.applyUiScale();
+  }
+
+  /**
+   * HUD scale: 1080p baseline × render-height ratio (clamped 1–1.5).
+   * 3440×1440 → 1.33, so the ultrawide desktop gets proportionally sized
+   * HUD/map text instead of 1080p pixels stretched across 1.5x the glass.
+   * The 3D view needs no help — the camera derives aspect from the viewport.
+   */
+  private applyUiScale(): void {
+    const s = Math.min(1.5, Math.max(1, this.engine.getRenderHeight() / 1080));
+    this.hud.setScale(s);
   }
 
   private buildWorld(): void {
