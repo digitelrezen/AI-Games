@@ -21,7 +21,7 @@
 //          bender (active/onScreen/quip) + ship (alive/progress).
 // v3.16.0: `deploy [on|off]` command (MiniDeploy.toggleFleetDeploy) +
 //          fleetDeployed in the snapshot.
-export const VERSION = 'v3.81.0';
+export const VERSION = 'v4.33.0';
 import { bus } from '../core/EventBus.js';
 import { toggleFleetDeploy } from '../levels/MiniDeploy.js';
 import { WAVE } from '../core/config.js'; // v3.30.0: wave-system count bounds
@@ -76,6 +76,14 @@ export default class DebugBridge {
       ebullets: g.ebullets.length,
       particles: g.particles.parts.length,
       aimbot: !!g.aimbot.active,
+      weaponTest: { // v4.33.0: weapon-test rig state
+        active: g.weaponTest.active,
+        weapon: g.weaponTest.weapon,
+        autoLoop: g.weaponTest.autoLoop,
+        phase: g.weaponTest.phase,
+        captures: g.weaponTest.captures.length,
+        last: g.weaponTest.captures.length ? (() => { const c = g.weaponTest.captures[g.weaponTest.captures.length - 1]; return { t: c.t, weapon: c.weapon, label: c.label }; })() : null,
+      },
       eggs: g.eggs ? { // v3.27.0: easter-egg slots (EasterEgg manager)
         bender: g.eggs.bender ? {
           active: g.eggs.bender.active,
@@ -168,7 +176,7 @@ export default class DebugBridge {
     };
     switch (cmd) {
       case 'help':
-        return out('commands: help, state, snapshot, validate, clearlog, score <n>, hp <n>, lives <n>, wave <n>, count <n>, pause, resume, restart, aimbot [on|off], deploy [on|off]');
+        return out('commands: help, state, snapshot, validate, clearlog, score <n>, hp <n>, lives <n>, wave <n>, count <n>, pause, resume, restart, aimbot [on|off], deploy [on|off], wtest <on|off|fire|weapon <w>|export [i]>');
       case 'state':
       case 'snapshot':
         return out(JSON.stringify(this.snapshot(), null, 1));
@@ -205,6 +213,23 @@ export default class DebugBridge {
         const want = rest[0] === 'on' ? true : rest[0] === 'off' ? false : !p.fleetDeployed;
         if (want !== p.fleetDeployed) toggleFleetDeploy(p);
         return out('fleetDeployed = ' + p.fleetDeployed + (p.minis.length ? '' : ' (no minis docked)'));
+      }
+      case 'wtest': { // v4.33.0: weapon-test rig (static targets + auto-fire + detonation captures)
+        const wt = g.weaponTest;
+        if (!wt) return err('no weapon test module');
+        const arg = rest[0];
+        if (!arg || arg === 'toggle') { wt.toggle(); return out('weapon test active = ' + wt.active); }
+        if (arg === 'on') { if (!wt.active) wt.toggle(); return out('weapon test active = ' + wt.active); }
+        if (arg === 'off') { if (wt.active) wt.toggle(); return out('weapon test active = ' + wt.active); }
+        if (arg === 'fire') { wt.fireNow(); return out('weapon test: fire queued'); }
+        if (arg === 'weapon') { wt.weapon = rest[1] || 'stun'; return out('weapon test weapon = ' + wt.weapon); }
+        if (arg === 'export') {
+          const i = rest[1] !== undefined ? parseInt(rest[1], 10) : wt.captures.length - 1;
+          const cap = wt.captures[i];
+          if (!cap) return err('no capture ' + i + ' (' + wt.captures.length + ' on file)');
+          return { ok: true, output: cap.full.toDataURL('image/jpeg', 0.9), meta: { weapon: cap.weapon, label: cap.label } };
+        }
+        return err('usage: wtest <on|off|toggle|fire|weapon <stun|napalm|vulkan>|export [i]>');
       }
       default:
         return err('unknown command: ' + cmd + ' (try "help")');

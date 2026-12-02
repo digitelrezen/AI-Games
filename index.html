@@ -1,12 +1,12 @@
 <!-- Filename: index.html -->
-<!-- Kitty Vs Everything — v4.32.0 — DOM shell. (v4.32.0: STUN + NAPALM WEAPON REDESIGN — the two rocket weapons get full visual/audio identities (tesla darts with electric impact arcs/ring/zap SFX; incendiary firebombs with firebloom impact + living crackling fire pools) and VISIBLE enemy status overlays (stun sparks + zap icon / burn flames + charring aura, canvas-drawn by the new EnemyStatusFx.js); + TEST HARNESS OPT-OUT — loading with ?autopause=off (or #autopause=off) stops the lock-loss auto-pause for headless playtests, and the dev panel's World & Display group gains an AUTO-PAUSE ON/OFF button (#dev-autopause, same flag, also resumes a paused game when switched OFF — real players are unaffected); all balance numbers unchanged; on top of v4.31.0: BASELINE SETTINGS — the SFX/music volume sliders are normalized around the mix baseline (SFX 40% / music 60% actual gain, master 100%): both sliders now read 50% by default and AudioCore maps slider 50% → the baseline gains (100% = 2× baseline, 0% = silence); the crosshair checkbox starts UNCHECKED (reticle OFF by default); the dev-bounds button starts as BOUNCE (screen bounds LOCKED by default); on top of v4.30.1: + inline SVG cat favicon (kills the favicon.ico 404 on the GitHub Pages root deploy) · SPIDER HOURGLASS REMOVAL — the red hourglass dorsal mark (sprite pass + procedural fallback) is gone from SpiderEnemy.js v1.3.0 — it sat too far left on the abdomen and read as a "B"; the check-suite makeGame() mock gains game.view (ViewScaler) so the headless life-timer spawn path can't flake; no DOM changes; on top of v4.30.0: EXTRA-LIFE TIMER + TRACK REMOVAL — the 'life' pill left the POWERUP_DROPS pool (coin 0.75 → 0.76) and the score-bonus life (one per 30,000 points) is gone: extra lives now come from ONE place, the DropManager life timer (every 30 s of active play a 10% roll ejects a single 'life' pill from the top of the screen; no cap, very low chance); When Johnny Comes Marching Home removed from the SONGS album (14 → 13 tracks); no DOM changes; on top of v4.29.1: AD BANNER REWORK — the sponsored banner now STARTS HIDDEN and pops up with a NEW ad every 30–60 s (12 s on screen, then retracts) in the TRUE lower-left corner at joke size (240px wide / 64×64 sprite); the minimize button (–) is REAL — it retracts the banner and docks an "AD · MOM" chip (#ad-dock, appended at runtime by AdBannerManager into #fc-mini-bar) so nothing floats on the game screen; clicking the chip pops the ad back up; no static DOM changes (the chip is built by the module); on top of v4.29.0: AD BANNER — the Eridath's Mom Enterprises sponsored banner (js/core/ui/AdBannerManager.js) is a standalone lower-left overlay on the main game screen (NOT part of the fire-control panel; the module builds its own DOM); the settings screen gains a MONETIZATION / AD BANNERS section (#set-ads toggle, default ON, persists to localStorage kitty_enable_ads); on top of v4.28.0: BENDER KILL PACING — the aimbot easter-egg dialogue now needs 10 kills between lines (BENDER_KILLS 4 → 40) so each line stays on screen long enough to read; no DOM changes; on top of v4.27.0: EXPANDED MINIMIZED FIRE-CONTROL BAR (M key) — #fc-mini-bar gains the FRENZY countdown chip (gold pulse, hidden unless active), WPN name + READY/HOT/LOCKED status, SUPER charge/cooldown state, and FLEET count + orbit state, so the collapsed panel keeps the key combat readouts; on top of v4.22.0: CROSSHAIR CUSTOMIZATION + CONTROLLER SUPPORT — the settings screen gains a CROSSHAIR section (style chips classic/brackets/diamond/dot, color chips red/green/yellow/blue/white, length + size sliders 0.5–2×, live preview canvas drawn by the shared Crosshair.drawReticle()) and a CONTROLLER section (gamepad enable toggle + connection status; Xbox standard mapping via js/input/Gamepad.js — left stick fly, right stick spin, A/RT fire, B weapon, X stun, Y napalm, LB boost, RB ultimate, D-pad fleet/synergy, Start pause); new DOM: #set-crosshair-preview canvas, .ch-chip chip rows, length/size/offset sliders (#set-crosshair-offset 140–340 px), #set-gamepad toggle + #set-gamepad-status line; on top of v4.21.0: AUDIO MIX PASS 2 + SONGS PLAY OUT — mode changes no longer cut the current song (the pending mode applies at the song END with the riser/sub-drop accent on the handoff, so the open↔combat flips between waves let each track play out fully); per-song arp voice profile (Pneuma's 2514-note power-chord rhythm plays as a sustained saw guitar instead of a dead triangle pluck); TRACK_MIX_SETTINGS re-tuned ~2x against the Forty Six & 2 reference (Axel F L4.0/A2.5/P2.5 — the hook was inaudible, Unforgiven A2.5/P1.5 — rhythm guitar + "synth" harmony were buried at 0.8x/0.25x, Pneuma L2.0/B1.5/D1.0/A2.2 — full band back, Johnny March L3.0/D0.2 — melody over the march snare, Crazy Train 4.0x, Blue 3.5x, Fur Elise 3.5x, No Quarter 3.5x, NEM/Requiem/Cowboys/Harvester/Classical Gas 3.0x, CoTG 2.5x — Forty Six & 2 stays all-1.0); no DOM changes; on top of v4.20.0: AUDIO MIX TUNING + CANNON DE-PITCH — per-track volume/mix pass against the Forty Six & 2 reference (the loudest, riff-forward track): quiet leads boosted (Crazy Train 2.6x, Blue 2.3x, Fur Elise / No Quarter / Classical Gas / Axel F 2.0x, Cowboys 1.7x), drum-dominant tracks tamed (Children Of The Grave / Johnny March / Pneuma / Requiem / Harvester drums 0.35-0.45x), Harvester's over-top bass 0.5x, The Unforgiven's "synth" pad 0.25x, Pneuma's rhythm-guitar arp 1.9x — TRACK_MIX_SETTINGS grows from 3 to 5 scalars (gainLead / gainBass / gainDrums / gainArp / gainPad, applied in the MusicScheduler event path); Nothing Else Matters moves to the piano profile (the "gross synth" saw+sub lead is gone); Children Of The Grave becomes the OPENING track (PLAYLISTS.open[0], still in the boss queue); the Pulse Cannon (900→180 Hz → 520→105 Hz) and Rail Cannon (2800→7500 Hz zing → 1100→3200 Hz) SFX are de-pitched — they no longer sound like toys; no DOM changes; on top of v4.19.0: CLASSIC HEAVY METAL EXPANSION + PER-TRACK MIX — the SONGS album grows 13 → 15 tracks: + Ozzy Osbourne — Crazy Train (intro riff, the galloping E-minor lead riff as a single-channel acoustic arrangement — combat queue) + Black Sabbath — Children Of The Grave (the full heavy metal anthem: power-chord rhythm + vocal melody on the lead voice, bass line, GM drums — boss queue); NEW TRACK_MIX_SETTINGS in js/core/audio/MusicPlaylists.js — a per-song mix table (gainLead / gainBass / gainDrums scalars, one entry per track, defaults 1.0) that the MusicScheduler multiplies into the MIDI event-path layer gains, so quiet lead melodies can be boosted or overpowering percussion channels lowered per song without touching the genre profiles — all parsed from the local .mid files via tools/midi-import.mjs, no DOM changes; on top of v4.18.0: DEV PANEL ACCORDION REFACTOR — the admin panel condenses into six collapsible <details> groups (Enemies & Spawning / Weapons & Combat / Player & Cheats / Levels & Drops / Music Jukebox / World & Display) with 2–3 column quick-action grids, dropdown selectors, an explicit jukebox PLAY button and localStorage-remembered open state — js/ui/DevPanel.js + style.css; on top of v4.17.0: MIDI ALBUM EXPANSION — the SONGS album grows 11 → 13 tracks: + Classical Gas (Mose Ziering, the fingerpicked-arpeggio piano arrangement — open + boneyard queues) + Eiffel 65 — Blue (Da Ba Dee) (the Eurodance lead hook + horn-stab chord hits — combat queue); both are the exact note sequences parsed from the local .mid files (tools/midi-import.mjs) riding the SynthVoice.js polyphonic lead voice on the MusicScheduler 32nd-note grid — no DOM changes. v4.16.0: MIDI ALBUM — the entire SONGS soundtrack is the exact note sequences parsed from the local .mid files (tools/midi-import.mjs, zero-dependency SMF parser): 11 tracks — Nothing Else Matters (Metallica, the main intro sequence), Forty Six & 2 / No Quarter / Pneuma (Tool), Harvester of Sorrow / The Unforgiven (Metallica), Cowboys From Hell (Pantera), Axel F (Faltermeyer), Für Elise (Beethoven), When Johnny Comes Marching Home (traditional), Requiem for a Dream (Eastwood); every MIDI channel is mapped to a SynthVoice.js voice slot (lead/bass/arp/pad/drums) and the MusicScheduler grid moves to 32nds for the parsed events — no DOM changes. v4.15.0: JUKEBOX PLAYLIST VIEW + TRACK REPLACEMENTS — the Music Jukebox section gains the #dev-jukebox-playlists queue view (per-mode playlist, readable rotation order, preview highlight); the fur-elise slot is replaced by the new "Neon Horizon" D-minor composition and boss-overdrive / boss-redline are rebuilt as clearly distinct tracks — all in js/core/audio/MusicPlaylists.js + js/ui/DevPanel.js. v4.14.0: SYMPHONIC CELLO-METAL MUSIC OVERHAUL — no DOM changes (the milestone is the js/core/audio/MusicPlaylists.js soundtrack: the new intro-overture "Epic Overture" — the game's primary opening theme, first in the open queue — + the Für Elise / Johnny March cello-metal re-arrangements, all routed through the SynthVoice.js polyphonic engine). v4.13.0: WEAPON SFX BALANCE + VULCAN REDESIGN — no DOM changes (the milestone is the js/core/audio/ suite: the primary-weapon master bus WEAPON_BUS_GAIN 0.65 in SoundEffects.js + the rebuilt vulkanShot() dual-layer mechanical snap). v4.12.0: SPACE SNAKE PRE-WAVE + TANK EGG SHIPS — no DOM changes (the milestone is the RnM encounter: Space Snake pre-wave + tanked egg ships in EasterEgg.js / RnMShip.js / SpaceSnakeEnemy.js). v4.11.0: AUDIO SUITE POLISH + ADMIN JUKEBOX — dedicated weapon SFX (vulkanShot / pulseShot / railShot), zero-silent-trigger action SFX (hullHit / shieldBreak / bossSpawn / overheat / dock / weaponSwitch), the SFX-bus soft-clip shaper, and the DevPanel Music Jukebox section (preview any SONGS album track via the MusicScheduler preview session — audio.previewSong / stopPreview / getPreviewSong). v4.9.0: POLYPHONIC SYNTH OVERHAUL — the js/core/audio/ tree gains SynthVoice.js (the polyphonic voice engine: detuned multi-osc voices + sine subs + soft-clip + full ADSR + filter sweeps + stereo image + delay/reverb sends, makeChord() real polyphony, and kick/snare/hat percussion); MusicScheduler.js builds every music voice with it (pads/leads/harmony/arps/stabs/bass/perc through a professional session graph — layer buses, bass soft-clip + sidechain pump, perc punch comp, procedural convolver reverb, feedback delay) and SoundEffects.js builds every SFX voice with it; the AudioSystem.js facade keeps the public `audio` singleton API. v4.8.0: AUDIO MODULARIZATION — the ~1000-line AudioSystem.js monolith is split into a single-responsibility E6 tree under js/core/audio/: AudioCore.js (lazy AudioContext + masterGain→compressor→destination chain + SFX/music buses + master/sfx/music volumes + global mute), SoundEffects.js (all standalone SFX voices, tracked timers + live-source GC), MusicScheduler.js (the SINGLE mission-music scheduler — one lookahead timer, one session graph, start() hard-kills any previous session before a new track begins — zero overlapping loops) and MusicPlaylists.js (MUSIC_MODES, the 13-song SONGS album, per-mode PLAYLISTS, the Für Elise + Johnny Marching Home crossover motifs); the AudioSystem.js facade keeps the public `audio` singleton API and adds stopAllMusic() / resetAudioEngine() / setMuted(). v4.7.0: RnM SHIP DIALOGUE + SPAWN-RATE BOOST — the interceptor's "RnM SHIP INTERCEPTOR INBOUND" spawn banner is replaced by its sequential on-screen Rick & Morty dialogue (RNMSHIP_DIALOGUE through the #alert-banner 'dialogue' style) and the spawn roll is significantly boosted (RNMSHIP.spawnChance 0.19, 8–15 s roll windows, 8 s first roll, 5 per mission) in BOTH classic + Search & Destroy modes; destruction still drops the GUARANTEED Frenzy power-up. v4.6.0: MULTI-TRACK PLAYLIST SOUNDTRACK — the per-mode 8-bar loop is now a full soundtrack album: AudioSystem.js v4.6.0 rotates a per-mode playlist of 3–4 distinct 32-bar compositions (varying root keys, chord progressions, bassline structures, percussion patterns) with a 1-bar overlap crossfade at each song boundary; two crossover tracks ride the rotation — Für Elise (A minor) as a 128 BPM cyber-remix (portamento'd detuned-saw lead, 4-on-the-floor kick, offbeat hats, sidechain-pumped 16th sub, sweeping pads) in combat+open, and When Johnny Comes Marching Home as a 132 BPM industrial synth-march (gritty square lead, marching snare accents, distorted 8th bass pulses, tension sweeps) in combat+boneyard; MusicDirector.js syncs the mode from game state each frame. v4.5.0: pause menu RETURN TO HANGAR — the ⌂ #pause-hangar button in the pause overlay tears down the live session (StageFlow.js returnToHangar: active stage cleanup, entities, hazards, particles, ships, co-op/LAN, SAR facade, score, mission music, pointer lock) and transitions state back to the hangar terminal (Catship selection). v4.4.0: dynamic procedural soundtrack — the tedious 4-note A-minor loop is replaced by a multi-layer generative engine (AudioSystem.js v4.4.0): four context modes (open / combat / boneyard / boss) with 8-bar chord progressions, evolving pads, algorithmic arpeggiator with per-phrase seeded variation, mode-specific bass + noise percussion, space delay + open-space shimmer; MusicDirector.js (js/core/game/) syncs the mode from game state each frame — SAR journey zones (OPEN SPACE → THE BONEYARD → DEEP SECTOR / Eridath's Mom's House), classic stage flow (waves / Bone Yard / Internet boss stage) and enemy pressure. v4.3.0: SAR world-space drift fix + multi-layer parallax starfield — the SAR camera owns the sector via SectorMap.worldX/worldY, drops/asteroids/enemies stay world-pinned through the SectorSpawner worldMotion registry (auto/drift modes, 48px/frame cap), and the starfield is a tiled FAR/MID/NEAR + NEBULA + TRAILS parallax stack with modulo wrapping. v4.2.0: fire-control panel redesign — the standalone bottom-right SAR radar now renders into an embedded #fc-radar scope in the panel's right column (where the SPD readout lived; SPD removed), the screen radar is hidden while the panel is expanded, and the lower button array is a 2×2 grid: STUN (Q) / NAPALM (E) / SUPER (F, ultimate cooldown timer) / ORBIT (T, the undock/redock toggle state). v3.86.0: gold coin drop — the +500-point gold coin becomes the common drop (75% of the POWERUP_DROPS pool, config/drops.js); coin jingle + floating gold +500 + gold burst on pickup. v3.84.0: telegraphed enemy attacks + on-death hazards — standard enemies (EnemyBase) opt into telegraphed attacks (EnemyAttackModule.js) and on-death hazards (EnemyHazard.js) via ENEMY_TYPES attackType/onDeathEffect; Easter Egg ships unaffected. v3.83.0: drop policy + off-screen kill gate — DROP_RARITY replaced by DROP_POLICY (per-source chance + max drops) routed through js/core/DropManager.js; guaranteed special drops (shuttle mini poster, flyby robot, Spaceballs One chest) bypass it. v3.82.0: shuttle round-trip flyby — spawns off-screen right, flies left across the stage, flips only fully off-screen (sprite mirrored) and returns right, loops until destroyed (noEscape exempts it from the 80px off-screen cull); Spaceballs One one-way flyby flipped to bottom-right → top-left. v3.81.0: Spaceballs One — the rare unstoppable easter-egg ship (js/modes/EasterEggs/SpaceballsOne/): per-wave spawn roll (6%, max 2/mission) at the top of every combat wave, diagonal top-right → bottom-left sweep that obliterates everything in its path, brake-light bolt stream at the player, treasure-chest jackpot (one of EVERY power-up type) on destruction; dev panel "Spaceballs One" force-spawn button. v3.80.0: drop rarity overhaul — POWERUP_DROPS is now a rarity ladder (robot SUPER RARE 1%), DROP_RARITY per-source drop chances (enemy 8% / special 50%), both ships enter/exit every level (flyby egg + 2 shuttles woven into every combat wave), asteroids stream in constantly (2–4s), score crates fall in occasionally (12–20s). v3.79.0: dock arc coupler upgraded to a procedural pulsing plasma arc — drawDockArc in PlayerShipFx.js, midpoint-displacement crackle + Math.sin energy pulse + cyan shadow glow. v3.78.0: A/D strafe/spin control mode radios in the settings panel; the redundant fire-control pause button is removed. v3.77.0 Phase 4 modularization lock-in: 4-phase modular refactor complete — js/core, js/player/variants, js/bosses, js/enemies/sprites, js/combat, js/levels/LevelRegistry, js/input, js/ui; ship-select row generated by main.js from PLAYER_THEMES) -->
+<!-- Kitty Vs Everything — v4.33.0 — DOM shell. (v4.33.0: WEAPON TEST MODULE — dev weapon-test rig, see js/combat/WeaponTest.js; on top of v4.32.0: STUN + NAPALM WEAPON REDESIGN — the two rocket weapons get full visual/audio identities (tesla darts with electric impact arcs/ring/zap SFX; incendiary firebombs with firebloom impact + living crackling fire pools) and VISIBLE enemy status overlays (stun sparks + zap icon / burn flames + charring aura, canvas-drawn by the new EnemyStatusFx.js); + TEST HARNESS OPT-OUT — loading with ?autopause=off (or #autopause=off) stops the lock-loss auto-pause for headless playtests, and the dev panel's World & Display group gains an AUTO-PAUSE ON/OFF button (#dev-autopause, same flag, also resumes a paused game when switched OFF — real players are unaffected); all balance numbers unchanged; on top of v4.31.0: BASELINE SETTINGS — the SFX/music volume sliders are normalized around the mix baseline (SFX 40% / music 60% actual gain, master 100%): both sliders now read 50% by default and AudioCore maps slider 50% → the baseline gains (100% = 2× baseline, 0% = silence); the crosshair checkbox starts UNCHECKED (reticle OFF by default); the dev-bounds button starts as BOUNCE (screen bounds LOCKED by default); on top of v4.30.1: + inline SVG cat favicon (kills the favicon.ico 404 on the GitHub Pages root deploy) · SPIDER HOURGLASS REMOVAL — the red hourglass dorsal mark (sprite pass + procedural fallback) is gone from SpiderEnemy.js v1.3.0 — it sat too far left on the abdomen and read as a "B"; the check-suite makeGame() mock gains game.view (ViewScaler) so the headless life-timer spawn path can't flake; no DOM changes; on top of v4.30.0: EXTRA-LIFE TIMER + TRACK REMOVAL — the 'life' pill left the POWERUP_DROPS pool (coin 0.75 → 0.76) and the score-bonus life (one per 30,000 points) is gone: extra lives now come from ONE place, the DropManager life timer (every 30 s of active play a 10% roll ejects a single 'life' pill from the top of the screen; no cap, very low chance); When Johnny Comes Marching Home removed from the SONGS album (14 → 13 tracks); no DOM changes; on top of v4.29.1: AD BANNER REWORK — the sponsored banner now STARTS HIDDEN and pops up with a NEW ad every 30–60 s (12 s on screen, then retracts) in the TRUE lower-left corner at joke size (240px wide / 64×64 sprite); the minimize button (–) is REAL — it retracts the banner and docks an "AD · MOM" chip (#ad-dock, appended at runtime by AdBannerManager into #fc-mini-bar) so nothing floats on the game screen; clicking the chip pops the ad back up; no static DOM changes (the chip is built by the module); on top of v4.29.0: AD BANNER — the Eridath's Mom Enterprises sponsored banner (js/core/ui/AdBannerManager.js) is a standalone lower-left overlay on the main game screen (NOT part of the fire-control panel; the module builds its own DOM); the settings screen gains a MONETIZATION / AD BANNERS section (#set-ads toggle, default ON, persists to localStorage kitty_enable_ads); on top of v4.28.0: BENDER KILL PACING — the aimbot easter-egg dialogue now needs 10 kills between lines (BENDER_KILLS 4 → 40) so each line stays on screen long enough to read; no DOM changes; on top of v4.27.0: EXPANDED MINIMIZED FIRE-CONTROL BAR (M key) — #fc-mini-bar gains the FRENZY countdown chip (gold pulse, hidden unless active), WPN name + READY/HOT/LOCKED status, SUPER charge/cooldown state, and FLEET count + orbit state, so the collapsed panel keeps the key combat readouts; on top of v4.22.0: CROSSHAIR CUSTOMIZATION + CONTROLLER SUPPORT — the settings screen gains a CROSSHAIR section (style chips classic/brackets/diamond/dot, color chips red/green/yellow/blue/white, length + size sliders 0.5–2×, live preview canvas drawn by the shared Crosshair.drawReticle()) and a CONTROLLER section (gamepad enable toggle + connection status; Xbox standard mapping via js/input/Gamepad.js — left stick fly, right stick spin, A/RT fire, B weapon, X stun, Y napalm, LB boost, RB ultimate, D-pad fleet/synergy, Start pause); new DOM: #set-crosshair-preview canvas, .ch-chip chip rows, length/size/offset sliders (#set-crosshair-offset 140–340 px), #set-gamepad toggle + #set-gamepad-status line; on top of v4.21.0: AUDIO MIX PASS 2 + SONGS PLAY OUT — mode changes no longer cut the current song (the pending mode applies at the song END with the riser/sub-drop accent on the handoff, so the open↔combat flips between waves let each track play out fully); per-song arp voice profile (Pneuma's 2514-note power-chord rhythm plays as a sustained saw guitar instead of a dead triangle pluck); TRACK_MIX_SETTINGS re-tuned ~2x against the Forty Six & 2 reference (Axel F L4.0/A2.5/P2.5 — the hook was inaudible, Unforgiven A2.5/P1.5 — rhythm guitar + "synth" harmony were buried at 0.8x/0.25x, Pneuma L2.0/B1.5/D1.0/A2.2 — full band back, Johnny March L3.0/D0.2 — melody over the march snare, Crazy Train 4.0x, Blue 3.5x, Fur Elise 3.5x, No Quarter 3.5x, NEM/Requiem/Cowboys/Harvester/Classical Gas 3.0x, CoTG 2.5x — Forty Six & 2 stays all-1.0); no DOM changes; on top of v4.20.0: AUDIO MIX TUNING + CANNON DE-PITCH — per-track volume/mix pass against the Forty Six & 2 reference (the loudest, riff-forward track): quiet leads boosted (Crazy Train 2.6x, Blue 2.3x, Fur Elise / No Quarter / Classical Gas / Axel F 2.0x, Cowboys 1.7x), drum-dominant tracks tamed (Children Of The Grave / Johnny March / Pneuma / Requiem / Harvester drums 0.35-0.45x), Harvester's over-top bass 0.5x, The Unforgiven's "synth" pad 0.25x, Pneuma's rhythm-guitar arp 1.9x — TRACK_MIX_SETTINGS grows from 3 to 5 scalars (gainLead / gainBass / gainDrums / gainArp / gainPad, applied in the MusicScheduler event path); Nothing Else Matters moves to the piano profile (the "gross synth" saw+sub lead is gone); Children Of The Grave becomes the OPENING track (PLAYLISTS.open[0], still in the boss queue); the Pulse Cannon (900→180 Hz → 520→105 Hz) and Rail Cannon (2800→7500 Hz zing → 1100→3200 Hz) SFX are de-pitched — they no longer sound like toys; no DOM changes; on top of v4.19.0: CLASSIC HEAVY METAL EXPANSION + PER-TRACK MIX — the SONGS album grows 13 → 15 tracks: + Ozzy Osbourne — Crazy Train (intro riff, the galloping E-minor lead riff as a single-channel acoustic arrangement — combat queue) + Black Sabbath — Children Of The Grave (the full heavy metal anthem: power-chord rhythm + vocal melody on the lead voice, bass line, GM drums — boss queue); NEW TRACK_MIX_SETTINGS in js/core/audio/MusicPlaylists.js — a per-song mix table (gainLead / gainBass / gainDrums scalars, one entry per track, defaults 1.0) that the MusicScheduler multiplies into the MIDI event-path layer gains, so quiet lead melodies can be boosted or overpowering percussion channels lowered per song without touching the genre profiles — all parsed from the local .mid files via tools/midi-import.mjs, no DOM changes; on top of v4.18.0: DEV PANEL ACCORDION REFACTOR — the admin panel condenses into six collapsible <details> groups (Enemies & Spawning / Weapons & Combat / Player & Cheats / Levels & Drops / Music Jukebox / World & Display) with 2–3 column quick-action grids, dropdown selectors, an explicit jukebox PLAY button and localStorage-remembered open state — js/ui/DevPanel.js + style.css; on top of v4.17.0: MIDI ALBUM EXPANSION — the SONGS album grows 11 → 13 tracks: + Classical Gas (Mose Ziering, the fingerpicked-arpeggio piano arrangement — open + boneyard queues) + Eiffel 65 — Blue (Da Ba Dee) (the Eurodance lead hook + horn-stab chord hits — combat queue); both are the exact note sequences parsed from the local .mid files (tools/midi-import.mjs) riding the SynthVoice.js polyphonic lead voice on the MusicScheduler 32nd-note grid — no DOM changes. v4.16.0: MIDI ALBUM — the entire SONGS soundtrack is the exact note sequences parsed from the local .mid files (tools/midi-import.mjs, zero-dependency SMF parser): 11 tracks — Nothing Else Matters (Metallica, the main intro sequence), Forty Six & 2 / No Quarter / Pneuma (Tool), Harvester of Sorrow / The Unforgiven (Metallica), Cowboys From Hell (Pantera), Axel F (Faltermeyer), Für Elise (Beethoven), When Johnny Comes Marching Home (traditional), Requiem for a Dream (Eastwood); every MIDI channel is mapped to a SynthVoice.js voice slot (lead/bass/arp/pad/drums) and the MusicScheduler grid moves to 32nds for the parsed events — no DOM changes. v4.15.0: JUKEBOX PLAYLIST VIEW + TRACK REPLACEMENTS — the Music Jukebox section gains the #dev-jukebox-playlists queue view (per-mode playlist, readable rotation order, preview highlight); the fur-elise slot is replaced by the new "Neon Horizon" D-minor composition and boss-overdrive / boss-redline are rebuilt as clearly distinct tracks — all in js/core/audio/MusicPlaylists.js + js/ui/DevPanel.js. v4.14.0: SYMPHONIC CELLO-METAL MUSIC OVERHAUL — no DOM changes (the milestone is the js/core/audio/MusicPlaylists.js soundtrack: the new intro-overture "Epic Overture" — the game's primary opening theme, first in the open queue — + the Für Elise / Johnny March cello-metal re-arrangements, all routed through the SynthVoice.js polyphonic engine). v4.13.0: WEAPON SFX BALANCE + VULCAN REDESIGN — no DOM changes (the milestone is the js/core/audio/ suite: the primary-weapon master bus WEAPON_BUS_GAIN 0.65 in SoundEffects.js + the rebuilt vulkanShot() dual-layer mechanical snap). v4.12.0: SPACE SNAKE PRE-WAVE + TANK EGG SHIPS — no DOM changes (the milestone is the RnM encounter: Space Snake pre-wave + tanked egg ships in EasterEgg.js / RnMShip.js / SpaceSnakeEnemy.js). v4.11.0: AUDIO SUITE POLISH + ADMIN JUKEBOX — dedicated weapon SFX (vulkanShot / pulseShot / railShot), zero-silent-trigger action SFX (hullHit / shieldBreak / bossSpawn / overheat / dock / weaponSwitch), the SFX-bus soft-clip shaper, and the DevPanel Music Jukebox section (preview any SONGS album track via the MusicScheduler preview session — audio.previewSong / stopPreview / getPreviewSong). v4.9.0: POLYPHONIC SYNTH OVERHAUL — the js/core/audio/ tree gains SynthVoice.js (the polyphonic voice engine: detuned multi-osc voices + sine subs + soft-clip + full ADSR + filter sweeps + stereo image + delay/reverb sends, makeChord() real polyphony, and kick/snare/hat percussion); MusicScheduler.js builds every music voice with it (pads/leads/harmony/arps/stabs/bass/perc through a professional session graph — layer buses, bass soft-clip + sidechain pump, perc punch comp, procedural convolver reverb, feedback delay) and SoundEffects.js builds every SFX voice with it; the AudioSystem.js facade keeps the public `audio` singleton API. v4.8.0: AUDIO MODULARIZATION — the ~1000-line AudioSystem.js monolith is split into a single-responsibility E6 tree under js/core/audio/: AudioCore.js (lazy AudioContext + masterGain→compressor→destination chain + SFX/music buses + master/sfx/music volumes + global mute), SoundEffects.js (all standalone SFX voices, tracked timers + live-source GC), MusicScheduler.js (the SINGLE mission-music scheduler — one lookahead timer, one session graph, start() hard-kills any previous session before a new track begins — zero overlapping loops) and MusicPlaylists.js (MUSIC_MODES, the 13-song SONGS album, per-mode PLAYLISTS, the Für Elise + Johnny Marching Home crossover motifs); the AudioSystem.js facade keeps the public `audio` singleton API and adds stopAllMusic() / resetAudioEngine() / setMuted(). v4.7.0: RnM SHIP DIALOGUE + SPAWN-RATE BOOST — the interceptor's "RnM SHIP INTERCEPTOR INBOUND" spawn banner is replaced by its sequential on-screen Rick & Morty dialogue (RNMSHIP_DIALOGUE through the #alert-banner 'dialogue' style) and the spawn roll is significantly boosted (RNMSHIP.spawnChance 0.19, 8–15 s roll windows, 8 s first roll, 5 per mission) in BOTH classic + Search & Destroy modes; destruction still drops the GUARANTEED Frenzy power-up. v4.6.0: MULTI-TRACK PLAYLIST SOUNDTRACK — the per-mode 8-bar loop is now a full soundtrack album: AudioSystem.js v4.6.0 rotates a per-mode playlist of 3–4 distinct 32-bar compositions (varying root keys, chord progressions, bassline structures, percussion patterns) with a 1-bar overlap crossfade at each song boundary; two crossover tracks ride the rotation — Für Elise (A minor) as a 128 BPM cyber-remix (portamento'd detuned-saw lead, 4-on-the-floor kick, offbeat hats, sidechain-pumped 16th sub, sweeping pads) in combat+open, and When Johnny Comes Marching Home as a 132 BPM industrial synth-march (gritty square lead, marching snare accents, distorted 8th bass pulses, tension sweeps) in combat+boneyard; MusicDirector.js syncs the mode from game state each frame. v4.5.0: pause menu RETURN TO HANGAR — the ⌂ #pause-hangar button in the pause overlay tears down the live session (StageFlow.js returnToHangar: active stage cleanup, entities, hazards, particles, ships, co-op/LAN, SAR facade, score, mission music, pointer lock) and transitions state back to the hangar terminal (Catship selection). v4.4.0: dynamic procedural soundtrack — the tedious 4-note A-minor loop is replaced by a multi-layer generative engine (AudioSystem.js v4.4.0): four context modes (open / combat / boneyard / boss) with 8-bar chord progressions, evolving pads, algorithmic arpeggiator with per-phrase seeded variation, mode-specific bass + noise percussion, space delay + open-space shimmer; MusicDirector.js (js/core/game/) syncs the mode from game state each frame — SAR journey zones (OPEN SPACE → THE BONEYARD → DEEP SECTOR / Eridath's Mom's House), classic stage flow (waves / Bone Yard / Internet boss stage) and enemy pressure. v4.3.0: SAR world-space drift fix + multi-layer parallax starfield — the SAR camera owns the sector via SectorMap.worldX/worldY, drops/asteroids/enemies stay world-pinned through the SectorSpawner worldMotion registry (auto/drift modes, 48px/frame cap), and the starfield is a tiled FAR/MID/NEAR + NEBULA + TRAILS parallax stack with modulo wrapping. v4.2.0: fire-control panel redesign — the standalone bottom-right SAR radar now renders into an embedded #fc-radar scope in the panel's right column (where the SPD readout lived; SPD removed), the screen radar is hidden while the panel is expanded, and the lower button array is a 2×2 grid: STUN (Q) / NAPALM (E) / SUPER (F, ultimate cooldown timer) / ORBIT (T, the undock/redock toggle state). v3.86.0: gold coin drop — the +500-point gold coin becomes the common drop (75% of the POWERUP_DROPS pool, config/drops.js); coin jingle + floating gold +500 + gold burst on pickup. v3.84.0: telegraphed enemy attacks + on-death hazards — standard enemies (EnemyBase) opt into telegraphed attacks (EnemyAttackModule.js) and on-death hazards (EnemyHazard.js) via ENEMY_TYPES attackType/onDeathEffect; Easter Egg ships unaffected. v3.83.0: drop policy + off-screen kill gate — DROP_RARITY replaced by DROP_POLICY (per-source chance + max drops) routed through js/core/DropManager.js; guaranteed special drops (shuttle mini poster, flyby robot, Spaceballs One chest) bypass it. v3.82.0: shuttle round-trip flyby — spawns off-screen right, flies left across the stage, flips only fully off-screen (sprite mirrored) and returns right, loops until destroyed (noEscape exempts it from the 80px off-screen cull); Spaceballs One one-way flyby flipped to bottom-right → top-left. v3.81.0: Spaceballs One — the rare unstoppable easter-egg ship (js/modes/EasterEggs/SpaceballsOne/): per-wave spawn roll (6%, max 2/mission) at the top of every combat wave, diagonal top-right → bottom-left sweep that obliterates everything in its path, brake-light bolt stream at the player, treasure-chest jackpot (one of EVERY power-up type) on destruction; dev panel "Spaceballs One" force-spawn button. v3.80.0: drop rarity overhaul — POWERUP_DROPS is now a rarity ladder (robot SUPER RARE 1%), DROP_RARITY per-source drop chances (enemy 8% / special 50%), both ships enter/exit every level (flyby egg + 2 shuttles woven into every combat wave), asteroids stream in constantly (2–4s), score crates fall in occasionally (12–20s). v3.79.0: dock arc coupler upgraded to a procedural pulsing plasma arc — drawDockArc in PlayerShipFx.js, midpoint-displacement crackle + Math.sin energy pulse + cyan shadow glow. v3.78.0: A/D strafe/spin control mode radios in the settings panel; the redundant fire-control pause button is removed. v3.77.0 Phase 4 modularization lock-in: 4-phase modular refactor complete — js/core, js/player/variants, js/bosses, js/enemies/sprites, js/combat, js/levels/LevelRegistry, js/input, js/ui; ship-select row generated by main.js from PLAYER_THEMES) -->
 <!DOCTYPE html>
 <html lang="en">
 <head>
   <!-- Built by build.mjs — single-file standalone build. Rebuild with: node build.mjs -->
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
-  <title>Kitty Vs Everything — v4.32.0</title>
+  <title>Kitty Vs Everything — v4.33.0</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='0.9em' font-size='90'%3E%F0%9F%90%B1%3C/text%3E%3C/svg%3E" />
   <style>
 /* Filename: style.css */
@@ -1706,6 +1706,29 @@ body {
               <button id="dev-aimbot" class="dev-full">TEST AIMBOT</button>
             </div>
             <span class="dev-hint">T key · auto-aim + fire at nearest enemy</span>
+          </div>
+        </details>
+        <!-- ── 2b · WEAPON TEST RIG (v4.33.0 — static targets + auto-fire +
+             detonation auto-screenshots; F7) ── -->
+        <details class="dev-acc" data-dev-acc="wtest">
+          <summary class="dev-acc-head">Weapon Test Rig</summary>
+          <div class="dev-acc-body dev-section">
+            <div class="dev-btn-row">
+              <button id="dev-wtest" class="dev-full">WEAPON TEST (F7)</button>
+            </div>
+            <label class="dev-mt">Test Weapon</label>
+            <div class="dev-select-row">
+              <select id="dev-wtest-weapon">
+                <option value="vulkan">Vulkan (auto)</option>
+                <option value="stun" selected>Stun Rockets (tesla darts)</option>
+                <option value="napalm">Napalm Rockets (firebombs)</option>
+              </select>
+            </div>
+            <div class="dev-btn-row dev-mt">
+              <button id="dev-wtest-auto" class="dev-full">AUTO-LOOP: ON</button>
+              <button id="dev-wtest-fire" class="dev-full">FIRE NOW</button>
+            </div>
+            <span class="dev-hint">F7 toggles · static ship + forced static targets, frozen world, auto-fire, auto-screenshot on detonation — film strip bottom-left; export via __KVE__.run('wtest export [i]')</span>
           </div>
         </details>
         <!-- ── 3 · PLAYER & CHEATS (quick-action grid + crosshair offset) ── -->
@@ -36588,7 +36611,7 @@ body {
   };
 
   // js/ui/HUD.js
-  var VERSION = "v4.32.0";
+  var VERSION = "v4.33.0";
   var HUD = class {
     constructor(game2) {
       this.game = game2;
@@ -36718,7 +36741,7 @@ body {
   };
 
   // js/ui/DevPanel.js
-  var VERSION2 = "v4.32.0";
+  var VERSION2 = "v4.33.0";
   var ADMIN_PASSPHRASES = ["eridaths mom", "eridath mom", "em"];
   function verifyAdminPassphrase(input) {
     return ADMIN_PASSPHRASES.includes(String(input ?? "").trim().toLowerCase());
@@ -36817,6 +36840,29 @@ body {
           if (e.text && e.text.indexOf("TEST AIMBOT") === 0) refreshAimbot();
         });
         refreshAimbot();
+      }
+      const wt = this.game.weaponTest;
+      const wtBtn = document.getElementById("dev-wtest");
+      const wtWeapon = document.getElementById("dev-wtest-weapon");
+      const wtAuto = document.getElementById("dev-wtest-auto");
+      const wtFire = document.getElementById("dev-wtest-fire");
+      if (wt && wtBtn) {
+        const refreshWt = () => {
+          wtBtn.classList.toggle("active", wt.active);
+          wtBtn.textContent = wt.active ? "WEAPON TEST: ON" : "WEAPON TEST (F7)";
+          wtAuto.classList.toggle("active", wt.autoLoop);
+          wtAuto.textContent = wt.autoLoop ? "AUTO-LOOP: ON" : "AUTO-LOOP: OFF";
+        };
+        wtBtn.onclick = () => wt.toggle();
+        wtWeapon.onchange = () => {
+          wt.weapon = wtWeapon.value;
+        };
+        wtAuto.onclick = () => {
+          wt.autoLoop = !wt.autoLoop;
+        };
+        wtFire.onclick = () => wt.fireNow();
+        bus.on("weaponTestChanged", refreshWt);
+        refreshWt();
       }
       const wrap = document.getElementById("dev-weapons");
       for (const wid of WEAPON_ORDER) {
@@ -37079,6 +37125,7 @@ body {
     const players = game2.players && game2.players.length ? game2.players : [game2.player];
     for (const b of game2.bullets) {
       if (!b.alive || !b.friendly) continue;
+      if (b.rocketKind) continue;
       for (const e of game2.enemies) {
         if (!e.alive) continue;
         const rr = b.radius + e.radius;
@@ -37921,6 +37968,337 @@ body {
       const bx = Math.min(t.x + r + 10, (g.viewW || 1280) - 175);
       const by = Math.max(12, t.y - 24);
       lines.forEach((s, i) => ctx.fillText(s, bx, by + i * 12));
+      ctx.restore();
+    }
+  };
+
+  // js/combat/WeaponTest.js
+  var TARGET_TYPE = "wasp";
+  var SHIP_POS = { x: 0.15, y: 0.5 };
+  var TARGET_SPOTS = [[0.7, 0.36], [0.78, 0.5], [0.7, 0.64]];
+  var ARM_TIME = 1;
+  var COOLDOWN_TIME = 2.5;
+  var FLIGHT_TIMEOUT = 4;
+  var CAPTURE_CAP = 8;
+  var THUMB_W = 288;
+  var WeaponTest = class {
+    constructor(game2) {
+      this.game = game2;
+      this.active = false;
+      this.weapon = "stun";
+      this.autoLoop = true;
+      this.phase = "idle";
+      this.phaseT = 0;
+      this.targets = [];
+      this.captures = [];
+      this.captureQueue = [];
+      this._fired = null;
+      this._savedGod = false;
+      this._banner = "";
+      this._bannerT = 0;
+      window.addEventListener("keydown", (e) => {
+        if (e.repeat || e.code !== "F7") return;
+        const tag = e.target && e.target.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA") return;
+        this.toggle();
+      });
+    }
+    /** True while the rig is engaged mid-mission (world gates key off this). */
+    get frozenWorld() {
+      return this.active && (this.game.state === "playing" || this.game.state === "bonus");
+    }
+    toggle() {
+      const g = this.game;
+      if (g.state === "menu") {
+        this._note("WEAPON TEST needs a live mission (F7 mid-combat)", "warn");
+        return;
+      }
+      if (this.active) this.deactivate();
+      else this.activate();
+      bus.emit("weaponTestChanged");
+    }
+    /** Engage the rig: pin the field, spawn the dummies, arm the cycle. */
+    activate() {
+      const g = this.game;
+      if (!g.player || g.player.dead) return;
+      this.active = true;
+      if (g.testAimbot && g.testAimbot.active) g.testAimbot.toggle();
+      this._savedGod = !!g.godMode;
+      g.godMode = true;
+      this._syncGodButton();
+      for (const e of g.enemies) e.alive = false;
+      g.enemies.length = 0;
+      g.fireZones.length = 0;
+      this.targets = TARGET_SPOTS.map((spot, i) => this.spawnOne(i));
+      this.phase = "arm";
+      this.phaseT = 0;
+      this._note("WEAPON TEST: ENGAGED \u2014 static rig, auto-fire " + this.weapon.toUpperCase() + " (F7 to disengage)", "good");
+    }
+    /** Disengage: unpin the world, restore god mode, drop the dummies. */
+    deactivate() {
+      if (!this.active) return;
+      const g = this.game;
+      this.active = false;
+      this.phase = "idle";
+      g.godMode = this._savedGod;
+      this._syncGodButton();
+      for (const e of g.enemies) delete e.wtStatic;
+      if (g.eggs && g.eggs.rnms) delete g.eggs.rnms.wtHome;
+      for (const t of this.targets) {
+        if (t && t.alive) {
+          t.alive = false;
+          t.hp = 0;
+        }
+      }
+      this.targets = [];
+      this.captureQueue = [];
+      this._banner = "";
+      this._note("WEAPON TEST: DISENGAGED \u2014 " + this.captures.length + " capture(s) kept", "info");
+    }
+    /** Mission reset hook (Game.start / restartLevel). */
+    resetMission() {
+      if (this.active) this.deactivate();
+      this.captures.length = 0;
+    }
+    /** FIRE NOW button / `wtest fire` — works engaged or idle. */
+    fireNow() {
+      const g = this.game;
+      if (g.state === "menu") return;
+      if (!this.active) this.activate();
+      if (this.phase === "idle") {
+        this.phase = "arm";
+        this.phaseT = ARM_TIME;
+      }
+    }
+    /** Common-section tick (Game.update, all states): state guard only. */
+    update(dt) {
+      const g = this.game;
+      if (!this.active) return;
+      if (g.state !== "playing" && g.state !== "bonus" || !g.player || g.player.dead) {
+        this.deactivate();
+      }
+    }
+    /**
+     * Playing-block tick (runs AFTER player.update): lock the rig ship,
+     * re-pin the static targets, advance the fire/capture state machine.
+     */
+    frame(dt) {
+      const g = this.game, p = g.player;
+      if (!p || p.dead) return;
+      g.godMode = true;
+      p.x = g.view.viewW * SHIP_POS.x;
+      p.y = g.view.viewH * SHIP_POS.y;
+      p.vx = 0;
+      p.vy = 0;
+      const alive = this.targets.filter((t) => t.alive);
+      if (alive.length) {
+        const t = alive[0];
+        const desired = Math.atan2(t.y - p.y, t.x - p.x);
+        let diff = desired - p.angle;
+        while (diff > Math.PI) diff -= TAU2;
+        while (diff < -Math.PI) diff += TAU2;
+        p.angle += diff * Math.min(1, dt * 18);
+      }
+      for (const t of this.targets) {
+        if (t.alive) {
+          t.x = t.wtHome.x;
+          t.y = t.wtHome.y;
+        }
+      }
+      const rnm = g.eggs && g.eggs.rnms;
+      if (rnm && rnm.alive) {
+        if (!rnm.wtHome) rnm.wtHome = { x: rnm.x, y: rnm.y };
+        rnm.x = rnm.wtHome.x;
+        rnm.y = rnm.wtHome.y;
+      }
+      for (const c of this.captureQueue) c.delay -= dt;
+      if (this._bannerT > 0) this._bannerT -= dt;
+      this.phaseT += dt;
+      if (this.phase === "arm") {
+        if (this.phaseT >= ARM_TIME) this.fire();
+      } else if (this.phase === "flight") {
+        this.checkDetonation();
+      } else if (this.phase === "cooldown") {
+        if (this.phaseT >= COOLDOWN_TIME) this.resetCycle();
+      }
+    }
+    /** Fire the selected weapon through the normal weapon path. */
+    fire() {
+      const g = this.game, p = g.player;
+      this.phaseT = 0;
+      this._fired = null;
+      if (this.weapon === "stun") {
+        stunRockets.launch(g, p);
+        this._fired = g.bullets.filter((b) => b.rocketKind === "stun");
+      } else if (this.weapon === "napalm") {
+        napalmRockets.launch(g, p);
+        this._fired = g.bullets.filter((b) => b.rocketKind === "napalm");
+      } else {
+        p.weapon = "vulkan";
+        fireNow(p);
+      }
+      this.phase = "flight";
+      this._detonated = false;
+      this.captureQueue = [];
+      this._flash("FIRED " + this.weapon.toUpperCase() + " \u2014 capturing detonation");
+      this._note("weapon test: fired " + this.weapon, "info");
+    }
+    /** Rocket weapons: the impact lands when the last carrier is gone. */
+    checkDetonation() {
+      const g = this.game;
+      if (this.weapon === "vulkan") {
+        const hit = this.targets.some((t) => !t.alive || t.hp < t.maxHp);
+        if (hit || this.phaseT >= 2.5) this.detonated();
+        return;
+      }
+      if (this._fired && this._fired.length) {
+        const live = this._fired.filter((b) => b.alive);
+        if (live.length === 0) this.detonated();
+        else if (this.phaseT >= FLIGHT_TIMEOUT) this.detonated();
+      } else if (this.phaseT >= 0.8) {
+        this.fire();
+      }
+    }
+    /** All carriers are gone → arm the captures RELATIVE TO THE DETONATION.
+     *  delay 0 is processed in the next postFrame — the frame the FX was
+     *  just drawn (one frame after the carriers died), so the impact FX
+     *  (arcs / firebloom / pool birth) is in the capture. */
+    detonated() {
+      if (this._detonated) return;
+      this._detonated = true;
+      this.captureQueue = [{ delay: 0, label: "impact" }];
+      if (this.weapon === "stun") this.captureQueue.push({ delay: 0.4, label: "stunned" });
+      if (this.weapon === "napalm") this.captureQueue.push({ delay: 0.8, label: "pool" });
+      this._flash("DETONATION \u2014 CAPTURE");
+    }
+    /**
+     * Called from Game.loop right AFTER render() — grabs the frame that was
+     * just drawn (the 2D canvas buffer is intact at this point), so the
+     * detonation FX (arcs / firebloom / pool) is in the capture.
+     */
+    postFrame() {
+      if (!this.active || !this.captureQueue.length) return;
+      const due = this.captureQueue.filter((c) => c.delay <= 0);
+      if (!due.length) return;
+      this.captureQueue = this.captureQueue.filter((c) => c.delay > 0);
+      for (const c of due) this.capture(c.label);
+      if (!this.captureQueue.length && this.phase === "flight") {
+        this.phase = "cooldown";
+        this.phaseT = 0;
+      }
+    }
+    /** Grab the just-rendered frame into the capture ring + film strip. */
+    capture(label) {
+      const g = this.game;
+      const scale = Math.min(1, 1280 / (g.view.viewW * g.view.q));
+      const w = Math.max(2, Math.round(g.view.viewW * g.view.q * scale));
+      const h = Math.max(2, Math.round(g.view.viewH * g.view.q * scale));
+      const full = document.createElement("canvas");
+      full.width = w;
+      full.height = h;
+      full.getContext("2d").drawImage(g.canvas, 0, 0);
+      const th = Math.max(2, Math.round(THUMB_W * h / w));
+      const thumb = document.createElement("canvas");
+      thumb.width = THUMB_W;
+      thumb.height = th;
+      thumb.getContext("2d").drawImage(full, 0, 0, THUMB_W, th);
+      const cap = { t: g.time, weapon: this.weapon, label, full, thumb };
+      this.captures.push(cap);
+      if (this.captures.length > CAPTURE_CAP) this.captures.shift();
+      this._flash("CAPTURED " + this.weapon.toUpperCase() + " " + label.toUpperCase() + " (" + this.captures.length + ")");
+      bus.emit("banner", { text: "WEAPON TEST \u2014 " + label.toUpperCase() + " CAPTURED", tone: "good", duration: 1.6 });
+      if (g.msglog) g.msglog.log("WEAPON TEST: captured " + this.weapon + " " + label, "info", g.time);
+      bus.emit("weaponTestCapture", cap);
+    }
+    /** End of a cycle: heal/respawn the dummies, burn the pools off. */
+    resetCycle() {
+      const g = this.game;
+      g.fireZones.length = 0;
+      for (let i = 0; i < this.targets.length; i++) {
+        const t = this.targets[i];
+        if (!t || !t.alive) {
+          this.targets[i] = this.spawnOne(i);
+          continue;
+        }
+        t.hp = t.maxHp;
+        t.stunTimer = 0;
+        t.burnTime = 0;
+        t.x = t.wtHome.x;
+        t.y = t.wtHome.y;
+      }
+      if (this.autoLoop) {
+        this.phase = "arm";
+        this.phaseT = 0;
+        this._flash("READY \u2014 RE-FIRING");
+      } else {
+        this.phase = "idle";
+        this._flash("CYCLE COMPLETE \u2014 FIRE NOW to repeat");
+      }
+    }
+    /** Spawn one static dummy at TARGET_SPOTS[i]. */
+    spawnOne(i) {
+      const g = this.game;
+      const [fx, fy] = TARGET_SPOTS[i];
+      const e = createEnemy({
+        type: TARGET_TYPE,
+        tier: "mob",
+        x: g.view.viewW * fx,
+        y: g.view.viewH * fy,
+        game: g
+      });
+      e.wtStatic = true;
+      e.wtHome = { x: g.view.viewW * fx, y: g.view.viewH * fy };
+      g.enemies.push(e);
+      return e;
+    }
+    // ─── READOUT (banner + capture film strip, above the HUD) ───
+    _flash(text) {
+      this._banner = text;
+      this._bannerT = 1.4;
+    }
+    _note(msg, tone = "info") {
+      const g = this.game;
+      if (g.msglog) g.msglog.log(msg, tone, g.time);
+      bus.emit("banner", { text: msg, tone, duration: 1.8 });
+    }
+    _syncGodButton() {
+      const b = document.getElementById("dev-god");
+      if (!b) return;
+      b.textContent = this.game.godMode ? "GOD: ON" : "GOD MODE";
+      b.classList.toggle("active", this.game.godMode);
+    }
+    draw(ctx) {
+      if (!this.active) return;
+      const g = this.game, W = g.view.viewW, H = g.view.viewH;
+      ctx.save();
+      const label = "WEAPON TEST \u2014 " + this.weapon.toUpperCase() + " \u2014 " + this.phase.toUpperCase() + (this._bannerT > 0 ? " \xB7 " + this._banner : "");
+      ctx.font = "12px monospace";
+      ctx.textBaseline = "middle";
+      const tw = ctx.measureText(label).width + 20;
+      ctx.fillStyle = "rgba(8, 12, 24, 0.78)";
+      ctx.fillRect(W / 2 - tw / 2, 32, tw, 20);
+      ctx.strokeStyle = "rgba(120, 200, 255, 0.55)";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(W / 2 - tw / 2 + 0.5, 32.5, tw - 1, 19);
+      ctx.fillStyle = "#9fe0ff";
+      ctx.fillText(label, W / 2 - tw / 2 + 10, 42);
+      const shown = this.captures.slice(-4);
+      let x = 8;
+      for (const cap of shown) {
+        const y = H - 8 - cap.thumb.height;
+        ctx.drawImage(cap.thumb, x, y);
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.5)";
+        ctx.strokeRect(x + 0.5, y + 0.5, cap.thumb.width - 1, cap.thumb.height - 1);
+        ctx.font = "10px monospace";
+        ctx.fillStyle = "#ffd54f";
+        ctx.fillText(cap.weapon.toUpperCase() + " " + cap.label.toUpperCase(), x + 4, y - 6);
+        x += cap.thumb.width + 10;
+      }
+      if (this.captures.length > shown.length) {
+        ctx.font = "10px monospace";
+        ctx.fillStyle = "rgba(255, 255, 255, 0.55)";
+        ctx.fillText("+" + (this.captures.length - shown.length) + " older", x + 4, H - 8 - 6);
+      }
       ctx.restore();
     }
   };
@@ -40441,6 +40819,18 @@ body {
         ebullets: g.ebullets.length,
         particles: g.particles.parts.length,
         aimbot: !!g.aimbot.active,
+        weaponTest: {
+          // v4.33.0: weapon-test rig state
+          active: g.weaponTest.active,
+          weapon: g.weaponTest.weapon,
+          autoLoop: g.weaponTest.autoLoop,
+          phase: g.weaponTest.phase,
+          captures: g.weaponTest.captures.length,
+          last: g.weaponTest.captures.length ? (() => {
+            const c = g.weaponTest.captures[g.weaponTest.captures.length - 1];
+            return { t: c.t, weapon: c.weapon, label: c.label };
+          })() : null
+        },
         eggs: g.eggs ? {
           // v3.27.0: easter-egg slots (EasterEgg manager)
           bender: g.eggs.bender ? {
@@ -40542,7 +40932,7 @@ body {
       };
       switch (cmd) {
         case "help":
-          return out("commands: help, state, snapshot, validate, clearlog, score <n>, hp <n>, lives <n>, wave <n>, count <n>, pause, resume, restart, aimbot [on|off], deploy [on|off]");
+          return out("commands: help, state, snapshot, validate, clearlog, score <n>, hp <n>, lives <n>, wave <n>, count <n>, pause, resume, restart, aimbot [on|off], deploy [on|off], wtest <on|off|fire|weapon <w>|export [i]>");
         case "state":
         case "snapshot":
           return out(JSON.stringify(this.snapshot(), null, 1));
@@ -40607,6 +40997,38 @@ body {
           const want = rest[0] === "on" ? true : rest[0] === "off" ? false : !p.fleetDeployed;
           if (want !== p.fleetDeployed) toggleFleetDeploy(p);
           return out("fleetDeployed = " + p.fleetDeployed + (p.minis.length ? "" : " (no minis docked)"));
+        }
+        case "wtest": {
+          const wt = g.weaponTest;
+          if (!wt) return err("no weapon test module");
+          const arg = rest[0];
+          if (!arg || arg === "toggle") {
+            wt.toggle();
+            return out("weapon test active = " + wt.active);
+          }
+          if (arg === "on") {
+            if (!wt.active) wt.toggle();
+            return out("weapon test active = " + wt.active);
+          }
+          if (arg === "off") {
+            if (wt.active) wt.toggle();
+            return out("weapon test active = " + wt.active);
+          }
+          if (arg === "fire") {
+            wt.fireNow();
+            return out("weapon test: fire queued");
+          }
+          if (arg === "weapon") {
+            wt.weapon = rest[1] || "stun";
+            return out("weapon test weapon = " + wt.weapon);
+          }
+          if (arg === "export") {
+            const i = rest[1] !== void 0 ? parseInt(rest[1], 10) : wt.captures.length - 1;
+            const cap = wt.captures[i];
+            if (!cap) return err("no capture " + i + " (" + wt.captures.length + " on file)");
+            return { ok: true, output: cap.full.toDataURL("image/jpeg", 0.9), meta: { weapon: cap.weapon, label: cap.label } };
+          }
+          return err("usage: wtest <on|off|toggle|fire|weapon <stun|napalm|vulkan>|export [i]>");
         }
         default:
           return err("unknown command: " + cmd + ' (try "help")');
@@ -42177,7 +42599,7 @@ body {
   };
 
   // js/core/Game.js
-  var VERSION3 = "v4.32.0";
+  var VERSION3 = "v4.33.0";
   var Game = class {
     constructor(canvas2) {
       this.canvas = canvas2;
@@ -42240,6 +42662,7 @@ body {
       this.msglog = new MessageLog();
       this.pauseMenu = new PauseMenu(this);
       this.testAimbot = new TestAimbot(this);
+      this.weaponTest = new WeaponTest(this);
       this.hudConsole = new HUDConsole(this);
       this.hudFireControl = new HUDFireControl(this);
       this.settings = new SettingsScreen(this);
@@ -42318,6 +42741,7 @@ body {
       this.particles.clear();
       this.aimbot.reset();
       if (this.testAimbot) this.testAimbot.active = false;
+      if (this.weaponTest) this.weaponTest.resetMission();
       this.hud.floaters = [];
       this.msglog.clear();
       document.getElementById("menu-screen").classList.add("hidden");
@@ -42410,6 +42834,7 @@ body {
       this.hudConsole.update();
       this.hudFireControl.update();
       this.render();
+      this.weaponTest.postFrame();
       this.input.endFrame();
       requestAnimationFrame(this.loop);
     }
@@ -42418,7 +42843,8 @@ body {
       this._checkViewportChange();
       updateStars(this.stars, dt, this.view.viewW, this.view.viewH);
       this.particles.update(dt);
-      this.aimbot.update(dt);
+      if (!this.weaponTest.frozenWorld) this.aimbot.update(dt);
+      this.weaponTest.update(dt);
       if (this.state === "client") {
         ClientMirror_default.update(dt);
         this.shake = Math.max(0, this.shake - dt * 20);
@@ -42426,28 +42852,38 @@ body {
         return;
       }
       if (this.state === "playing" || this.state === "bonus") {
+        const wt = this.weaponTest.frozenWorld;
         this.player.update(dt, this.input);
+        this.weaponTest.frame(dt);
         if (CoopManager_default.active) CoopManager_default.update(dt);
-        this.testAimbot.update(dt);
+        if (!wt) this.testAimbot.update(dt);
         updateHoming(this, dt);
         stunRockets.update(this, dt);
         napalmRockets.update(this, dt);
-        for (const b of this.bullets) b.update(dt);
-        for (const e of this.enemies) e.update(dt);
-        for (const p of this.powerups) p.update(dt);
+        for (const b of this.bullets) {
+          if (!wt || b.friendly) b.update(dt);
+        }
+        for (const e of this.enemies) {
+          if (!e.wtStatic) e.update(dt);
+        }
+        if (!wt) {
+          for (const p of this.powerups) p.update(dt);
+        }
         for (const z of this.fireZones) z.update(dt);
-        updateEnemyHazards(this, dt);
-        this.hazards.update(this, dt);
-        for (const bt of this.bonusTargets) bt.update(dt);
-        if (this.mode === "sard" && this.sard) this.sard.update(dt);
+        if (!wt) updateEnemyHazards(this, dt);
+        if (!wt) this.hazards.update(this, dt);
+        if (!wt) {
+          for (const bt of this.bonusTargets) bt.update(dt);
+        }
+        if (!wt && this.mode === "sard" && this.sard) this.sard.update(dt);
         syncMusicMode(this);
-        if (this.activeStage) {
+        if (!wt && this.activeStage) {
           this.activeStage.update(dt);
           if (this.activeStage.isComplete()) this.advanceStage();
         }
         runCollisions(this);
         this.cleanup();
-        lifeDropTick(this, dt);
+        if (!wt) lifeDropTick(this, dt);
       }
       this.shake = Math.max(0, this.shake - dt * 20);
       this.hud.update(dt);
@@ -42556,6 +42992,7 @@ body {
       this.aimbot.draw(ctx);
       this.testAimbot.draw(ctx);
       this.hud.draw(ctx);
+      this.weaponTest.draw(ctx);
       if (this.mode === "sard" && this.sard) this.sard.renderHud(ctx);
       ctx.restore();
     }
@@ -42660,7 +43097,7 @@ body {
   };
 
   // js/core/main.js
-  var VERSION4 = "v4.32.0";
+  var VERSION4 = "v4.33.0";
   if (/[?#]autopause=off/.test(location.search + location.hash)) {
     document.documentElement.dataset.autopause = "off";
   }

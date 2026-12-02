@@ -53,7 +53,7 @@
 //          Spawning" (the primary debug tab) opens by default; every group's
 //          open state is remembered in localStorage (kve-dev-acc). The
 //          jukebox gains an explicit PLAY button next to STOP.
-export const VERSION = 'v4.32.0';
+export const VERSION = 'v4.33.0';
 import { ENEMY_TYPES, TIERS, WEAPONS, WEAPON_ORDER, MINI_SHIP, ASTEROID } from '../core/config.js';
 import { SONGS, PLAYLISTS } from '../core/audio/MusicPlaylists.js'; // v4.11.0: jukebox track list; v4.15.0: playlist queues
 import { audio } from '../core/AudioSystem.js'; // v4.11.0: jukebox preview API
@@ -182,6 +182,28 @@ export default class DevPanel {
     }
 
     // Weapon override buttons
+    // ─── v4.33.0: WEAPON TEST MODULE (static rig + auto-fire +
+    //     detonation auto-screenshots; F7 key) ───
+    const wt = this.game.weaponTest;
+    const wtBtn = document.getElementById('dev-wtest');
+    const wtWeapon = document.getElementById('dev-wtest-weapon');
+    const wtAuto = document.getElementById('dev-wtest-auto');
+    const wtFire = document.getElementById('dev-wtest-fire');
+    if (wt && wtBtn) {
+      const refreshWt = () => {
+        wtBtn.classList.toggle('active', wt.active);
+        wtBtn.textContent = wt.active ? 'WEAPON TEST: ON' : 'WEAPON TEST (F7)';
+        wtAuto.classList.toggle('active', wt.autoLoop);
+        wtAuto.textContent = wt.autoLoop ? 'AUTO-LOOP: ON' : 'AUTO-LOOP: OFF';
+      };
+      wtBtn.onclick = () => wt.toggle();
+      wtWeapon.onchange = () => { wt.weapon = wtWeapon.value; };
+      wtAuto.onclick = () => { wt.autoLoop = !wt.autoLoop; };
+      wtFire.onclick = () => wt.fireNow();
+      bus.on('weaponTestChanged', refreshWt);
+      refreshWt();
+    }
+
     const wrap = document.getElementById('dev-weapons');
     for (const wid of WEAPON_ORDER) {
       const b = document.createElement('button');

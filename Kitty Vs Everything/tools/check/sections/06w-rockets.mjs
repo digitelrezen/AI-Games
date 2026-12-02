@@ -52,9 +52,11 @@ console.log('\n[6w] v3.70.0 modular specialized rockets (BaseRocket + StunRocket
     gameSrc2.includes("import { napalmRockets } from '../combat/NapalmRockets.js'"));
   check('Game: ticks stunRockets.update + napalmRockets.update',
     gameSrc2.includes('stunRockets.update(this, dt);') && gameSrc2.includes('napalmRockets.update(this, dt);'));
+  // v4.33.0: the bullet-integration line is rig-gated (weapon test) — keep in sync with Game.js.
+  const BULLET_LINE = 'for (const b of this.bullets) { if (!wt || b.friendly) b.update(dt); }';
   check('Game: rocket update runs before bullet position integration',
     gameSrc2.indexOf('stunRockets.update(this, dt);') !== -1 &&
-    gameSrc2.indexOf('stunRockets.update(this, dt);') < gameSrc2.indexOf('for (const b of this.bullets) b.update(dt);'));
+    gameSrc2.indexOf('stunRockets.update(this, dt);') < gameSrc2.indexOf(BULLET_LINE));
 
   // PlayerWeapons: fires delegate to the module singletons (no inline salvo)
   const pwSrc4 = fs.readFileSync(path.join(ROOT, 'js/player/PlayerWeapons.js'), 'utf8');

@@ -6,7 +6,7 @@
 // v3.3.0: Extracted from Game.js (module split of oversized files) + new
 //         fleet damage routing: docked mini-ships intercept enemy fire and
 //         ramming BEFORE the main hull (minis first, then hull).
-export const VERSION = 'v3.3.0';
+export const VERSION = 'v4.33.0';
 import { dist2 } from '../core/utils.js';
 import { applyWeaponHit, onEnemyDeath } from './Combat.js';
 import { bus } from '../core/EventBus.js';
@@ -18,6 +18,14 @@ export function runCollisions(game) {
   // ─── FRIENDLY BULLETS → enemies / bonus targets / destructible crates ───
   for (const b of game.bullets) {
     if (!b.alive || !b.friendly) continue;
+    // v4.33.0: rocket carriers handle their own impact — the BaseRocket
+    // steer (contact detonation) and the life self-destruct BOTH call
+    // detonate(). The plain bullet path below would otherwise consume a
+    // carrier as a 0-damage bullet on a one-frame integration race (the
+    // steer's pre-integration check sees 23 px, the post-integration
+    // collision check sees 14 px) — the stun/napalm explosion silently
+    // never happened and the status effects never applied.
+    if (b.rocketKind) continue;
     for (const e of game.enemies) {
       if (!e.alive) continue;
       const rr = b.radius + e.radius;

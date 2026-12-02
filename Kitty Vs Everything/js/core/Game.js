@@ -318,7 +318,7 @@
 //          primary-weapon master bus WEAPON_BUS_GAIN 0.65 in
 //          SoundEffects.js and the rebuilt vulkanShot() dual-layer
 //          mechanical snap). Milestone version synced with package.json.
-export const VERSION = 'v4.32.0';
+export const VERSION = 'v4.33.0';
 import { PLAYER } from './config.js';
 import ViewScaler from './ViewScaler.js'; // v3.12.0: display scaling + fullscreen (U)
 import { loadAssets } from './AssetManager.js'; // v3.33.0: shared PNG pipeline (power-up art)
@@ -351,6 +351,7 @@ import { KEYBINDS } from '../input/Keybinds.js';
 import MessageLog from '../ui/MessageLog.js';
 import PauseMenu from '../ui/PauseMenu.js';
 import TestAimbot from '../combat/TestAimbot.js';
+import WeaponTest from '../combat/WeaponTest.js'; // v4.33.0: dev weapon-test rig (F7 / dev panel)
 import HUDConsole from '../ui/HUDConsole.js';
 import HUDFireControl from '../ui/HUDFireControl.js';
 import SettingsScreen from '../ui/SettingsScreen.js';
@@ -447,6 +448,7 @@ export default class Game {
     this.msglog = new MessageLog();
     this.pauseMenu = new PauseMenu(this);
     this.testAimbot = new TestAimbot(this);
+    this.weaponTest = new WeaponTest(this); // v4.33.0: static weapon-test rig (auto-fire + detonation auto-screenshots)
     this.hudConsole = new HUDConsole(this);
     this.hudFireControl = new HUDFireControl(this);
     this.settings = new SettingsScreen(this);
@@ -516,6 +518,7 @@ export default class Game {
     this.particles.clear();
     this.aimbot.reset();
     if (this.testAimbot) this.testAimbot.active = false; // v3.14.0: no carry-over
+    if (this.weaponTest) this.weaponTest.resetMission(); // v4.33.0: rig off + fresh capture list per run
     this.hud.floaters = [];
     this.msglog.clear(); // v3.14.0: fresh mission log
     document.getElementById('menu-screen').classList.add('hidden');
@@ -613,6 +616,7 @@ export default class Game {
     this.hudConsole.update();     // v3.14.0: DOM combat console (every frame)
     this.hudFireControl.update(); // v3.14.0: DOM fire-control dashboard
     this.render();
+    this.weaponTest.postFrame(); // v4.33.0: detonation auto-screenshots grab the just-rendered frame
     this.input.endFrame();
     requestAnimationFrame(this.loop);
   }
@@ -622,7 +626,8 @@ export default class Game {
     this._checkViewportChange(); // v3.13.0: seamless resize handling
     updateStars(this.stars, dt, this.view.viewW, this.view.viewH);
     this.particles.update(dt);
-    this.aimbot.update(dt);
+    if (!this.weaponTest.frozenWorld) this.aimbot.update(dt); // v4.33.0: rig freezes the easter-egg aimbot
+    this.weaponTest.update(dt); // v4.33.0: weapon-test state guard
     if (this.state === 'client') {
       // v3.20.0: LAN client — no local simulation; send P2 input + mirror.
       clientMirror.update(dt);
@@ -631,19 +636,21 @@ export default class Game {
       return;
     }
     if (this.state === 'playing' || this.state === 'bonus') {
+      const wt = this.weaponTest.frozenWorld; // v4.33.0: weapon-test rig gates the world below
       this.player.update(dt, this.input);
+      this.weaponTest.frame(dt); // v4.33.0: lock the rig ship + run the auto-fire cycle
       if (coopManager.active) coopManager.update(dt); // v3.20.0: P2 (local / remote)
-      this.testAimbot.update(dt); // v3.14.0: dev test aimbot (aim + fireNow)
+      if (!wt) this.testAimbot.update(dt); // v3.14.0: dev test aimbot (aim + fireNow) — v4.33.0: rig-gated
       updateHoming(this, dt);
       stunRockets.update(this, dt); // v3.70.0: modular rocket steering/detonation before movement
       napalmRockets.update(this, dt); // v3.70.0: each singleton filters its own carriers
-      for (const b of this.bullets) b.update(dt);
-      for (const e of this.enemies) e.update(dt);
-      for (const p of this.powerups) p.update(dt);
+      for (const b of this.bullets) { if (!wt || b.friendly) b.update(dt); } // v4.33.0: rig freezes enemy bullets
+      for (const e of this.enemies) { if (!e.wtStatic) e.update(dt); } // v4.33.0: rig targets stay pinned
+      if (!wt) { for (const p of this.powerups) p.update(dt); } // v4.33.0: rig-gated
       for (const z of this.fireZones) z.update(dt); // v3.11.0: napalm pool DoT
-      updateEnemyHazards(this, dt); // v3.84.0: on-death hazard pools/bombs (self-culls)
-      this.hazards.update(this, dt); // v3.97.0: hazard field (own spawner; combat levels only)
-      for (const bt of this.bonusTargets) bt.update(dt);
+      if (!wt) updateEnemyHazards(this, dt); // v3.84.0: on-death hazard pools/bombs (self-culls) — v4.33.0: rig-gated
+      if (!wt) this.hazards.update(this, dt); // v3.97.0: hazard field (own spawner; combat levels only) — v4.33.0: rig-gated
+      if (!wt) { for (const bt of this.bonusTargets) bt.update(dt); } // v4.33.0: rig-gated
       // v3.76.0: the active stage (combat wave or bonus round) is driven
       // through the uniform LevelRegistry interface; completion advances
       // the manifest (Game.advanceStage) — no stage-type branching here.
@@ -651,15 +658,15 @@ export default class Game {
       // facade (camera + spawners + house base + radar) instead of the wave
       // manifest; activeStage stays null in SAR mode so the block below is
       // a no-op and the classic stage flow is untouched.
-      if (this.mode === 'sard' && this.sard) this.sard.update(dt);
+      if (!wt && this.mode === 'sard' && this.sard) this.sard.update(dt); // v4.33.0: rig-gated
       syncMusicMode(this); // v4.4.0: dynamic soundtrack (open/combat/boneyard/boss)
-      if (this.activeStage) {
+      if (!wt && this.activeStage) {
         this.activeStage.update(dt);
         if (this.activeStage.isComplete()) this.advanceStage();
       }
       runCollisions(this);
       this.cleanup();
-      lifeDropTick(this, dt); // v4.30.0: extra-life timer (the only life source)
+      if (!wt) lifeDropTick(this, dt); // v4.30.0: extra-life timer (the only life source) — v4.33.0: rig-gated
     }
     this.shake = Math.max(0, this.shake - dt * 20);
     this.hud.update(dt);
@@ -780,6 +787,7 @@ export default class Game {
     this.aimbot.draw(ctx); // v3.27.0: easter eggs (Bender + Planet Express ship)
     this.testAimbot.draw(ctx); // v3.14.0: trajectory / reticle readout
     this.hud.draw(ctx);
+    this.weaponTest.draw(ctx); // v4.33.0: weapon-test banner + capture film strip
     // v3.99.0: SEARCH & DESTROY — the house-base HP HUD + cockpit radar
     // (screen space, top of the stack, after the classic HUD).
     if (this.mode === 'sard' && this.sard) this.sard.renderHud(ctx);

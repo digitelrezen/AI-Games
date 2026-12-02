@@ -155,8 +155,9 @@ export default async function run() {
       gameSrc.includes("opts.mode === 'sard'") && gameSrc.includes('this.sard = new SearchAndDestroy(this)'));
     check('Game.js: SAR frees the ship from classic screen bounds (freeBounds)',
       gameSrc.includes('this.player.freeBounds = true'));
+    // v4.33.0: the sard tick is rig-gated (weapon test) — keep in sync with Game.js.
     check('Game.js: ticks sard.update(dt) in the playing loop',
-      gameSrc.includes("if (this.mode === 'sard' && this.sard) this.sard.update(dt)"));
+      gameSrc.includes("if (!wt && this.mode === 'sard' && this.sard) this.sard.update(dt)"));
     check('Game.js: renders the sector background in place of the starfield',
       gameSrc.includes('this.sard.renderBackground(ctx)'));
     check('Game.js: renders the SAR HUD after the classic HUD',
