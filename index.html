@@ -6,7 +6,7 @@
   <!-- Built by build.mjs — single-file standalone build. Rebuild with: node build.mjs -->
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
-  <title>Kitty Vs Everything — v4.33.0</title>
+  <title>Kitty Vs Everything — v4.33.1</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='0.9em' font-size='90'%3E%F0%9F%90%B1%3C/text%3E%3C/svg%3E" />
   <style>
 /* Filename: style.css */
@@ -36611,7 +36611,7 @@ body {
   };
 
   // js/ui/HUD.js
-  var VERSION = "v4.33.0";
+  var VERSION = "v4.33.1";
   var HUD = class {
     constructor(game2) {
       this.game = game2;
@@ -38081,8 +38081,13 @@ body {
     /**
      * Playing-block tick (runs AFTER player.update): lock the rig ship,
      * re-pin the static targets, advance the fire/capture state machine.
+     * v4.33.1: the WHOLE bench is gated on `active` — the call site is
+     * unconditional, so this guard is what keeps normal play untouched
+     * (v4.33.0 shipped without it: the ship pinned + godMode forced on
+     * every frame of every mission, and the player could not move).
      */
     frame(dt) {
+      if (!this.active) return;
       const g = this.game, p = g.player;
       if (!p || p.dead) return;
       g.godMode = true;
@@ -42599,7 +42604,7 @@ body {
   };
 
   // js/core/Game.js
-  var VERSION3 = "v4.33.0";
+  var VERSION3 = "v4.33.1";
   var Game = class {
     constructor(canvas2) {
       this.canvas = canvas2;
@@ -43097,7 +43102,7 @@ body {
   };
 
   // js/core/main.js
-  var VERSION4 = "v4.33.0";
+  var VERSION4 = "v4.33.1";
   if (/[?#]autopause=off/.test(location.search + location.hash)) {
     document.documentElement.dataset.autopause = "off";
   }

@@ -1,5 +1,5 @@
 // Filename: WeaponTest.js
-// Kitty Vs Everything — v4.33.0 (module v1.0.0)
+// Kitty Vs Everything — v4.33.1 (module v1.0.0)
 // WEAPON TEST MODULE (developer tooling — NOT gameplay). Toggled from the
 // Dev Panel (Weapon Test Rig group) or the F7 hotkey.
 // While engaged it builds a STATIC TEST BENCH so weapon changes can be
@@ -154,8 +154,13 @@ export default class WeaponTest {
   /**
    * Playing-block tick (runs AFTER player.update): lock the rig ship,
    * re-pin the static targets, advance the fire/capture state machine.
+   * v4.33.1: the WHOLE bench is gated on `active` — the call site is
+   * unconditional, so this guard is what keeps normal play untouched
+   * (v4.33.0 shipped without it: the ship pinned + godMode forced on
+   * every frame of every mission, and the player could not move).
    */
   frame(dt) {
+    if (!this.active) return; // idle = zero gameplay effect
     const g = this.game, p = g.player;
     if (!p || p.dead) return;
     g.godMode = true; // ride out any stage-flow god reset mid-rig
