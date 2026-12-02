@@ -38,15 +38,30 @@ npm run preview    # serve the packaged build → http://localhost:4173
 > upgrade): headless validation may use browser screenshots for visual
 > checks, alongside console output + `window.__game` JS evaluation.
 
-## Current state (Step 1)
+## Current state (backbone — tasks 1–4 done)
 
 - Test arena: lit grid ground, perimeter walls, cover barriers, pillars,
   glowing cat-eye landmark, soft shadows
-- First-person controller: pointer-lock look, WASD/sprint/jump, gravity,
-  AABB collision
-- Visible test model: procedural GM super-cat avatar (glowing eyes,
-  wagging tail) + pistol viewmodel with muzzle flash, tracers, impacts
-- 9-lives HUD (🐱/💀), dev console, debug overlay, LAN hooks scaffold
+- First-person controller (task 2): velocity-based grounded — bunny hop,
+  jump buffer/coyote, contextual Ctrl slide/crouch; `Keybinds` data module
+  (hold OR toggle per binding)
+- Player profile + creation screen (task 3): localStorage `cop_profile_v1`,
+  class picker with live avatar re-tint, name-gated start, auto-resume on
+  reload
+- **Actor model + co-op squad (task 4):** player and bots share one
+  `Actor` + grounded controller fed by `Keybinds` or `BotBrain`
+  (`MovementSource`); squad = 3 slots, `fill()` auto-fills cat bots (any
+  class combo); bots follow / engage-nearest / revive; **nine lives
+  removed** — lethal damage downs the player: a titan bot re-joins 12 m
+  behind and runs to revive on the spot, or the 12 s timer respawns at the
+  safe spot (3 s grace); `SegmentedBody` groups the avatar into 7
+  gore-ready segments (task 7 groundwork)
+- **HUD map:** top-left SQUAD/HP rows + **radar panel** (player centered,
+  squad + enemy blips); **M toggles the full map** (70% centered, input
+  gated while open); DOWN overlay with live revive line
+- Test dummies in the arena; dev console: `map | kill | dummy [n] | dclear |
+  killbot | squad | respawn`; `index.html` carries a `window.__errs`
+  boot-error hook
 - Gore/blood/destructible-body framework mapped (scaffolds in
   `src/effects/gore/`)
 - **2026-12-02 (v8 audit fixes):** pistol viewmodel now renders in front

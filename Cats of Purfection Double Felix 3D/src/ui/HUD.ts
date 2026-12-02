@@ -1,95 +1,387 @@
-import { Scene } from '@babylonjs/core';
-import { AdvancedDynamicTexture, Control, TextBlock } from '@babylonjs/gui';
+import { Scene, Vector3 } from '@babylonjs/core';
+import { AdvancedDynamicTexture, Control, Ellipse, Rectangle, TextBlock } from '@babylonjs/gui';
 import { EventBus, GameEvents } from '../events/EventBus';
-import { GameConfig } from '../game/GameConfig';
+import type { Actor } from '../entities/actors/Actor';
+
+/** World positions the Game feeds the map each frame. */
+export interface HudMapData {
+  playerPos: Vector3;
+  squad: { name: string; pos: Vector3 }[];
+  enemies: { pos: Vector3 }[];
+  safePos: Vector3;
+  arenaCenter: Vector3;
+  arenaSize: number;
+}
 
 /**
- * In-game HUD (Babylon GUI v8): crosshair, 9-lives display, weapon name,
- * and a control hint. Lives update via the event bus.
+ * In-game HUD (Babylon GUI v8): crosshair, top-LEFT squad/HP rows and the
+ * combined MINI-MAP + RADAR panel (user 2026-12-02), a DOWN overlay for the
+ * death model, weapon name and control hints.
  *
- * BABYLON GUI v8 ALIGNMENT MODEL (verified 2026-12-02 — every HUD row used
- * to render dead-center because of this):
- *  - A TextBlock's `horizontalAlignment`/`verticalAlignment` only position
- *    the CONTROL'S BOX. For a 100%x100% control on a fullscreen ADT that is
- *    a no-op (the box fills the parent under any alignment).
- *  - Where the TEXT is drawn inside the box is controlled by the separate
- *    `textHorizontalAlignment`/`textVerticalAlignment` properties, which
- *    default to CENTER/CENTER (the old implicit top-left is gone).
- *  => Anchor HUD rows with the TEXT alignments (and keep explicit control
- *    alignment for clarity).
+ * MAP MODES (M key, edge-triggered by the Game):
+ *  - RADAR (default, top-left): player at center, squad/enemies relative,
+ *    out-of-range dots clamp to the rim.
+ *  - FULL: the whole arena, absolute positions, centered large overlay.
+ *  While FULL is open the Game gates player input (same pattern as the
+ *  dev console).
+ *
+ * The old 9-lives row is GONE — death is down/revive/respawn (see Actor).
+ *
+ * BABYLON GUI v8 ALIGNMENT MODEL (verified 2026-12-02 — §14.6): anchor HUD
+ * rows with the TEXT alignments; absolute placement uses leftInPixels/
+ * topInPixels + LEFT/TOP control alignment. Map dots are placed with
+ * leftInPixels/topInPixels inside the map panel.
  */
 export class HUD {
   private texture: AdvancedDynamicTexture;
-  private livesText: TextBlock;
+  private squadText: TextBlock;
+  private hpText: TextBlock;
   private weaponText: TextBlock;
   private getWeaponName: () => string;
 
-  constructor(scene: Scene, canvas: HTMLCanvasElement, eventBus: EventBus, getWeaponName: () => string) {
+  // map panel (top-left)
+  private mapPanel: Rectangle;
+  private mapRing: Ellipse;
+  private mapTitle: TextBlock;
+  private playerMarker: TextBlock;
+  private safeMarker: TextBlock;
+  private squadDots: Ellipse[] = [];
+  private enemyDots: Ellipse[] = [];
+
+  // down overlay (center)
+  private downTitle: TextBlock;
+  private downSub: TextBlock;
+  private downRevive: TextBlock;
+
+  private player: Actor;
+  private squadStats: () => [number, number];
+  private mapData: () => HudMapData;
+  mapMode: 'radar' | 'full' = 'radar';
+  private reviveLine = '';
+
+  /**
+   * @param mapData world positions (Game provides; empty-safe before the run)
+   */
+  constructor(
+    scene: Scene,
+    canvas: HTMLCanvasElement,
+    eventBus: EventBus,
+    getWeaponName: () => string,
+    player: Actor,
+    squadStats: () => [number, number],
+    mapData: () => HudMapData
+  ) {
     this.getWeaponName = getWeaponName;
+    this.player = player;
+    this.squadStats = squadStats;
+    this.mapData = mapData;
+
     this.texture = AdvancedDynamicTexture.CreateFullscreenUI('hud', undefined, scene);
 
-    // crosshair (screen center)
-    const cross = new TextBlock('crosshair', '+');
-    cross.fontSize = 28;
-    cross.color = '#ffffffcc';
-    cross.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
-    cross.verticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
-    cross.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
-    cross.textVerticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
-    cross.isPointerBlocker = false;
-    this.texture.addControl(cross);
+    // ---- top-left rows -------------------------------------------------
+    this.squadText = this.row('squad', 10, 8, 22, '#ffd166');
+    this.hpText = this.row('hp', 10, 36, 18, '#9ef0ff');
 
-    // lives (top-left)
-    this.livesText = new TextBlock('lives', '');
-    this.livesText.fontSize = 22;
-    this.livesText.color = '#ffd166';
-    this.livesText.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
-    this.livesText.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
-    this.livesText.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
-    this.livesText.textVerticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
-    this.livesText.isPointerBlocker = false;
-    this.texture.addControl(this.livesText);
-    this.setLives(GameConfig.lives.max);
+    // ---- mini-map + radar panel (top-left, under the rows) --------------
+    // v8: Container has `background`; the border is `color` + `thickness`.
+    this.mapPanel = new Rectangle('mapPanel');
+    this.mapPanel.background = 'rgba(8, 12, 18, 0.78)';
+    this.mapPanel.color = '#3a4a5a';
+    this.mapPanel.thickness = 2;
+    this.mapPanel.isPointerBlocker = false;
 
-    // weapon (bottom-right)
+    this.mapRing = new Ellipse('mapRing');
+    this.mapRing.thickness = 1.5;
+    this.mapRing.color = '#3a4a5a';
+    this.mapRing.background = '';
+    this.mapRing.isPointerBlocker = false;
+    this.mapPanel.addControl(this.mapRing);
+
+    this.mapTitle = this.row('mapTitle', 8, 6, 13, '#8fa3b8', this.mapPanel);
+    this.applyMapSize(); // sizes panel + ring — all children must exist first
+    this.texture.addControl(this.mapPanel);
+
+    this.playerMarker = this.marker('you', '▲', '#ffffff');
+    this.safeMarker = this.marker('safe', '⌂', '#4ade80');
+
+    // dot pools
+    for (let i = 0; i < 8; i++) this.squadDots.push(this.dot(`squadDot${i}`, '#22d3ee'));
+    for (let i = 0; i < 10; i++) this.enemyDots.push(this.dot(`enemyDot${i}`, '#f87171'));
+
+    // ---- center down overlay --------------------------------------------
+    this.downTitle = this.centerRow('downTitle', 'DOWN', 46, '#ff5252', 8);
+    this.downSub = this.centerRow('downSub', '', 20, '#ffffffcc', 58);
+    this.downRevive = this.centerRow('downRevive', '', 17, '#22d3ee', 88);
+    for (const c of [this.downTitle, this.downSub, this.downRevive]) {
+      c.isVisible = false;
+      c.isPointerBlocker = false;
+      this.texture.addControl(c);
+    }
+
+    // ---- bottom rows -----------------------------------------------------
     this.weaponText = new TextBlock('weapon', '');
     this.weaponText.fontSize = 20;
     this.weaponText.color = '#9ef0ff';
+    // fixed box anchored bottom-right; text right-aligned INSIDE the box
+    // (no vertical text alignment — that double-offsets the box in v8)
+    this.weaponText.widthInPixels = 320;
+    this.weaponText.heightInPixels = 28;
     this.weaponText.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
     this.weaponText.verticalAlignment = Control.VERTICAL_ALIGNMENT_BOTTOM;
     this.weaponText.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
-    this.weaponText.textVerticalAlignment = Control.VERTICAL_ALIGNMENT_BOTTOM;
     this.weaponText.isPointerBlocker = false;
     this.texture.addControl(this.weaponText);
 
-    // hint (bottom-center)
     const hint = new TextBlock(
       'hint',
-      'Click to lock mouse  |  WASD move  |  Shift sprint  |  Space jump  |  LMB fire  |  ` dev console'
+      'WASD move | Shift sprint | Ctrl crouch/slide | Space jump | LMB fire | M map | ` dev console'
     );
     hint.fontSize = 14;
     hint.color = '#ffffff88';
     hint.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
     hint.verticalAlignment = Control.VERTICAL_ALIGNMENT_BOTTOM;
-    hint.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
-    hint.textVerticalAlignment = Control.VERTICAL_ALIGNMENT_BOTTOM;
     hint.isPointerBlocker = false;
     this.texture.addControl(hint);
 
-    eventBus.on(GameEvents.LivesChanged, (payload) => {
-      this.setLives(payload as number);
+    // crosshair (screen center, under the overlay rows)
+    const cross = new TextBlock('crosshair', '+');
+    cross.fontSize = 28;
+    cross.color = '#ffffffcc';
+    cross.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+    cross.verticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
+    cross.isPointerBlocker = false;
+    this.texture.addControl(cross);
+
+    // ---- events (death model + squad) ------------------------------------
+    eventBus.on(GameEvents.HpChanged, (payload) => {
+      const p = payload as { actor: Actor; hp: number; maxHp: number };
+      if (p.actor === this.player) {
+        this.hpText.text = `HP ${Math.max(0, Math.ceil(p.hp))}/${p.maxHp}`;
+      }
+    });
+    eventBus.on(GameEvents.ActorDied, (payload) => {
+      const p = payload as { actor: Actor; downed: boolean; respawnIn: number };
+      if (p.actor !== this.player) return;
+      if (p.downed) {
+        this.reviveLine = '';
+        this.downTitle.isVisible = true;
+        this.downSub.isVisible = true;
+        this.downRevive.isVisible = false;
+      }
+    });
+    eventBus.on(GameEvents.ReviveStarted, (payload) => {
+      const p = payload as { by: Actor; target: Actor; time: number };
+      if (p.target === this.player) {
+        this.reviveLine = `${p.by.name} is reviving you… ${p.time.toFixed(1)}s`;
+        this.downRevive.isVisible = true;
+      }
+    });
+    eventBus.on(GameEvents.ReviveProgress, (payload) => {
+      const p = payload as { by: Actor; target: Actor; t: number };
+      if (p.target === this.player) {
+        this.reviveLine = `${p.by.name} is reviving you… ${p.t.toFixed(1)}s`;
+        this.downRevive.isVisible = true;
+      }
+    });
+    eventBus.on(GameEvents.ReviveComplete, (payload) => {
+      const p = payload as { target: Actor };
+      if (p.target === this.player) this.hideDown();
+    });
+    eventBus.on(GameEvents.ActorRespawned, (payload) => {
+      const p = payload as { actor: Actor };
+      if (p.actor === this.player) this.hideDown();
     });
   }
 
-  private setLives(n: number): void {
-    const max = GameConfig.lives.max;
-    const alive = '🐱'.repeat(Math.max(0, n));
-    const lost = '💀'.repeat(Math.max(0, max - n));
-    this.livesText.text = `LIVES ${n}/${max}  ${alive}${lost}`;
+  // ---------------------------------------------------------------- helpers
+
+  private row(name: string, x: number, y: number, size: number, color: string, parent?: Rectangle): TextBlock {
+    const t = new TextBlock(name, '');
+    t.fontSize = size;
+    t.color = color;
+    t.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
+    t.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
+    t.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
+    t.textVerticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
+    t.leftInPixels = x;
+    t.topInPixels = y;
+    t.isPointerBlocker = false;
+    (parent ?? this.texture).addControl(t);
+    return t;
+  }
+
+  /** Centered row pinned to a fixed distance from the vertical center. */
+  private centerRow(name: string, text: string, size: number, color: string, centerOffset: number): TextBlock {
+    const t = new TextBlock(name, text);
+    t.fontSize = size;
+    t.color = color;
+    t.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+    t.verticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
+    // offset pixels from the vertical center (§14.6: offset then align)
+    t.topInPixels = centerOffset;
+    t.isPointerBlocker = false;
+    return t;
+  }
+
+  private marker(name: string, text: string, color: string): TextBlock {
+    const t = new TextBlock(name, text);
+    t.fontSize = 18;
+    t.color = color;
+    // fixed-size box so placeAt() pins the glyph, not a full-panel stretch
+    t.widthInPixels = 18;
+    t.heightInPixels = 18;
+    t.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
+    t.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
+    t.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+    t.textVerticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
+    t.isPointerBlocker = false;
+    this.mapPanel.addControl(t);
+    return t;
+  }
+
+  private dot(name: string, color: string): Ellipse {
+    const e = new Ellipse(name);
+    e.widthInPixels = 7;
+    e.heightInPixels = 7;
+    e.background = color;
+    e.color = '';
+    e.thickness = 0;
+    e.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
+    e.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
+    e.isPointerBlocker = false;
+    e.isVisible = false;
+    this.mapPanel.addControl(e);
+    return e;
+  }
+
+  /** Switch the panel between the corner radar and the full map. */
+  toggleMap(): void {
+    this.mapMode = this.mapMode === 'radar' ? 'full' : 'radar';
+    this.applyMapSize();
+  }
+
+  get mapOpen(): boolean {
+    return this.mapMode === 'full';
+  }
+
+  private applyMapSize(): void {
+    if (this.mapMode === 'radar') {
+      // top-left corner (under the two rows), fixed size
+      this.mapPanel.widthInPixels = 160;
+      this.mapPanel.heightInPixels = 160;
+      this.mapPanel.leftInPixels = 10;
+      this.mapPanel.topInPixels = 64;
+      this.mapPanel.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
+      this.mapPanel.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
+      this.mapTitle.text = 'RADAR';
+      this.mapRing.isVisible = true;
+    } else {
+      // bare numbers are PERCENTAGE ratios in v8 (0.7 = 70%) — centered
+      this.mapPanel.width = 0.7;
+      this.mapPanel.height = 0.7;
+      this.mapPanel.leftInPixels = 0;
+      this.mapPanel.topInPixels = 0;
+      this.mapPanel.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+      this.mapPanel.verticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
+      this.mapTitle.text = 'MAP  (M to close)';
+      this.mapRing.isVisible = false;
+    }
+  }
+
+  private hideDown(): void {
+    this.downTitle.isVisible = false;
+    this.downSub.isVisible = false;
+    this.downRevive.isVisible = false;
+    this.reviveLine = '';
+  }
+
+  /** Place a panel child at absolute panel pixels. */
+  private placeAt(c: { leftInPixels: number; topInPixels: number }, x: number, y: number): void {
+    c.leftInPixels = Math.round(x);
+    c.topInPixels = Math.round(y);
   }
 
   update(_dt: number): void {
+    const [alive, total] = this.squadStats();
+    this.squadText.text = `SQUAD ${alive}/${total}`;
+    if (!this.player.isOutOfAction) this.hpText.text = `HP ${Math.max(0, Math.ceil(this.player.hp))}/${this.player.maxHp}`;
+
+    // live down overlay lines
+    if (this.player.isDowned) {
+      this.downTitle.isVisible = true;
+      this.downSub.isVisible = true;
+      this.downSub.text = `respawn at safe spot in ${Math.max(0, Math.ceil(this.player.respawnIn))}s`;
+      if (this.reviveLine) {
+        this.downRevive.isVisible = true;
+        this.downRevive.text = this.reviveLine;
+      }
+    }
+
+    this.updateMap();
     this.weaponText.text = this.getWeaponName();
+  }
+
+  /** Refresh the map/radar dots from world positions. */
+  private updateMap(): void {
+    const d = this.mapData();
+    const panel = this.mapPanel;
+    // _currentMeasure is the post-layout box (absolute px) — read it, not
+    // the (possibly ratio) width/height inputs (§14.6).
+    const boxW = panel._currentMeasure?.width ?? panel.widthInPixels;
+    const boxH = panel._currentMeasure?.height ?? panel.heightInPixels;
+    const cx = boxW / 2;
+    const cy = boxH / 2;
+
+    const radar = this.mapMode === 'radar';
+    const scale = radar ? 4 : boxW / Math.max(1, d.arenaSize); // px per meter
+    const origin = radar ? d.playerPos : d.arenaCenter;
+    const rim = Math.min(boxW, boxH) / 2 - 10;
+
+    const project = (p: Vector3): [number, number] => {
+      let dx = (p.x - origin.x) * scale;
+      let dy = -(p.z - origin.z) * scale; // world +z = up on the map
+      if (radar) {
+        const r = Math.sqrt(dx * dx + dy * dy);
+        if (r > rim) {
+          dx = (dx / r) * rim;
+          dy = (dy / r) * rim;
+        }
+      }
+      return [cx + dx, cy + dy];
+    };
+
+    // player marker (radar mode pins it to the panel center)
+    const [px, py] = radar ? [cx, cy] : project(d.playerPos);
+    this.placeAt(this.playerMarker, px - 9, py - 9);
+
+    // safe spot
+    const [sx, sy] = project(d.safePos);
+    this.placeAt(this.safeMarker, sx - 9, sy - 9);
+
+    // squad dots
+    for (let i = 0; i < this.squadDots.length; i++) {
+      const dot = this.squadDots[i];
+      const s = d.squad[i];
+      if (s && s.name !== this.player.name) {
+        const [x, y] = project(s.pos);
+        this.placeAt(dot, x - 3, y - 3);
+        dot.isVisible = true;
+      } else {
+        dot.isVisible = false;
+      }
+    }
+    // enemy dots
+    for (let i = 0; i < this.enemyDots.length; i++) {
+      const dot = this.enemyDots[i];
+      const e = d.enemies[i];
+      if (e) {
+        const [x, y] = project(e.pos);
+        this.placeAt(dot, x - 3, y - 3);
+        dot.isVisible = true;
+      } else {
+        dot.isVisible = false;
+      }
+    }
   }
 
   dispose(): void {

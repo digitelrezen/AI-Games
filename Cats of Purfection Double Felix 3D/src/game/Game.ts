@@ -7,7 +7,10 @@ import { EventBus, GameEvents } from '../events/EventBus';
 import { GoreSystem } from '../effects/gore/GoreSystem';
 import { TestArena } from '../maps/TestArena';
 import { Player } from '../entities/player/Player';
-import { HUD } from '../ui/HUD';
+import { Squad } from '../entities/actors/Squad';
+import { TestDummy } from '../entities/enemies/TestDummy';
+import { EnemyBase } from '../entities/enemies/EnemyBase';
+import { HUD, HudMapData } from '../ui/HUD';
 import { CreationScreen } from '../ui/CreationScreen';
 import { PlayerProfile, ProfileStore } from '../systems/PlayerProfile';
 import { TestPistol } from '../weapons/TestPistol';
@@ -30,11 +33,15 @@ export class Game {
   private canvas: HTMLCanvasElement;
   private map!: TestArena;
   private player!: Player;
+  private squad!: Squad;
+  /** Live enemies (test dummies now; the spawner lands in task 11). */
+  private enemies: EnemyBase[] = [];
   private weapons!: WeaponSlots;
   private hud!: HUD;
   private debug!: DebugOverlay;
   private devConsole!: DevConsole;
   private gore!: GoreSystem;
+  private consoleOpen = false;
   private profile: PlayerProfile | null = null;
   private creation: CreationScreen | null = null;
   private lastTime = 0;
@@ -68,9 +75,18 @@ export class Game {
     this.map = new TestArena(this.scene);
     this.map.build();
 
+    // test dummies (placeholder until the enemy spawner, task 11)
+    this.spawnDummy(2);
+
     // player
     const spawn = new Vector3(0, GameConfig.player.eyeHeight, 12);
     this.player = new Player(this.scene, this.eventBus, this.canvas, this.map.getColliders(), spawn);
+
+    // co-op squad (task 4): slot 0 = the player; fill() auto-fills the rest
+    // with cat bots — solo-playable, any class combo (decision 14).
+    this.squad = new Squad(this.scene, this.eventBus, this.canvas, this.map.getColliders());
+    this.squad.setPlayer(this.player);
+    this.squad.setEnemiesProvider(() => this.enemies);
 
     // weapons
     this.weapons = new WeaponSlots(this.scene, this.eventBus);
@@ -83,11 +99,19 @@ export class Game {
     this.gore = new GoreSystem(this.scene);
 
     // ui + admin
-    this.hud = new HUD(this.scene, this.canvas, this.eventBus, () => this.weapons.currentWeapon?.name ?? '—');
+    this.hud = new HUD(
+      this.scene,
+      this.canvas,
+      this.eventBus,
+      () => this.weapons.currentWeapon?.name ?? '—',
+      this.player,
+      () => [this.squad.aliveCount(), this.squad.slots.length],
+      () => this.mapData()
+    );
     this.debug = new DebugOverlay(this.scene, this.canvas, this.engine, () => this.debugInfo());
     this.devConsole = new DevConsole(this.scene, this.canvas);
     this.devConsole.onToggle = (open) => {
-      this.player.controller.inputEnabled = !open;
+      this.consoleOpen = open;
       this.eventBus.emit(GameEvents.ConsoleToggled, open);
     };
     this.registerConsoleCommands();
@@ -132,32 +156,94 @@ export class Game {
     this.profile = profile;
     profile.history.runs += 1;
     ProfileStore.save(profile);
-    this.player.applyProfile(profile);
+    this.player.applyProfile(profile); // also emits PlayerProfileLoaded (task 4)
     this.player.controller.inputEnabled = true;
-    this.eventBus.emit(GameEvents.PlayerProfileLoaded, profile);
+    this.squad.fill(); // co-op crew: auto-fill empty slots with bots (task 4)
     this.eventBus.emit(GameEvents.GameStarted);
   }
 
   private debugInfo(): string {
     const p = this.player.controller.position;
     const who = this.profile ? `${this.profile.name} (${GameConfig.classes[this.profile.classId].displayName})` : 'guest';
-    return `pos ${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)} | lives ${this.player.lives.lives} | ${who}`;
+    const state = this.player.isDowned ? ' | DOWN' : this.player.isDead ? ' | DEAD' : '';
+    return `pos ${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)} | squad ${this.squad.aliveCount()}/${this.squad.slots.length} | hp ${Math.ceil(this.player.hp)}/${this.player.maxHp}${state} | ${who}`;
+  }
+
+  /** World positions for the HUD map/radar (task 4). */
+  private mapData(): HudMapData {
+    return {
+      playerPos: this.player.controller.position,
+      squad: this.squad.slots
+        .filter((a): a is NonNullable<typeof a> => a !== null)
+        .map((a) => ({ name: a.name, pos: a.controller.position })),
+      enemies: this.enemies.map((e) => ({ pos: e.position })),
+      safePos: this.player.respawnPoint,
+      arenaCenter: new Vector3(0, 0, 0),
+      arenaSize: GameConfig.arena.size
+    };
+  }
+
+  // ------------------------------------------------------------------ testing
+
+  /** Spawn n test dummies at spread positions (placeholder spawner). */
+  spawnDummy(n = 1): void {
+    for (let i = 0; i < n; i++) {
+      const d = new TestDummy(this.scene, new Vector3(-4 + i * 8, 0, -18));
+      d.setOnDeath((killer) => {
+        const idx = this.enemies.indexOf(d);
+        if (idx >= 0) this.enemies.splice(idx, 1);
+        this.eventBus.emit(GameEvents.EntityDied, { entity: d, killer });
+      });
+      this.enemies.push(d);
+    }
+  }
+
+  /** Drop the first squad bot for the death/revive test. */
+  killFirstBot(): void {
+    const bot = this.squad.slots.find((a) => a && !a.isPlayer);
+    if (bot) bot.takeDamage(9999, this.player);
   }
 
   private registerConsoleCommands(): void {
-    this.devConsole.registerCommand('help', () => 'commands: help | lives [n] | respawn | pos | clear | lan | gore');
-    this.devConsole.registerCommand('lives', (args) => {
-      if (args.length > 0) {
-        const n = parseInt(args[0], 10);
-        if (Number.isNaN(n)) return 'usage: lives [0-9]';
-        this.player.lives.setLives(n);
-        return `lives set to ${this.player.lives.lives}`;
-      }
-      return `lives: ${this.player.lives.lives}/${GameConfig.lives.max}`;
+    this.devConsole.registerCommand('help', () =>
+      'commands: help | map | respawn | kill | dummy [n] | dclear | killbot | squad | pos | clear | lan | gore'
+    );
+    this.devConsole.registerCommand('map', () => {
+      this.hud.toggleMap();
+      return `map mode: ${this.hud.mapMode}`;
     });
     this.devConsole.registerCommand('respawn', () => {
-      this.player.respawn();
-      return 'respawned at spawn';
+      this.player.respawnAtSafe();
+      return 'respawned at safe spot';
+    });
+    this.devConsole.registerCommand('kill', () => {
+      this.player.takeDamage(9999);
+      return 'you are down (watch the revive/respawn timer)';
+    });
+    this.devConsole.registerCommand('dummy', (args) => {
+      const n = Math.max(1, Math.min(10, args.length > 0 ? parseInt(args[0], 10) || 1 : 1));
+      this.spawnDummy(n);
+      return `${n} dummy(ies) spawned`;
+    });
+    this.devConsole.registerCommand('dclear', () => {
+      const n = this.enemies.length;
+      for (const e of this.enemies) e.root.dispose(true);
+      this.enemies.length = 0;
+      return `cleared ${n} dummies`;
+    });
+    this.devConsole.registerCommand('killbot', () => {
+      this.killFirstBot();
+      return 'squad bot dropped — titan will revive it';
+    });
+    this.devConsole.registerCommand('squad', () => {
+      const list = this.squad.slots
+        .map((a, i) =>
+          a
+            ? `${i}:${a.name}${a.isPlayer ? '(you)' : ''}${a.isDowned ? ' [down]' : a.isDead ? ' [dead]' : ''}`
+            : `${i}:empty`
+        )
+        .join('  ');
+      return list;
     });
     this.devConsole.registerCommand('pos', () => {
       const p = this.player.controller.position;
@@ -192,7 +278,14 @@ export class Game {
   }
 
   private update(dt: number): void {
+    // map toggle (M, edge-triggered) + input gating while the map is open,
+    // the console is open, or the creation screen is showing
+    const kb = this.player.controller.keybinds;
+    if (kb && kb.pressed('map') && !this.creation) this.hud.toggleMap();
+    this.player.controller.inputEnabled = !(this.hud.mapOpen || this.consoleOpen || this.creation !== null);
+
     this.player.update(dt);
+    this.squad.update(dt);
     this.weapons.update(dt);
     this.gore.update(dt);
     this.hud.update(dt);
@@ -205,6 +298,7 @@ export class Game {
     this.player.dispose();
     this.weapons.dispose();
     this.hud.dispose();
+    this.squad.dispose(); // bots only — the player belongs to the Game
     this.debug.dispose();
     this.devConsole.dispose();
     this.eventBus.clear();

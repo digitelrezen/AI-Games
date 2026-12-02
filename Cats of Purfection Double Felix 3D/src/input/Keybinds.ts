@@ -10,6 +10,7 @@
  * localStorage; the dev panel (task 6) rebinds/modes actions through it.
  */
 export type BindMode = 'hold' | 'toggle';
+import type { MovementSource } from './MovementSource';
 
 export interface ActionBinding {
   /** KeyboardEvent.code values (e.g. 'KeyW', 'Space', 'ControlLeft'). */
@@ -29,13 +30,17 @@ export const DEFAULT_KEYBINDS: KeybindConfig = {
   jump: { keys: ['Space'], mode: 'hold' },
   // Contextual (user spec): press while running fast -> slide, otherwise
   // crouch. Hold: crouch/slide ends on release. Toggle: press again to end.
-  crouch: { keys: ['ControlLeft', 'ControlRight'], mode: 'hold' }
+  crouch: { keys: ['ControlLeft', 'ControlRight'], mode: 'hold' },
+  // UI: M toggles the mini-map radar (top-left) open to the full map.
+  // Edge-triggered by the Game (pressed() read before the player update);
+  // rebindable like everything else (decision 2).
+  map: { keys: ['KeyM'], mode: 'hold' }
   // task 9: ability1/ability2/ability3, interact, reload, ...
 };
 
 const STORAGE_KEY = 'cop.keybinds.v1';
 
-export class Keybinds {
+export class Keybinds implements MovementSource {
   private config: KeybindConfig;
   private down = new Set<string>();
   private toggled = new Set<string>();

@@ -1,0 +1,33 @@
+import type { Vector3 } from '@babylonjs/core';
+import type { ActionBinding } from './Keybinds';
+
+/**
+ * MovementSource (task 4): the input contract the shared grounded
+ * controller reads every frame.
+ *
+ * Two implementations exist:
+ *  - `Keybinds` (human player) — real DOM keyboard state.
+ *  - `BotBrain` (squad bots)   — virtual keys decided by the bot AI.
+ *
+ * This is what makes decision 3 (player ≡ bot, ONE controller) work:
+ * the physics/feel model is identical; only the decision-maker differs.
+ *
+ * `directedMove()` (optional) lets a source bypass the 4-cardinal-key
+ * model and hand the controller a world-space movement direction —
+ * BotBrain uses it (walking toward a point is not W/A/S/D-shaped).
+ */
+export interface MovementSource {
+  /** Action is active right now. */
+  isDown(action: string): boolean;
+  /** True only on the frame the action transitions (either direction). */
+  pressed(action: string): boolean;
+  /** Binding metadata (hold/toggle) for an action. */
+  getBinding(action: string): ActionBinding | undefined;
+  /** Drop all held state (lock lost / frame reset). */
+  clearHeld(): void;
+  /** Call once per frame, at the END of the update pass. */
+  endFrame(): void;
+  dispose(): void;
+  /** Optional: world-space desired movement direction (unit), or null. */
+  directedMove?(): Vector3 | null;
+}

@@ -1,6 +1,7 @@
 import { FreeCamera, Scene, Vector3 } from '@babylonjs/core';
 import { GameConfig } from '../../game/GameConfig';
 import { Keybinds } from '../../input/Keybinds';
+import type { MovementSource } from '../../input/MovementSource';
 
 /**
  * First-person player controller (task 2 — VELOCITY-BASED GROUNDED MODEL).
@@ -22,17 +23,31 @@ import { Keybinds } from '../../input/Keybinds';
  *    slide.duration, low eye, reduced steering. Hold ends it on release;
  *    toggle lets it run out (or ends it on re-press).
  *
- * ALL keyboard input comes from the Keybinds module — this class owns no
- * key listeners of its own (pointer lock is mouse-side and stays here).
+ * Input comes from a `MovementSource` (task 4): `Keybinds` for the human
+ * player, `BotBrain` for squad bots — so player and bot share this exact
+ * physics/feel model (decision 3). This class owns no key listeners of its
+ * own in bot mode (pointer lock is mouse-side and is player-only).
  * Sensitivity/FOV come from SettingsSystem via applySettings(); movement
  * stats come from an optional PlayerStats provider (wired in task 7).
  */
+export interface PlayerControllerOptions {
+  /** Movement input source. Default: a fresh `Keybinds` (human player). */
+  input?: MovementSource;
+  /** Bot mode: no camera attach, no canvas/document listeners. */
+  bot?: boolean;
+}
 export class PlayerController {
   readonly camera: FreeCamera;
   /** Eye position (world). The camera follows it. */
   readonly position = new Vector3(0, GameConfig.player.eyeHeight, 0);
-  /** Shared input source — abilities (task 9) read the same instance. */
-  readonly keybinds: Keybinds;
+  /** Movement input source — `Keybinds` (player) or `BotBrain` (bots). */
+  readonly input: MovementSource;
+  /** True for squad bots (no pointer lock / canvas listeners). */
+  readonly bot: boolean;
+  /** Shared human keybinds, when this controller is the player's. */
+  get keybinds(): Keybinds | null {
+    return this.input instanceof Keybinds ? this.input : null;
+  }
   private velocity = new Vector3();
   private yaw = 0;
   private pitch = 0;
@@ -59,11 +74,13 @@ export class PlayerController {
     canvas: HTMLCanvasElement,
     scene: Scene,
     spawn: Vector3,
-    collisionCheck: (pos: Vector3) => Vector3
+    collisionCheck: (pos: Vector3) => Vector3,
+    opts: PlayerControllerOptions = {}
   ) {
     this.canvas = canvas;
     this.collisionCheck = collisionCheck;
-    this.keybinds = new Keybinds();
+    this.input = opts.input ?? new Keybinds();
+    this.bot = opts.bot ?? false;
     this.sensitivity = GameConfig.player.mouseSensitivity;
     this.position.copyFrom(spawn);
 
@@ -71,6 +88,7 @@ export class PlayerController {
     this.camera.minZ = 0.05;
     this.camera.maxZ = 2000;
     this.camera.fov = 1.05;
+    if (this.bot) return;
     this.camera.attachControl(canvas, true);
     // We drive look + movement ourselves; drop Babylon's default inputs.
     const kb = this.camera.inputs.attached.keyboard;
@@ -116,8 +134,9 @@ export class PlayerController {
     return s && typeof s[name] === 'number' ? (s[name] as number) : fallback;
   }
 
-  /** Current eye height for crouch/slide state. */
-  private eyeHeight(): number {
+  /** Current eye height for crouch/slide state (public: the actor body
+   *  anchors to position - eyeHeight, i.e. the feet). */
+  eyeHeight(): number {
     const m = GameConfig.player;
     if (this.isSliding) return m.slide.eyeHeight;
     if (this.crouching) return m.crouch.eyeHeight;
@@ -139,6 +158,14 @@ export class PlayerController {
     this.pitch = Math.min(GameConfig.player.maxPitch, this.pitch + amount);
   }
 
+  /** Make the (bot) look horizontally toward a world-space direction —
+   *  pitch resets to level. Player look is mouse-driven; bots use this. */
+  setLookDir(dir: Vector3): void {
+    if (dir.lengthSquared() < 1e-9) return;
+    this.yaw = Math.atan2(-dir.x, dir.z);
+    this.pitch = 0;
+  }
+
   teleport(pos: Vector3): void {
     this.position.copyFrom(pos);
     this.velocity.set(0, 0, 0);
@@ -153,26 +180,33 @@ export class PlayerController {
     const cfg = GameConfig.player;
     const mv = cfg; // tuning values live directly on player (GameConfig)
 
-    // --- desired direction from keybinds ---
+    // --- desired direction from the movement source ---
+    // A directed move (BotBrain) is a world-space direction and wins over
+    // the 4-cardinal-key model, which it does not use.
     const desired = new Vector3();
     if (this.inputEnabled) {
-      if (this.keybinds.isDown('forward')) desired.addInPlace(this.forwardFlat());
-      if (this.keybinds.isDown('back')) desired.subtractInPlace(this.forwardFlat());
-      if (this.keybinds.isDown('right')) desired.addInPlace(this.rightFlat());
-      if (this.keybinds.isDown('left')) desired.subtractInPlace(this.rightFlat());
+      const directed = this.input.directedMove?.();
+      if (directed && directed.lengthSquared() > 1e-6) {
+        desired.copyFrom(directed).normalize();
+      } else {
+        if (this.input.isDown('forward')) desired.addInPlace(this.forwardFlat());
+        if (this.input.isDown('back')) desired.subtractInPlace(this.forwardFlat());
+        if (this.input.isDown('right')) desired.addInPlace(this.rightFlat());
+        if (this.input.isDown('left')) desired.subtractInPlace(this.rightFlat());
+      }
     }
     const hasInput = desired.lengthSquared() > 1e-6;
     if (hasInput) desired.normalize();
 
-    const sprinting = this.inputEnabled && this.keybinds.isDown('sprint') && !this.crouching && !this.isSliding;
+    const sprinting = this.inputEnabled && this.input.isDown('sprint') && !this.crouching && !this.isSliding;
     const baseSpeed =
       (sprinting ? this.stat('sprintSpeed', cfg.sprintSpeed) : this.stat('walkSpeed', cfg.walkSpeed)) *
       (this.crouching ? mv.crouch.speedScale : 1);
 
     // --- crouch / slide resolution (contextual: crouch press while fast = slide)
-    const crouchDown = this.inputEnabled && this.keybinds.isDown('crouch');
-    const crouchPressed = this.inputEnabled && this.keybinds.pressed('crouch');
-    const crouchToggle = this.keybinds.getBinding('crouch')?.mode === 'toggle';
+    const crouchDown = this.inputEnabled && this.input.isDown('crouch');
+    const crouchPressed = this.inputEnabled && this.input.pressed('crouch');
+    const crouchToggle = this.input.getBinding('crouch')?.mode === 'toggle';
 
     if (this.isSliding) {
       this.slideTime -= dt;
@@ -191,12 +225,12 @@ export class PlayerController {
       this.crouching = crouchDown;
     }
     // Jumping stands the player back up (classic)
-    if (this.keybinds.pressed('jump') && this.crouching && !this.isSliding) {
+    if (this.input.pressed('jump') && this.crouching && !this.isSliding) {
       this.crouching = false;
     }
 
     // --- jump: buffer + coyote ---
-    if (this.inputEnabled && this.keybinds.pressed('jump')) {
+    if (this.inputEnabled && this.input.pressed('jump')) {
       this.jumpBufferTimer = mv.jumpBuffer;
     } else {
       this.jumpBufferTimer = Math.max(0, this.jumpBufferTimer - dt);
@@ -262,7 +296,7 @@ export class PlayerController {
     this.camera.position.copyFrom(this.position);
     this.camera.setTarget(this.position.clone().add(this.forward));
 
-    this.keybinds.endFrame();
+    this.input.endFrame();
   }
 
   private startSlide(): void {
@@ -295,7 +329,7 @@ export class PlayerController {
 
   private onLockChange = (): void => {
     // Losing pointer lock (Esc) drops all held keys so nothing sticks.
-    if (!this.isLocked) this.keybinds.clearHeld();
+    if (!this.isLocked) this.input.clearHeld();
   };
 
   private onMouseMove = (e: MouseEvent): void => {
@@ -310,7 +344,7 @@ export class PlayerController {
     this.canvas.removeEventListener('click', this.onCanvasClick);
     document.removeEventListener('pointerlockchange', this.onLockChange);
     document.removeEventListener('mousemove', this.onMouseMove);
-    this.keybinds.dispose();
+    this.input.dispose();
     this.camera.dispose();
   }
 }

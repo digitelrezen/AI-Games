@@ -90,6 +90,64 @@ export const GameConfig = {
   version: '0.2.0',
   /** class presets (see CLASSES) — creation screen composes a profile from one */
   classes: CLASSES,
+
+  /**
+   * Co-op squad tuning (task 4, decision 14, goal 24).
+   *
+   * A PvE session is ALWAYS `squadSize` actors with no class-combo rules
+   * (all-Titan squads are fine). Solo play auto-fills the empty slots with
+   * cat bot allies — same Actor class, same grounded controller, AI-fed
+   * input. When task 17 (server) lands, networked humans simply fill the
+   * slots the bots fill today.
+   */
+  coop: {
+    /** Total squad slots — humans + bots. */
+    squadSize: 3,
+    /** Bot name pool (drawn without replacement until exhausted, then indexed). */
+    botNames: [
+      'Whiskers', 'Smokey', 'Luna', 'Miso', 'Ozzy', 'Biscuit',
+      'Cleo', 'Pixel', 'Rex', 'Nala', 'Mochi', 'Ziggy'
+    ],
+    /** Formation offsets per slot, relative to the player (m). Slot 0 = player. */
+    formation: [
+      { x: 0, z: 0 },
+      { x: -3, z: -2.5 },
+      { x: 3, z: -2.5 }
+    ],
+    /** Follow: stop closing within this of the formation point. */
+    followStopDistance: 1.2,
+    /** Follow: sprint when farther than this of the formation point. */
+    followSprintDistance: 10.0,
+    /** Bots engage enemies within this range of themselves. */
+    aggroRange: 25.0,
+    /** Bots stop closing and fire within this of the target. */
+    attackRange: 16.0,
+    /** Seconds between bot shots. */
+    fireCooldown: 0.75,
+    /** Aim inaccuracy (radians, uniform spread). */
+    spread: 0.03,
+    /** Seconds a dead bot stays out before rejoining near the player.
+     *  Bots do NOT go down — they just die and come back (user 2026-12-02). */
+    botRespawnDelay: 5.0,
+    // --- player death: down → revive (squadmate) or timer → safe spot ---
+    /** Seconds a downed player stays down before auto-respawn at the safe
+     *  spot (run spawn for now; checkpoints/zones set it, task 13). */
+    downDuration: 12.0,
+    /** Channel time to revive a downed ally (reviver must stay in range). */
+    reviveTime: 4.0,
+    /** Stand within this distance of the downed ally to channel. */
+    reviveRange: 2.0,
+    /** A reviver re-joins this far BEHIND the downed ally along the squad's
+     *  travel direction and has to run to them (user 2026-12-02). Co-op
+     *  joiners (task 17) spawn at this same rejoin point. */
+    rejoinDistance: 12.0,
+    /** Placeholder rule for "certain bots": which class carries the revive
+     *  ability (titans hold the line — user to tune; data, not code). */
+    reviveClass: 'titan' as ClassId,
+    /** Brief invulnerability after any return so nobody instakilles back. */
+    respawnGrace: 3.0
+  },
+
   player: {
     eyeHeight: 1.7,
     walkSpeed: 5.5,
@@ -138,9 +196,6 @@ export const GameConfig = {
     wallHeight: 6,
     wallThickness: 1
   },
-  lives: {
-    max: 9
-  },
   weapon: {
     pistol: {
       fireRate: 6, // shots per second
@@ -155,6 +210,11 @@ export const GameConfig = {
       attackRange: 1.7,
       attackCooldown: 1.8,
       damage: 12
+    },
+    /** Test dummy — static training target for players/bots (task 4). */
+    dummy: {
+      hp: 60,
+      size: 0.9
     }
   },
   spawner: {

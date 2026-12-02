@@ -1,7 +1,7 @@
 # Cats of Purfection Double Felix 3D — Architecture Log
 
 > Living document. Update this log with every significant change.
-> Last updated: 2026-12-02 (10) — **roadmap v4: co-op + authoring scope (user).** New: **3-player PvE co-op — any class combo (three Titans fine) — and fully solo-playable** (cat bot allies fill the squad; goal 24 / decision 14); **user self-serve asset import pipeline** for skins/armor/models/textures (goal 25 / decision 15); **weapon slots become roles — primary/special/heavy — swapped on 1/2/3 (keybindable) with a pre-mission loadout pick** from inventory or last loadout (goal 26 / decision 16); **F = super ability, B = timed form change, plus a skill tree** (goals 27–28); **enemy builder** — author/tweak enemies per map as data (goal 29 / decision 17). Task table renumbered 4–17 (inserts: 5 weapons/loadout, 6 asset pipeline, 10 enemy builder; old 5–14 shift to 7–17; old task 12's weapons half moved to 5, abilities half stays at 15). (9) task 3 done: player profile + creation screen (localStorage persistence, class picker with live avatar re-tint, name-gated start, auto-resume on reload; verified headless end-to-end — §14.6 v8 GUI layout rules: absolute positioning via `leftInPixels`/`topInPixels` + LEFT/TOP alignment, bare numbers = percentage ratios). (8) enemy tier ladder added per user: **Trash → Champion → Mini Boss → Boss** (goal 22; bases `EnemyBase`/`BossBase` already exist — the ladder is data on them, §6, lands in task 11); **characters keep evolving as the player progresses** (goal 16 extended) and **there is no end to the game** — endless scaling (goal 23). (7) server box provisioned (CT 124, CoP.powertrippin.arpa) + combat additions (ADS/melee/grenades/weapon economy; class roster Titan/Warlock/Hunter). (6) server model settled: LXC + Node ws server, Babylon stays. (5) roadmap v3. (4) task 2 movement done. (3) roadmap v2. (2) roadmap v1. (1) v8 fixes. **Step 1: project init, test arena, FPS controller, build validation.**
+> Last updated: 2026-12-02 (11) — **task 4 done: actor model + co-op squad + death/revive + HUD map.** Player and bots are the same `Actor` (decision 3): shared `PlayerController` fed by `Keybinds` (human) or `BotBrain` (AI) through the `MovementSource` interface. Squad = 3 slots, `fill()` auto-fills empty slots with cat bots (any class combo — decision 14). Death model (nine lives REMOVED): lethal damage **DOWNS** the player (input off, avatar falls) — return paths: a `reviveClass` bot (titan placeholder) **rejoins 12 m behind the downed ally along the squad's travel direction and runs to them** (user: "they just spawn back a ways and have to run to you"), then channels `reviveTime` 4 s in `reviveRange` 2 m → revive on the spot; or the `downDuration` 12 s timer → safe-spot respawn + `respawnGrace` 3 s. Bots die and respawn after `botRespawnDelay` 5 s. `SegmentedBody` groups the avatar into 7 gore-ready segments (task 7 groundwork). HUD: **top-left SQUAD/HP rows + combined radar panel** (M toggles the 70%-centered full map, input gated while open); DOWN overlay with live revive line. Dev console: `map | kill | dummy [n] | dclear | killbot | squad | respawn`. New v8 GUI findings: §14.7 (fill/border/hidden renamed; TextBlocks stretch to the parent; control+text alignment double-offsets). New structural decision 18 (rejoin rule). (10) — **roadmap v4: co-op + authoring scope (user).** New: **3-player PvE co-op — any class combo (three Titans fine) — and fully solo-playable** (cat bot allies fill the squad; goal 24 / decision 14); **user self-serve asset import pipeline** for skins/armor/models/textures (goal 25 / decision 15); **weapon slots become roles — primary/special/heavy — swapped on 1/2/3 (keybindable) with a pre-mission loadout pick** from inventory or last loadout (goal 26 / decision 16); **F = super ability, B = timed form change, plus a skill tree** (goals 27–28); **enemy builder** — author/tweak enemies per map as data (goal 29 / decision 17). Task table renumbered 4–17 (inserts: 5 weapons/loadout, 6 asset pipeline, 10 enemy builder; old 5–14 shift to 7–17; old task 12's weapons half moved to 5, abilities half stays at 15). (9) task 3 done: player profile + creation screen (localStorage persistence, class picker with live avatar re-tint, name-gated start, auto-resume on reload; verified headless end-to-end — §14.6 v8 GUI layout rules: absolute positioning via `leftInPixels`/`topInPixels` + LEFT/TOP alignment, bare numbers = percentage ratios). (8) enemy tier ladder added per user: **Trash → Champion → Mini Boss → Boss** (goal 22; bases `EnemyBase`/`BossBase` already exist — the ladder is data on them, §6, lands in task 11); **characters keep evolving as the player progresses** (goal 16 extended) and **there is no end to the game** — endless scaling (goal 23). (7) server box provisioned (CT 124, CoP.powertrippin.arpa) + combat additions (ADS/melee/grenades/weapon economy; class roster Titan/Warlock/Hunter). (6) server model settled: LXC + Node ws server, Babylon stays. (5) roadmap v3. (4) task 2 movement done. (3) roadmap v2. (2) roadmap v1. (1) v8 fixes. **Step 1: project init, test arena, FPS controller, build validation.**
 
 ---
 
@@ -256,7 +256,7 @@ on earlier items, so later shape is always known.
 | 1 | **Bank the foundation batch.** The 2026-12-02 batch is on disk uncommitted (`systems/` stats/settings/inventory/pipeline/registry, `audio/` SFX synth + MP3 player, `GameFlow`, `LootDrop`, edits to `EntityBase`/`EventBus`/`GameConfig`/`LootTable`/`tsconfig`). Make it compile, build green, commit. No behavior change — `Game.ts` doesn't reference it yet. | Clean tree before new work |
 | 2 | ~~**Movement system.**~~ **DONE 2026-12-02.** Velocity-based grounded controller: bunny hop (air velocity preserved, `airAcceleration` 0), custom jumps (jump buffer 0.15 s + coyote 0.1 s), contextual Ctrl (slide while running / crouch otherwise) with **hold OR toggle per binding** in the new `Keybinds` module. Verified headless (see header note). | Most load-bearing system; bots, PvP and all polish ride on it |
 | 3 | ~~**Player profile & creation screen.**~~ **DONE 2026-12-02.** `PlayerProfile` (name, class, level/XP placeholders, lifetime history, vault/mail refs — localStorage `cop_profile_v1`; same interfaces move to the host in task 17) + `CreationScreen` GUI: name input, **class picker with live avatar preview** (pick re-tints the cat), start-run flow gated on a non-empty name; boot auto-resumes an existing profile (no creation on reload). Classes are data — starter roster **Titan, Warlock, Hunter** (more later) as stat/tint presets in `GameConfig.CLASSES`. Verified headless: full flow (type → select Warlock → start) + reload persistence. **v8 GUI layout lessons** (§14): `leftInPixels`/`topInPixels` + `LEFT`/`TOP` alignment = absolute positioning; bare numbers are percentage ratios (`ValueAndUnit`) — use `*InPixels` setters; plain `Container` does NOT stack children. | Everything after this (actors, PvP, server) needs player identity first |
-| 4 | **Actor model + co-op squad.** Player and bots are the same `Actor` (profile ref, team, health, score, visible `CatAvatar`, respawn rules) + simple AI. **Co-op squad = 3 slots, ANY class combo — three Titans as valid as any mix** (goal 24); **solo play auto-fills the squad with 2 cat bot allies** (follow + attack-nearest AI) so every PvE feature is testable single-player, co-op optional (decision 14). The actor root owns a **segmented body** (head/torso/arms/legs) ready for task 7. | PvE co-op is the main game's session shape — everything after builds on it |
+| 4 | ~~**Actor model + co-op squad.**~~ **DONE 2026-12-02.** `MovementSource` input abstraction (Keybinds ≡ BotBrain → one grounded controller, decision 3); `Actor` (controller + CatAvatar + PlayerStats + name tag + down/dead states); `Squad` (3 slots, `fill()` auto-fills bots, smoothed travel direction + rejoin point — decision 18); `BotBrain` (revive → engage → follow; `reviveClass` = titan placeholder; bots die and respawn, never down); `BotHitscan` (no viewmodel); `SegmentedBody` (7 segments, task 7 groundwork); Player extends Actor — **nine lives removed**: down → titan revive on the spot OR 12 s safe-spot respawn + grace. HUD: top-left squad/HP + **radar panel, M = full map** (input gated); DOWN overlay with live revive line. Verified headless: auto-fill 3/3, bot respawn, titan run+channel revive, down timer, radar/full map placement. | PvE co-op is the main game's session shape — everything after builds on it |
 | 5 | **Weapon roles + loadout pick.** The 3 `WeaponSlots` become **roles: primary / special / heavy**; **1 / 2 / 3 swap** (custom in the keybinding section — decisions 2/13); **pre-mission loadout pick**: choose weapons from the inventory, or re-use the **last loadout** (saved on the profile); class presets define per-role defaults (decision 16 extends 12). | User-requested (v4); small — rides on existing `WeaponSlots` + `Keybinds` |
 | 6 | **Asset import pipeline (user self-serve).** The easy way to import **skins (armor), models, textures**: glTF + folder conventions → **auto-registered data manifest** (decision 15 — zero code per asset); skin parts on `CatAvatar` (head/torso/arms/legs swaps); open-source asset sources (CC0/CC-BY, license recorded in the manifest) as starter content; validation + versioning. **The user authors most of the content** ("i think i can do a lot of it"). | Unblocks the user's parallel content work; every later task wants real skins |
 | 7 | **Destructible bodies + gore.** Segmented bodies: heavy hits **detach arms/legs/heads** (segments fly off as free bodies), death → ragdoll + organ chunks + blood spray + growing blood pools (§7). Shared by enemies, actors and later bosses. Physics approach (Babylon built-in vs homebrew impulse chunks) decided at task start. | The user's favorite spectacle — PvP deaths must look right before the modes task |
@@ -302,7 +302,12 @@ time. 2026-12-02 (3): roadmap v2 — destructible/gore bodies became their own
 task (4) and open-world portals folded into the map task (8); old step
 2/3/4 items map to tasks 4, 7 and 11. 2026-12-02 (4): task 2 done (movement
 system — Keybinds + grounded controller, headless-verified). 2026-12-02 (5):
-roadmap v3 (scope additions above; decisions 9–11).
+roadmap v3 (scope additions above; decisions 9–11). 2026-12-02 (6):
+roadmap v4 (co-op/authoring additions; decisions 14–17). 2026-12-02 (7):
+task 4 done — actor model, co-op squad (auto-fill bots), down/revive/
+respawn death model (nine lives removed), top-left radar + M full map,
+rejoin rule (decision 18), v8 GUI renames (§14.7), index.html __errs
+hook.
 
 ## 14. Babylon v8 Pitfalls (learned the hard way — 2026-12-02 headless audit)
 
@@ -364,6 +369,20 @@ roadmap v3 (scope additions above; decisions 9–11).
      `ADT.pick()` is camera-based) unless the click hit an intentional
      target.
    - `Color3` has no `.toHex()` — build the hex string manually.
+7. **GUI v8 property renames + TextBlock stretch (task 4):** the v5–v7
+   properties `fill`, `border` and `hidden` are GONE — a Container's
+   background is `background` (color string), its border is the control's
+   `color` + `thickness`, and hiding is `isVisible` (INVERTED sense).
+   A TextBlock with NO explicit `widthInPixels`/`heightInPixels` STRETCHES
+   to the parent panel (a 160×160 panel hosted a 156×156 "dot" box), so
+   placed glyphs land wherever the default text alignment says — pin map
+   markers with fixed-size boxes. Setting `horizontalAlignment` AND
+   `textHorizontalAlignment` together (same for vertical) DOUBLE-APPLIES
+   the offset — a bottom-right weapon label flew off the screen; anchor
+   with the control alignment + a fixed box, and use the text alignment
+   only INSIDE the box. The index.html now carries a `window.__errs`
+   boot-error hook — boot failures that die silently show up there
+   (caught the HUD constructor-order bug this way).
 
 ## 15. Design Goals & Structural Decisions (agreed 2026-12-02)
 
@@ -548,6 +567,15 @@ additions land here the moment they're stated):
     (from imported assets), tier, stats, behaviors, per-map sets — and
     saves them as data files the spawner loads. No per-enemy code
     (extends decisions 4 + 15).
+18. **Rejoin rule: no teleport-to-ally.** When a reviver (or a co-op
+    player joining mid-run, task 17) comes back for a downed ally, they
+    spawn `coop.rejoinDistance` (12 m) BEHIND the ally along the squad's
+    smoothed travel direction and have to run to them (user 2026-12-02:
+    "they just spawn back a ways and have to run to you"). The squad
+    tracks a smoothed travel vector from the player's movement so the
+    "behind" axis follows the way the run is going; standing still
+    falls back to a small offset. Revive is then a timed channel within
+    `reviveRange`.
 
 **Safe to placeholder for now:** per-segment animation polish (the
 destruction itself is the show), real cat animation rig (GLTF later),

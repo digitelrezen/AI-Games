@@ -1,0 +1,371 @@
+import { DynamicTexture, Mesh, MeshBuilder, Scene, StandardMaterial, TransformNode, Vector3 } from '@babylonjs/core';
+import { EventBus, GameEvents } from '../../events/EventBus';
+import { ColliderBox } from '../../maps/MapBase';
+import { resolveCollision } from '../../maps/collision';
+import { ClassId, GameConfig } from '../../game/GameConfig';
+import { PlayerStats } from '../../systems/PlayerStats';
+import { CatAvatar } from '../player/CatAvatar';
+import { PlayerController } from '../player/PlayerController';
+import { SegmentedBody } from '../../effects/gore/SegmentedBody';
+import { BotBrain } from './BotBrain';
+import { BotHitscan } from './BotHitscan';
+
+export interface ActorOptions {
+  name: string;
+  classId: ClassId;
+  isPlayer: boolean;
+  /** Formation offset relative to the player (bots only). */
+  formationOffset?: { x: number; z: number };
+  /** Capability flags — e.g. ['revive'] for the "certain bots"
+   *  (user 2026-12-02: only certain ones can revive). Data, not code. */
+  capabilities?: string[];
+}
+
+/**
+ * Actor (task 4 — decision 3: player ≡ bot, ONE type).
+ *
+ * An actor is: identity (name/class/capabilities) + live stats + vitals +
+ * the shared grounded controller (fed by Keybinds or BotBrain) + a visible
+ * segmented cat body + (bots) a hitscan weapon + score.
+ *
+ * DEATH MODEL (user 2026-12-02 — "nine lives is just a joke"):
+ *  - HUMAN actor: lethal damage → DOWNS (input off, avatar falls). Two ways
+ *    back: (a) a squadmate with the 'revive' capability re-joins — spawning
+ *    back a ways behind — runs to them and channels a revive → up on the
+ *    spot; (b) the down timer runs out → respawn at the SAFE SPOT
+ *    (Actor.respawnPoint — run spawn for now; checkpoints/zones set it,
+ *    task 13). Any return gets a short invulnerability grace.
+ *  - BOT actor: no down state — they just die and rejoin near the player
+ *    after botRespawnDelay.
+ */
+export class Actor {
+  readonly scene: Scene;
+  readonly eventBus: EventBus;
+  name: string;
+  classId: ClassId;
+  isPlayer: boolean;
+  /** e.g. ['revive'] */
+  capabilities: string[];
+  /** Placeholder "certain ones" rule — data-driven (GameConfig.coop). */
+  get canRevive(): boolean {
+    return this.capabilities.includes('revive');
+  }
+
+  hp: number;
+  maxHp: number;
+  /** Human down state (revive/timer). */
+  isDowned = false;
+  /** Bot dead state (auto-rejoin). */
+  isDead = false;
+  get isOutOfAction(): boolean {
+    return this.isDowned || this.isDead;
+  }
+
+  kills = 0;
+  deaths = 0;
+  lastAttacker: Actor | null = null;
+
+  /** Safe spot for timer respawn — run spawn for now; zones/checkpoints
+   *  (task 13) set it per progress. */
+  respawnPoint: Vector3;
+  /** Bots rejoin near here (the player's position, updated by the Squad). */
+  respawnAnchor: Vector3;
+  private downTimer = 0;
+  private botRespawnTimer = 0;
+  private graceTimer = 0;
+  private formation: { x: number; z: number };
+
+  readonly controller: PlayerController;
+  readonly avatar: CatAvatar;
+  /** Segmented body — head/torso/legs/tail, ready for task 7 gore. */
+  readonly body: SegmentedBody;
+  /** Live stat layer (base = class preset; modifiers from items/leveling). */
+  readonly stats: PlayerStats;
+  /** Bot decision-maker feeding the controller (bots only). */
+  readonly brain?: BotBrain;
+  /** Bot hitscan weapon (bots only; no viewmodel). */
+  readonly weapon?: BotHitscan;
+  private nameTagMesh?: Mesh;
+  private nameTagTex?: DynamicTexture;
+
+  constructor(
+    scene: Scene,
+    eventBus: EventBus,
+    canvas: HTMLCanvasElement,
+    colliders: ColliderBox[],
+    spawn: Vector3,
+    opts: ActorOptions
+  ) {
+    this.scene = scene;
+    this.eventBus = eventBus;
+    this.name = opts.name;
+    this.classId = opts.classId;
+    this.isPlayer = opts.isPlayer;
+    this.capabilities = opts.capabilities ?? [];
+    this.formation = opts.formationOffset ?? { x: 0, z: 0 };
+
+    const preset = GameConfig.classes[opts.classId];
+    this.stats = new PlayerStats({
+      maxHp: preset.stats.maxHp,
+      walkSpeed: preset.stats.walkSpeed,
+      sprintSpeed: preset.stats.sprintSpeed,
+      jumpVelocity: preset.stats.jumpVelocity,
+      damage: preset.stats.damage
+    });
+
+    // Bots get a brain; the player gets Keybinds (the controller default).
+    const brain = opts.isPlayer
+      ? undefined
+      : new BotBrain(
+          { player: () => null, enemies: () => [], allies: () => [], rejoinPoint: (p) => p.clone() },
+          this.formation
+        );
+    if (brain) brain.bind(this);
+    this.brain = brain;
+
+    this.controller = new PlayerController(
+      canvas,
+      scene,
+      spawn,
+      (p) => resolveCollision(p, colliders, GameConfig.player.collisionRadius),
+      { input: brain, bot: !opts.isPlayer }
+    );
+    this.controller.setStatsProvider(() => this.stats.snapshot());
+
+    this.respawnPoint = spawn.clone();
+    this.respawnAnchor = spawn.clone();
+
+    // Visible body anchored at the feet (root y = ground, not eye height —
+    // anchoring at eye made the test model float 1.7 m off the floor).
+    const feet = spawn.clone();
+    feet.y -= GameConfig.player.eyeHeight;
+    this.avatar = new CatAvatar(scene, this.avatarName(), feet, 1.0);
+    this.avatar.setTint(preset.color, preset.darkColor, preset.emissive);
+
+    this.body = new SegmentedBody(scene);
+    this.body.attachTo(this.avatar.root);
+
+    this.maxHp = this.stats.stat('maxHp');
+    this.hp = this.maxHp;
+
+    if (!opts.isPlayer) {
+      this.weapon = new BotHitscan(scene, eventBus, this);
+      this.buildNameTag(preset.color);
+    }
+    eventBus.emit(GameEvents.ActorSpawned, { actor: this });
+  }
+
+  private avatarName(): string {
+    const clean = this.name.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+    return `cat_${clean || 'actor'}`;
+  }
+
+  get position(): Vector3 {
+    return this.controller.position;
+  }
+
+  /** Seconds until the automatic return (down timer or bot respawn). */
+  get respawnIn(): number {
+    return this.isDowned ? this.downTimer : this.isDead ? this.botRespawnTimer : 0;
+  }
+
+  /** Re-base the class (player profile at run start). */
+  applyClass(classId: ClassId): void {
+    const preset = GameConfig.classes[classId];
+    this.classId = classId;
+    this.stats.setBase('walkSpeed', preset.stats.walkSpeed);
+    this.stats.setBase('sprintSpeed', preset.stats.sprintSpeed);
+    this.stats.setBase('jumpVelocity', preset.stats.jumpVelocity);
+    this.stats.setBase('maxHp', preset.stats.maxHp);
+    this.stats.setBase('damage', preset.stats.damage);
+    this.stats.clearModifiers();
+    this.maxHp = this.stats.stat('maxHp');
+    this.hp = this.maxHp;
+    this.avatar.setTint(preset.color, preset.darkColor, preset.emissive);
+  }
+
+  update(dt: number): void {
+    if (this.graceTimer > 0) this.graceTimer -= dt;
+
+    if (this.isDowned) {
+      this.downTimer -= dt;
+      if (this.downTimer <= 0) this.respawnAtSafe();
+      this.avatar.update(dt);
+      return;
+    }
+    if (this.isDead) {
+      this.botRespawnTimer -= dt;
+      if (this.botRespawnTimer <= 0) this.respawnNearAnchor();
+      return;
+    }
+
+    this.brain?.update(dt, this.eventBus);
+    this.controller.update(dt);
+    this.weapon?.update(dt);
+
+    // Body follows the eye position (feet anchor) and faces the look dir.
+    // Babylon mesh rotation.y maps local +Z to (sin, 0, cos) — the MIRROR of
+    // the camera forward convention; do not copy angles across (2026-12-02).
+    const p = this.controller.position;
+    this.avatar.root.position.set(p.x, p.y - this.controller.eyeHeight(), p.z);
+    const f = this.controller.forward;
+    if (f.x * f.x + f.z * f.z > 1e-6) this.avatar.root.rotation.y = Math.atan2(f.x, f.z);
+
+    this.avatar.update(dt);
+  }
+
+  /** Damage an actor. During grace or while out of action it is ignored. */
+  takeDamage(amount: number, attacker?: Actor): void {
+    if (this.isOutOfAction || this.graceTimer > 0) return;
+    if (attacker) this.lastAttacker = attacker;
+    this.hp -= amount;
+    this.eventBus.emit(GameEvents.HpChanged, { actor: this, hp: this.hp, maxHp: this.maxHp });
+    if (this.hp <= 0) {
+      this.hp = 0;
+      this.die();
+    }
+  }
+
+  private die(): void {
+    if (this.isPlayer) {
+      // Down — wait for a revive or the timer to the safe spot.
+      this.isDowned = true;
+      this.downTimer = GameConfig.coop.downDuration;
+      this.controller.inputEnabled = false;
+      if (document.pointerLockElement) document.exitPointerLock();
+      this.layoutDown();
+      this.eventBus.emit(GameEvents.ActorDied, { actor: this, downed: true, respawnIn: this.downTimer });
+    } else {
+      // Bots just die and come back (user 2026-12-02).
+      this.isDead = true;
+      this.deaths++;
+      this.botRespawnTimer = GameConfig.coop.botRespawnDelay;
+      this.avatar.root.setEnabled(false);
+      if (this.nameTagMesh) this.nameTagMesh.setEnabled(false);
+      this.eventBus.emit(GameEvents.ActorDied, { actor: this, downed: false, respawnIn: this.botRespawnTimer });
+    }
+  }
+
+  /** Tip the avatar over (falls back relative to where it faced). */
+  private layoutDown(): void {
+    this.avatar.root.rotation.x = Math.PI / 2;
+  }
+
+  private standUp(): void {
+    this.avatar.root.rotation.x = 0;
+  }
+
+  /**
+   * A capable actor finishes a revive channel on a downed ally:
+   * the ally stands back up ON THE SPOT (no teleport) with grace.
+   */
+  revive(ally: Actor): void {
+    if (!ally.isDowned) return;
+    ally.isDowned = false;
+    ally.downTimer = 0;
+    ally.hp = ally.maxHp;
+    ally.graceTimer = GameConfig.coop.respawnGrace;
+    ally.controller.inputEnabled = true;
+    ally.standUp();
+    ally.eventBus.emit(GameEvents.HpChanged, { actor: ally, hp: ally.hp, maxHp: ally.maxHp });
+    ally.eventBus.emit(GameEvents.ActorRespawned, { actor: ally, revived: true, by: this.name });
+  }
+
+  /** Timer path: respawn at the safe spot (run spawn for now). */
+  respawnAtSafe(): void {
+    if (!this.isDowned) return;
+    this.isDowned = false;
+    this.downTimer = 0;
+    this.hp = this.maxHp;
+    this.graceTimer = GameConfig.coop.respawnGrace;
+    this.controller.inputEnabled = true;
+    this.controller.teleport(this.respawnPoint.clone());
+    this.standUp();
+    this.eventBus.emit(GameEvents.HpChanged, { actor: this, hp: this.hp, maxHp: this.maxHp });
+    this.eventBus.emit(GameEvents.ActorRespawned, { actor: this, revived: false, by: null });
+  }
+
+  /** Bot path: rejoin near the player (squad anchor) with slight spread. */
+  private respawnNearAnchor(): void {
+    this.isDead = false;
+    this.deaths = this.deaths; // deaths already counted at die()
+    this.hp = this.maxHp;
+    this.graceTimer = GameConfig.coop.respawnGrace;
+    const p = this.respawnAnchor.clone();
+    p.x += this.formation.x + (Math.random() * 2 - 1) * 1.5;
+    p.z += this.formation.z + (Math.random() * 2 - 1) * 1.5;
+    this.controller.teleport(p);
+    this.avatar.root.setEnabled(true);
+    if (this.nameTagMesh) this.nameTagMesh.setEnabled(true);
+    this.eventBus.emit(GameEvents.ActorRespawned, { actor: this, revived: false, by: null });
+  }
+
+  /** Instant return (dev console): collapse whichever timer is running. */
+  forceRespawn(): void {
+    if (this.isDowned) {
+      this.downTimer = 0;
+      this.respawnAtSafe();
+    } else if (this.isDead) {
+      this.botRespawnTimer = 0;
+      this.respawnNearAnchor();
+    } else if (this.isPlayer) {
+      this.controller.teleport(this.respawnPoint.clone());
+    }
+  }
+
+  setRespawnPoint(v: Vector3): void {
+    this.respawnPoint.copyFrom(v);
+  }
+
+  setRespawnAnchor(v: Vector3): void {
+    this.respawnAnchor.copyFrom(v);
+  }
+
+  /** Teleport (rejoin, dev tools). */
+  teleportTo(v: Vector3): void {
+    this.controller.teleport(v);
+  }
+
+  /** Billboard name tag above the head (bots; the player knows themselves). */
+  private buildNameTag(color: string): void {
+    const tex = new DynamicTexture(
+      `tag_${this.avatar.root.name}`,
+      { width: 256, height: 64 },
+      this.scene,
+      false
+    );
+    tex.hasAlpha = true;
+    const ctx = tex.getContext();
+    ctx.clearRect(0, 0, 256, 64);
+    ctx.font = 'bold 28px sans-serif';
+    // v8 ICanvasRenderingContext has no textAlign — center manually
+    const w = ctx.measureText(this.name).width;
+    ctx.fillStyle = color;
+    ctx.fillText(this.name, (256 - w) / 2, 42);
+    tex.update();
+
+    const mat = new StandardMaterial(`tagmat_${this.avatar.root.name}`, this.scene);
+    mat.opacityTexture = tex;
+    mat.emissiveTexture = tex;
+    mat.disableLighting = true;
+    mat.backFaceCulling = false;
+
+    const plane = MeshBuilder.CreatePlane(`tagplane_${this.avatar.root.name}`, { size: 0.7 }, this.scene);
+    plane.material = mat;
+    plane.billboardMode = TransformNode.BILLBOARDMODE_ALL;
+    plane.isPickable = false;
+    plane.position.y = 1.7;
+    plane.parent = this.avatar.root;
+    this.nameTagMesh = plane;
+    this.nameTagTex = tex;
+  }
+
+  dispose(): void {
+    this.nameTagTex?.dispose();
+    this.nameTagMesh?.dispose();
+    this.body.dispose();
+    this.weapon?.dispose();
+    this.avatar.dispose();
+    this.controller.dispose();
+  }
+}

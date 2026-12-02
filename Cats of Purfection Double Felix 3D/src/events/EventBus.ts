@@ -49,8 +49,11 @@ export const GameEvents = {
   PlayerProfileLoaded: 'profile:loaded',
   PlayerDied: 'player:died',
   PlayerRespawned: 'player:respawned',
-  LivesChanged: 'lives:changed',
   HpChanged: 'player:hp',
+  // --- death / revive (task 4: down → revive or timer → safe spot) ---
+  ReviveStarted: 'revive:started',
+  ReviveProgress: 'revive:progress',
+  ReviveComplete: 'revive:complete',
   WeaponFired: 'weapon:fired',
   WeaponHit: 'weapon:hit',
   WeaponSwitched: 'weapon:switched',
@@ -63,5 +66,10 @@ export const GameEvents = {
   SettingsChanged: 'settings:changed',
   MusicStatus: 'music:status',
   RunOverStarted: 'run:over',
-  RunRestarted: 'run:restart'
+  RunRestarted: 'run:restart',
+  // --- actors / co-op squad (task 4, decision 14) ---
+  SquadFormed: 'squad:formed',
+  ActorSpawned: 'actor:spawned',
+  ActorDied: 'actor:died',
+  ActorRespawned: 'actor:respawned'
 } as const;

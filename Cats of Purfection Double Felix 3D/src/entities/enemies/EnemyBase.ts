@@ -1,5 +1,6 @@
 import { Scene, Vector3 } from '@babylonjs/core';
 import { EntityBase } from '../EntityBase';
+import type { Actor } from '../actors/Actor';
 
 /**
  * Modular enemy base class.
@@ -11,6 +12,8 @@ export abstract class EnemyBase extends EntityBase {
   health: number;
   maxHealth: number;
   protected onDeath?: (enemy: EnemyBase) => void;
+  /** Last actor to deal damage — kill credit (task 4). */
+  lastAttacker: Actor | null = null;
 
   constructor(scene: Scene, name: string, health: number) {
     super(scene, name);
@@ -29,9 +32,10 @@ export abstract class EnemyBase extends EntityBase {
   /** Last hit point (world) — set by takeDamage, used by death events (task 7). */
   protected lastHitPoint: Vector3 | null = null;
 
-  takeDamage(amount: number, point?: Vector3): void {
+  takeDamage(amount: number, point?: Vector3, attacker?: Actor): void {
     if (this.isDead) return;
     if (point) this.lastHitPoint = point.clone();
+    if (attacker) this.lastAttacker = attacker;
     this.health -= amount;
     if (this.health <= 0) {
       this.health = 0;

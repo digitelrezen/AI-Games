@@ -27,6 +27,18 @@
   </head>
   <body>
     <canvas id="renderCanvas"></canvas>
+    <script>
+      // Dev error hook (headless validation + visible in the user's browser).
+      // Captures boot/runtime failures that would otherwise die silently.
+      window.__errs = [];
+      window.addEventListener('error', (e) => {
+        const msg = e.error ? (e.error.stack || e.error.message) : e.message;
+        window.__errs.push(String(msg));
+      });
+      window.addEventListener('unhandledrejection', (e) => {
+        window.__errs.push('unhandledrejection: ' + (e.reason && e.reason.stack ? e.reason.stack : e.reason));
+      });
+    </script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
