@@ -1,7 +1,7 @@
 # Cats of Purfection Double Felix 3D — Architecture Log
 
 > Living document. Update this log with every significant change.
-> Last updated: 2026-12-02 (3) — **Roadmap v2: destructible/gore body parts (new task 4 — limbs/heads blow off) and open world with portals to maps/dungeons (folded into task 8).** Earlier that day: roadmap v1 agreed (§13) + design goals & structural decisions (§15); no-screenshot policy removed; v8 fixes (pistol viewmodel, HUD anchoring, avatar grounding). **Step 1: project init, test arena, FPS controller, build validation.**
+> Last updated: 2026-12-02 (4) — **Task 2 done: movement system** — velocity-based grounded controller (bunny hop with preserved air velocity, jump buffer 0.15 s + coyote 0.1 s, contextual Ctrl: slide while running / crouch otherwise, hold OR toggle per binding) on a new data-driven `Keybinds` module. Headless-verified: walk 5.5 / sprint 9.0 / crouch 2.75 m/s, slide boost 9→13.5 decaying linearly, 3-hop chain at constant 9.0 in the air, buffered jump fires on landing. Earlier: roadmap v2 (gore task 4, portals in task 8) (§13/§15); no-screenshot policy removed; v8 fixes. **Step 1: project init, test arena, FPS controller, build validation.**
 
 ---
 
@@ -110,8 +110,11 @@ tab-switch spikes.
   or stretching**. No letterboxing, no FOV hacks.
 
 ### 5.3 Player & 9 lives
-- `PlayerController`: FreeCamera + pointer-lock mouse look (yaw/pitch),
-  WASD relative movement, Shift sprint, Space jump, gravity, ground clamp,
+- `PlayerController`: FreeCamera + pointer-lock mouse look (yaw/pitch) over
+  the **task-2 velocity-based grounded model** — all input flows through the
+  `Keybinds` module (`input/Keybinds.ts`, action→keys+hold/toggle, persisted);
+  ground = snappy set + friction decay, air = velocity preserved (bunny hop),
+  jump buffer/coyote, contextual Ctrl slide/crouch with eye-height shifts.
   AABB collision against map colliders.
 - `NineLives`: 9 lives; `loseLife()` → respawn + `lives:changed` event;
   last life lost → `player:died`. HUD renders 🐱/💀 row from the event.
@@ -213,7 +216,7 @@ on earlier items, so later shape is always known.
 | # | Task | Why this order |
 |---|------|----------------|
 | 1 | **Bank the foundation batch.** The 2026-12-02 batch is on disk uncommitted (`systems/` stats/settings/inventory/pipeline/registry, `audio/` SFX synth + MP3 player, `GameFlow`, `LootDrop`, edits to `EntityBase`/`EventBus`/`GameConfig`/`LootTable`/`tsconfig`). Make it compile, build green, commit. No behavior change — `Game.ts` doesn't reference it yet. | Clean tree before new work |
-| 2 | **Movement system.** Velocity-based grounded controller: bunny hop, custom jumps (jump buffer + coyote time), slide (Ctrl while running), crouch (Ctrl) — with a **keybind config where each binding is hold OR toggle**. | Most load-bearing system; bots, PvP and all polish ride on it |
+| 2 | ~~**Movement system.**~~ **DONE 2026-12-02.** Velocity-based grounded controller: bunny hop (air velocity preserved, `airAcceleration` 0), custom jumps (jump buffer 0.15 s + coyote 0.1 s), contextual Ctrl (slide while running / crouch otherwise) with **hold OR toggle per binding** in the new `Keybinds` module. Verified headless (see header note). | Most load-bearing system; bots, PvP and all polish ride on it |
 | 3 | **Actor model + bots.** Player and bots are the same `Actor` (team, health, score, visible `CatAvatar`, respawn rules) + simple AI movement; the actor root owns a **segmented body** (head/torso/arms/legs) ready for task 4. | The "see it in the world" test bed |
 | 4 | **Destructible bodies + gore.** Segmented bodies: heavy hits **detach arms/legs/heads** (segments fly off as free bodies), death → ragdoll + organ chunks + blood spray + growing blood pools (§7). Shared by enemies, actors and later bosses. Physics approach (Babylon built-in vs homebrew impulse chunks) decided at task start. | The user's favorite spectacle — PvP deaths must look right before the modes task |
 | 5 | **PvP modes.** Mode manager + **TDM → CTF → Team Point Control** as separate rules modules with scoreboards; bots fill teams; kills use the destructible body. | User-requested test vehicle for movement/gore "in action" |
