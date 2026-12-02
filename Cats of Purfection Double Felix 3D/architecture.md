@@ -1,7 +1,7 @@
 # Cats of Purfection Double Felix 3D — Architecture Log
 
 > Living document. Update this log with every significant change.
-> Last updated: 2026-12-02 (6) — **Server model settled** (user: "we can spin up a new VM just for it… or LXC"): a dedicated **LXC** on the PVE host runs a small **Node ws server** — LXC over VM (headless Node process; standardized template-clone flow; VM only if the host box ever needs Windows/its own kernel). **Babylon.js stays** the client engine — the user left the call open ("if you like babylon.js"); verdict: yes for our goals (§10). LXC provisioned at task 14 start. All of roadmap v3 (goals 11–18, decisions 9–11) stands as committed in (5). Earlier: task 2 movement done (Keybinds + grounded controller, headless-verified); roadmap v2; v1; v8 fixes. **Step 1: project init, test arena, FPS controller, build validation.**
+> Last updated: 2026-12-02 (7) — **Server box provisioned** (CT 124 `cop`, 192.168.1.25, **CoP.powertrippin.arpa**, Debian 13 + Node, agent-key SSH) + user's combat additions: ADS (right mouse) + melee punch, Q grenades (per-class, pick pre-mission), "lots of weapons to find and acquire" — folded into goals 19–21, decisions 12–13 (weapons = data + one module; mouse is an input source), task 12 (abilities + weapons pass), task 3 (class roster: **Titan / Warlock / Hunter**). (6) server model settled: LXC + Node ws server, Babylon stays. (5) roadmap v3 (goals 11–18, decisions 9–11). (4) task 2 movement done — Keybinds + grounded controller, headless-verified. (3) roadmap v2. (2) roadmap v1. (1) v8 fixes. **Step 1: project init, test arena, FPS controller, build validation.**
 
 ---
 
@@ -192,6 +192,12 @@ land in step 3.
   Only a physics module (cannon-es or homebrew) may be added for task 5
   ragdolls — a module choice, not a framework swap.
 - `Vite host: true` already exposes dev/preview on the LAN (pre-server use).
+- **PROVISIONED 2026-12-02:** CT **124 `cop`** — Debian 13 (template 122,
+  manual subvol copy; `pct clone` can't linked-clone subvols on this PVE),
+  192.168.1.25, unprivileged 1GB, agent-key SSH, Node installed. Name:
+  **CoP.powertrippin.arpa** (unbound → .25, direct-IP style like truenas —
+  players open the name, no HAProxy). Placeholder ws service stands in
+  until task 14 replaces it with the real game server.
 
 ## 11. Admin / Developer Tools
 
@@ -231,7 +237,7 @@ on earlier items, so later shape is always known.
 |---|------|----------------|
 | 1 | **Bank the foundation batch.** The 2026-12-02 batch is on disk uncommitted (`systems/` stats/settings/inventory/pipeline/registry, `audio/` SFX synth + MP3 player, `GameFlow`, `LootDrop`, edits to `EntityBase`/`EventBus`/`GameConfig`/`LootTable`/`tsconfig`). Make it compile, build green, commit. No behavior change — `Game.ts` doesn't reference it yet. | Clean tree before new work |
 | 2 | ~~**Movement system.**~~ **DONE 2026-12-02.** Velocity-based grounded controller: bunny hop (air velocity preserved, `airAcceleration` 0), custom jumps (jump buffer 0.15 s + coyote 0.1 s), contextual Ctrl (slide while running / crouch otherwise) with **hold OR toggle per binding** in the new `Keybinds` module. Verified headless (see header note). | Most load-bearing system; bots, PvP and all polish ride on it |
-| 3 | **Player profile & creation screen.** `PlayerProfile` (name, class, level/XP, lifetime history, vault refs, mail refs) + **creation screen UI**: name input, **class picker with preview**, start-run flow; solo persistence = localStorage, host persistence = server-side (task 14) behind the same interface. **Classes are data** — stat/ability presets in `GameConfig`, never code branches. | Everything after this (actors, PvP, server) needs player identity first |
+| 3 | **Player profile & creation screen.** `PlayerProfile` (name, class, level/XP, lifetime history, vault refs, mail refs) + **creation screen UI**: name input, **class picker with preview — the pick-before-mission moment** (class bundles stats + abilities + starting loadout), start-run flow; solo persistence = localStorage, host persistence = server-side (task 14) behind the same interface. **Classes are data** — starter roster (user, 2026-12-02): **Titan, Warlock, Hunter** (more later); stat/ability presets in `GameConfig`, never code branches. | Everything after this (actors, PvP, server) needs player identity first |
 | 4 | **Actor model + bots.** Player and bots are the same `Actor` (profile ref, team, health, score, visible `CatAvatar`, respawn rules) + simple AI movement; the actor root owns a **segmented body** (head/torso/arms/legs) ready for task 5. | The "see it in the world" test bed |
 | 5 | **Destructible bodies + gore.** Segmented bodies: heavy hits **detach arms/legs/heads** (segments fly off as free bodies), death → ragdoll + organ chunks + blood spray + growing blood pools (§7). Shared by enemies, actors and later bosses. Physics approach (Babylon built-in vs homebrew impulse chunks) decided at task start. | The user's favorite spectacle — PvP deaths must look right before the modes task |
 | 6 | **PvP modes.** Mode manager + **TDM → CTF → Team Point Control** as separate rules modules with scoreboards; bots fill teams (each bot = an actor with a class profile); kills use the destructible body. | User-requested test vehicle for movement/gore "in action" |
@@ -240,7 +246,7 @@ on earlier items, so later shape is always known.
 | 9 | **Chat system.** `ChatSystem`: message records on the EventBus (who/what/channel), GUI chat panel (recent lines + input line via keybinds), local echo for solo; **wire protocol lands with task 14** (chat rides the same connection). | "should have a chat system" — cheap to build early, protocol deferred |
 | 10 | **Open world + home/starting area.** Persistent **home = starting area**: the hub zone is the player's home (portal structure, §7/decision 7) with **mail, vault and vendor stations placed in its map data**; zone manager (load/unload, position continuity); all maps as DATA + generic builder + sample importer; convert `TestArena` to data. | "starting area" + "lots of maps, easy way to add them" |
 | 11 | **Player services: mail, bank/vault, vendors.** **Mail** — missed/overflow/death-dropped loot routes to a per-player mailbox, claimed at home; **vault** — deposit/withdraw, persistent per profile; **vendors** — NPC stations with `LootTable`-driven stock (buy/sell); **world consumables** — a consumable item type with on-pickup effects (health/ammo/buffs) spawable from map data. Solo = localStorage persistence; LAN = host-side storage (task 14) behind the same interfaces. | "missed loot goes to mail", "bank/vault/home", "vendors, consumables" |
-| 12 | **Abilities (real).** `AbilityBase` implementation: CatPounce, ClawDash, FelineAgility, ... on the keybind system; classes own their ability sets (task 3 data). | "There should already be an abilities module" |
+| 12 | **Abilities + weapons pass (real).** `AbilityBase` implementation on the keybind system — **per-class ability sets** (Titan/Warlock/Hunter own their abilities; "abilities will most likely use the hands"), **Q = grenades** (basic now, each class its own, pickable pre-mission); the **weapons module** (decision 12): roster as data, right-mouse **ADS**, **basic melee punch**, throwables — "lots of weapons to find and acquire" (goal 21: weapons become a loot category). | Hands-based combat feel + a real weapon economy |
 | 13 | **Audio pass.** MP3 auto-discovery from `src/assets/audio/`, SFX tuning, music volume/ducking. | Soundtrack is MP3 |
 | 14 | **Spin up a server — friends connect.** The user's words: a player spins up a server, LAN friends connect and play (max 6). **Server = dedicated LXC running a Node ws server — settled 2026-12-02** (user offered a VM; LXC preferred; Babylon confirmed as client engine). Provision the LXC first (template clone + Node), then **protocol design**: host-authoritative (`KVE`'s ws relay as reference) — zone transitions, chat, mail/vault/account persistence, class/profile sync. | The riskiest item — last; every system above gets its network face here |
 
@@ -333,7 +339,17 @@ additions land here the moment they're stated):
     doubles as it (goal 13, decision 10).
 18. **Spin up a server** — a player runs the server, friends/LAN people
     connect and play ("the person should be able to spin of a server.. and
-    then have their friends or local lan people connect and play").
+    then have their friends or local lan people connect and play"). Server
+    name: **CoP.powertrippin.arpa** (user, 2026-12-02).
+19. **Aim Down Sights (right mouse) + melee.** ADS on right click; a basic
+    melee punch for now — "abilities will most likely use the hands in some
+    way" (2026-12-02).
+20. **Grenades on Q.** "gernades.. mapped to Q basic for now but each class
+    will have its own and maybe multiple to pick from before they head out
+    on a mission" (2026-12-02).
+21. **Lots of weapons to find & acquire** — "not only guns we will have lots
+    of weapons to find and aquire" (2026-12-02): weapons are a loot category
+    (melee, ranged, throwables, ...), not a fixed gun list.
 
 **Structural decisions — lock these in early, retrofitting is expensive:**
 
@@ -380,6 +396,19 @@ additions land here the moment they're stated):
     stock = loot tables; consumables = an item type with an on-pickup
     effect; XP curve = config) plus GUI screens over the EventBus. Nothing
     in them touches the renderer beyond ordinary entities.
+12. **Weapons are data + one module.** The weapon roster (melee, ranged,
+    throwables/grenades — types, stats, ADS behavior, swing/throw mechanics)
+    lives in `GameConfig`/`LootTable` data; ONE weapons module owns the
+    viewmodel + input + firing, and it is the ONLY place that touches the
+    camera: right-mouse ADS (FOV zoom + sight behavior) belongs here, not in
+    the controller. "Lots of weapons to find and acquire" = weapons are a
+    loot category (goal 21). A class is a preset bundle: stats + ability
+    set + starting loadout — the creation screen's pick-before-mission
+    (goals 15/20) composes it.
+13. **Mouse is an input source too.** `Keybinds` (decision 2) extends to
+    mouse actions: right-click = ADS, left = primary, Q = grenade, ...
+    Same action→binding→mode model, same persistence, so dev-panel
+    rebinding covers the mouse for free.
 
 **Safe to placeholder for now:** per-segment animation polish (the
 destruction itself is the show), real cat animation rig (GLTF later),
