@@ -1,7 +1,7 @@
 # Cats of Purfection Double Felix 3D — Architecture Log
 
 > Living document. Update this log with every significant change.
-> Last updated: 2026-12-02 (2) — **Roadmap agreed (§13) + design goals & structural decisions (§15).** PvE-first looter shooter; PvP modes (TDM/CTF/Points) double as the movement/physics/animation test bed; movement = bunny hop, custom jumps, slide, crouch with hold/toggle keybinds; data-driven maps + importer; robust dev panel; MP3 soundtrack. Earlier that day: no-screenshot policy removed; v8 fixes (pistol viewmodel, HUD anchoring, avatar grounding). **Step 1: project init, test arena, FPS controller, build validation.**
+> Last updated: 2026-12-02 (3) — **Roadmap v2: destructible/gore body parts (new task 4 — limbs/heads blow off) and open world with portals to maps/dungeons (folded into task 8).** Earlier that day: roadmap v1 agreed (§13) + design goals & structural decisions (§15); no-screenshot policy removed; v8 fixes (pistol viewmodel, HUD anchoring, avatar grounding). **Step 1: project init, test arena, FPS controller, build validation.**
 
 ---
 
@@ -9,7 +9,7 @@
 
 | | |
 |---|---|
-| **Genre** | PVE action looter shooter, up to 6 players on LAN |
+| **Genre** | PvE-first action looter shooter — open world with portals to maps/dungeons, PvP modes (TDM/CTF/Points), up to 6 players on LAN |
 | **Theme** | Genetically Modified Super Cats with 9 lives |
 | **Tone** | Violent & explicit — destructible bodies, blood, gore (see §7) |
 | **Engine** | Babylon.js (WebGL) + TypeScript + Vite |
@@ -214,21 +214,24 @@ on earlier items, so later shape is always known.
 |---|------|----------------|
 | 1 | **Bank the foundation batch.** The 2026-12-02 batch is on disk uncommitted (`systems/` stats/settings/inventory/pipeline/registry, `audio/` SFX synth + MP3 player, `GameFlow`, `LootDrop`, edits to `EntityBase`/`EventBus`/`GameConfig`/`LootTable`/`tsconfig`). Make it compile, build green, commit. No behavior change — `Game.ts` doesn't reference it yet. | Clean tree before new work |
 | 2 | **Movement system.** Velocity-based grounded controller: bunny hop, custom jumps (jump buffer + coyote time), slide (Ctrl while running), crouch (Ctrl) — with a **keybind config where each binding is hold OR toggle**. | Most load-bearing system; bots, PvP and all polish ride on it |
-| 3 | **Actor model + bots.** Player and bots are the same `Actor` (team, health, score, visible `CatAvatar`, respawn rules) + simple AI movement. | The "see it in the world" test bed |
-| 4 | **PvP modes.** Mode manager + **TDM → CTF → Team Point Control** as separate rules modules with scoreboards; bots fill teams. | User-requested test vehicle for movement/animation |
-| 5 | **Robust dev admin panel.** Replaces `DevConsole`: action registry (systems self-register commands), sections, live readouts, headless `__cop.run()` bridge. | Dev tool for everything above and below |
-| 6 | **PvE loop.** Finish the foundation batch: `EnemyBase` damage events, `GruntEnemy` + spawner, player HP/lives model, damage pipeline wired into `Game`, gore particles, loot drops → inventory. | The MAIN game's core loop (PvE is the focus) |
-| 7 | **Map system v2 + importer.** Maps as DATA (bounds, colliders, spawns, objectives, loot tables) + generic builder; easy to add maps later; sample importer; convert `TestArena` to data. | "Lots of maps, easy way to add them" goal |
-| 8 | **Abilities (real).** `AbilityBase` implementation: CatPounce, ClawDash, FelineAgility, ... on the keybind system. | "There should already be an abilities module" |
-| 9 | **Audio pass.** MP3 auto-discovery from `src/assets/audio/`, SFX tuning, music volume/ducking. | Soundtrack is MP3 |
-| 10 | **LAN 6p.** Protocol design FIRST (host-authoritative relay, `KVE`'s ws relay as reference), then implementation + net HUD. | Riskiest item — last |
+| 3 | **Actor model + bots.** Player and bots are the same `Actor` (team, health, score, visible `CatAvatar`, respawn rules) + simple AI movement; the actor root owns a **segmented body** (head/torso/arms/legs) ready for task 4. | The "see it in the world" test bed |
+| 4 | **Destructible bodies + gore.** Segmented bodies: heavy hits **detach arms/legs/heads** (segments fly off as free bodies), death → ragdoll + organ chunks + blood spray + growing blood pools (§7). Shared by enemies, actors and later bosses. Physics approach (Babylon built-in vs homebrew impulse chunks) decided at task start. | The user's favorite spectacle — PvP deaths must look right before the modes task |
+| 5 | **PvP modes.** Mode manager + **TDM → CTF → Team Point Control** as separate rules modules with scoreboards; bots fill teams; kills use the destructible body. | User-requested test vehicle for movement/gore "in action" |
+| 6 | **Robust dev admin panel.** Replaces `DevConsole`: action registry (systems self-register commands), sections, live readouts, headless `__cop.run()` bridge. | Dev tool for everything above and below |
+| 7 | **PvE loop.** Finish the foundation batch: `EnemyBase` damage events, `GruntEnemy` + spawner, player HP/lives model, damage pipeline wired into `Game`, grunt deaths run the destructible body, loot drops → inventory. | The MAIN game's core loop (PvE is the focus) |
+| 8 | **Open world + portals + map importer.** Persistent hub world with **portal entities** → zones/dungeons; zone manager (load/unload, position continuity); all maps as DATA (bounds, colliders, spawns, objectives, portals, loot tables) + generic builder + sample importer; convert `TestArena` to data. | "Lots of maps, easy way to add them" + the portal structure the world needs |
+| 9 | **Abilities (real).** `AbilityBase` implementation: CatPounce, ClawDash, FelineAgility, ... on the keybind system. | "There should already be an abilities module" |
+| 10 | **Audio pass.** MP3 auto-discovery from `src/assets/audio/`, SFX tuning, music volume/ducking. | Soundtrack is MP3 |
+| 11 | **LAN 6p.** Protocol design FIRST (host-authoritative relay, `KVE`'s ws relay as reference) — **including host-authoritative zone membership/transitions** — then implementation + net HUD. | Riskiest item — last |
 
 **History:** Step 1 (done 2026-09, Cline): project init, rules, test arena,
 FPS controller, visible cat avatar + pistol viewmodel, build validation.
 2026-12-02 (1): v8 fixes — pistol viewmodel in front of camera (§14.1),
 HUD lives top-left (§14.2), avatar grounded + facing (§14.3/14.4);
-no-screenshot policy removed. Old step 2/3/4 items (enemy+spawner, gore,
-bosses, loot, LAN) are folded into tasks 6, 8 and 10 above.
+no-screenshot policy removed. 2026-12-02 (2): roadmap v1 — one task at a
+time. 2026-12-02 (3): roadmap v2 — destructible/gore bodies became their own
+task (4) and open-world portals folded into the map task (8); old step
+2/3/4 items map to tasks 4, 7 and 11.
 
 ## 14. Babylon v8 Pitfalls (learned the hard way — 2026-12-02 headless audit)
 
@@ -259,8 +262,8 @@ bosses, loot, LAN) are folded into tasks 6, 8 and 10 above.
 
 ## 15. Design Goals & Structural Decisions (agreed 2026-12-02)
 
-**Goals** (user, reconstructed from memory — the checklist every task
-design is checked against):
+**Goals** (user — the checklist every task design is checked against;
+additions land here the moment they're stated):
 
 1. **PvE-focused looter shooter** (GM super cats, 9 lives) — the main game.
 2. **PvP modes: Team Death Match, Capture the Flag, Team Point Control** —
@@ -269,13 +272,18 @@ design is checked against):
 3. **Movement:** bunny hop, custom jumps, slide (Ctrl while running),
    crouch (Ctrl) — with **hold vs toggle selectable per binding** in
    keybinds.
-4. **Abilities module** (scaffold exists: `abilities/AbilityBase.ts`).
-5. **Lots of maps** — easy way to add maps/loot/etc. later; an importer
+4. **Gore: destructible body parts** — arms, legs and heads blow off;
+   blood spray, pools, chunks. Explicit and a core presentation pillar
+   ("i like gore").
+5. **Open world with portals** — a hub world with portals into new
+   maps/dungeons; zone hopping is part of the game loop.
+6. **Lots of maps** — easy way to add maps/loot/etc. later; an importer
    to help.
-6. **Robust dev/testing admin panel** ("for sure").
-7. **MP3 soundtrack.**
-8. **Backbone first** — all systems in place before content/design/polish
-   ("before we really go ham").
+7. **Abilities module** (scaffold exists: `abilities/AbilityBase.ts`).
+8. **Robust dev/testing admin panel** ("for sure").
+9. **MP3 soundtrack.**
+10. **Backbone first** — all systems in place before content/design/polish
+    ("before we really go ham").
 
 **Structural decisions — lock these in early, retrofitting is expensive:**
 
@@ -290,15 +298,25 @@ design is checked against):
    avatar, respawn rules). All three PvP modes — and later LAN — must
    build on it. Player-specific code inside mode logic = guaranteed
    rewrite.
-4. **Maps are data, not code.** A map = data (bounds, colliders, spawns,
-   objectives, loot tables) + one generic builder. A hand-coded class per
-   map kills the "easy to add maps" goal.
+4. **Maps are data, not code.** A map/zone = data (bounds, colliders,
+   spawns, objectives, **portals**, loot tables) + one generic builder.
+   A hand-coded class per map kills the "easy to add maps" goal.
 5. **Modes are rules modules.** A mode owns rules/scoring/objectives and
    talks to the rest through the event bus — never a fork of the game
    core. PvE and PvP share one codebase.
-6. (standing discipline) cross-module comms only via `EventBus` +
+6. **Bodies are segmented & destructible.** Every body (cat, grunt, boss,
+   player) = head/torso/arms/legs segments parented under the actor root;
+   damage detaches segments into free bodies, death → ragdoll + chunks +
+   blood. One shared destruction model — never per-skin gore code.
+7. **World = hub + zones.** A persistent open-world hub holds portal
+   entities; each portal references a zone (map data) to transition into.
+   A zone manager handles load/unload + position continuity; portals live
+   in map data (extends decision 4). Over LAN, zone membership and
+   transitions are host-authoritative.
+8. (standing discipline) cross-module comms only via `EventBus` +
    canonical names; tuning numbers only in `GameConfig`.
 
-**Safe to placeholder for now:** real cat animation rig (GLTF later),
+**Safe to placeholder for now:** per-segment animation polish (the
+destruction itself is the show), real cat animation rig (GLTF later),
 actual SFX/music files (user drops MP3s into `src/assets/audio/`),
 specific enemy/loot content, panel styling.
