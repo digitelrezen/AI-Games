@@ -6,8 +6,90 @@
  * live stats through systems/PlayerStats — gameplay code must read
  * PlayerStats, never this object, for anything an item could affect.
  */
+/**
+ * Class roster (goal 14 / user 2026-12-02). A class is a PRESET BUNDLE:
+ * base stats + ability set + starting loadout (decision 12). The creation
+ * screen composes a profile from one; task 12 fills the ability/loadout ids
+ * with real weapon/ability objects. Kept as its own typed const (not in the
+ * `as const` blob) so presets stay structurally typed.
+ */
+export type ClassId = 'titan' | 'warlock' | 'hunter';
+
+export interface ClassPreset {
+  id: ClassId;
+  displayName: string;
+  tagline: string;
+  description: string;
+  /** avatar fur tint (hex) */
+  color: string;
+  /** stripe/ear tint (hex) */
+  darkColor: string;
+  /** eye glow (hex) */
+  emissive: string;
+  /** absolute level-1 base stats for this class */
+  stats: {
+    maxHp: number;
+    walkSpeed: number;
+    sprintSpeed: number;
+    jumpVelocity: number;
+    /** damage multiplier applied to weapon damage */
+    damage: number;
+  };
+  /** ability ids — placeholders until task 12 (abilities pass) */
+  abilities: string[];
+  /** starting loadout weapon ids — placeholders until task 12 (weapons are data) */
+  loadout: string[];
+}
+
+export const CLASSES: Record<ClassId, ClassPreset> = {
+  titan: {
+    id: 'titan',
+    displayName: 'Titan',
+    tagline: 'The wall that holds the line',
+    description:
+      'A super-cat built like a fortress. Slowest on the field, toughest in it. ' +
+      'Titan absorbs punishment that would end others and pays it back in slow, heavy hits.',
+    color: '#9aa7b8',
+    darkColor: '#5a6a7d',
+    emissive: '#38bdf8',
+    stats: { maxHp: 150, walkSpeed: 4.8, sprintSpeed: 7.5, jumpVelocity: 6.8, damage: 0.9 },
+    abilities: ['ironGuard', 'seismicSlam'],
+    loadout: ['pistol', 'hammer']
+  },
+  warlock: {
+    id: 'warlock',
+    displayName: 'Warlock',
+    tagline: 'Bends the dark between purflections',
+    description:
+      'Frail, quick, and quietly terrible. The Warlock trades health for raw damage and ' +
+      'reaches past the frontline with spells that hit what the others cannot.',
+    color: '#8b5cf6',
+    darkColor: '#4c1d95',
+    emissive: '#f0abfc',
+    stats: { maxHp: 80, walkSpeed: 5.0, sprintSpeed: 8.0, jumpVelocity: 7.5, damage: 1.3 },
+    abilities: ['hexBolt', 'soulDrain'],
+    loadout: ['pistol', 'staff']
+  },
+  hunter: {
+    id: 'hunter',
+    displayName: 'Hunter',
+    tagline: 'Sees the shot before it happens',
+    description:
+      'The balanced blade. Fast, precise, and everywhere at once — the Hunter wins duels ' +
+      'with position and punishes any mistake from across the room.',
+    color: '#4ade80',
+    darkColor: '#166534',
+    emissive: '#facc15',
+    stats: { maxHp: 100, walkSpeed: 5.5, sprintSpeed: 9.0, jumpVelocity: 7.5, damage: 1.1 },
+    abilities: ['quickShot', 'trapLine'],
+    loadout: ['pistol', 'bow']
+  }
+};
+
 export const GameConfig = {
   version: '0.2.0',
+  /** class presets (see CLASSES) — creation screen composes a profile from one */
+  classes: CLASSES,
   player: {
     eyeHeight: 1.7,
     walkSpeed: 5.5,

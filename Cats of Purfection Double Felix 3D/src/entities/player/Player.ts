@@ -3,6 +3,8 @@ import { EventBus, GameEvents } from '../../events/EventBus';
 import { ColliderBox } from '../../maps/MapBase';
 import { resolveCollision } from '../../maps/collision';
 import { GameConfig } from '../../game/GameConfig';
+import { PlayerStats } from '../../systems/PlayerStats';
+import { PlayerProfile } from '../../systems/PlayerProfile';
 import { CatAvatar } from './CatAvatar';
 import { NineLives } from './NineLives';
 import { PlayerController } from './PlayerController';
@@ -16,6 +18,10 @@ export class Player {
   readonly controller: PlayerController;
   readonly lives: NineLives;
   readonly avatar: CatAvatar;
+  /** Live stat layer (task 3): base = class preset or GameConfig defaults;
+   *  items/abilities/leveling (task 8) add modifiers. The controller reads
+   *  through the snapshot provider, never GameConfig directly. */
+  readonly stats: PlayerStats;
   private scene: Scene;
   private eventBus: EventBus;
   private colliders: ColliderBox[];
@@ -30,6 +36,16 @@ export class Player {
     this.controller = new PlayerController(canvas, scene, spawnPoint, (p) =>
       resolveCollision(p, this.colliders, GameConfig.player.collisionRadius)
     );
+
+    // stats: GameConfig defaults until a profile is applied (task 3)
+    this.stats = new PlayerStats({
+      walkSpeed: GameConfig.player.walkSpeed,
+      sprintSpeed: GameConfig.player.sprintSpeed,
+      jumpVelocity: GameConfig.player.jumpVelocity,
+      maxHp: GameConfig.player.maxHp,
+      damage: 1.0
+    });
+    this.controller.setStatsProvider(() => this.stats.snapshot());
 
     this.lives = new NineLives();
     this.lives.onLivesChanged = (lives) => this.eventBus.emit(GameEvents.LivesChanged, lives);
@@ -47,6 +63,26 @@ export class Player {
     const toPlayer = spawnPoint.clone().subtract(avatarPos).normalize();
     this.avatar.root.rotation.y = Math.atan2(toPlayer.x, toPlayer.z);
   }
+
+  /**
+   * Apply a profile at run start (task 3): class preset becomes the stat
+   * base, the avatar takes the class tint, and the name is remembered.
+   * Leveling (task 8) will layer modifiers on top of the same stats object.
+   */
+  applyProfile(profile: PlayerProfile): void {
+    const preset = GameConfig.classes[profile.classId];
+    this.stats.setBase('walkSpeed', preset.stats.walkSpeed);
+    this.stats.setBase('sprintSpeed', preset.stats.sprintSpeed);
+    this.stats.setBase('jumpVelocity', preset.stats.jumpVelocity);
+    this.stats.setBase('maxHp', preset.stats.maxHp);
+    this.stats.setBase('damage', preset.stats.damage);
+    this.stats.clearModifiers();
+    this.avatar.setTint(preset.color, preset.darkColor, preset.emissive);
+    this.name = profile.name;
+  }
+
+  /** Active profile name (set by applyProfile; guest until then). */
+  name = '';
 
   update(dt: number): void {
     this.controller.update(dt);

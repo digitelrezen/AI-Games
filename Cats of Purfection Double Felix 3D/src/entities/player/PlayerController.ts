@@ -288,7 +288,9 @@ export class PlayerController {
   // ------------------------------------------------------------------ input
 
   private onCanvasClick = (): void => {
-    if (!this.isLocked) this.canvas.requestPointerLock();
+    // gated: while the creation screen (or console) is up, clicks must NOT
+    // capture the pointer — the GUI needs a free mouse
+    if (!this.isLocked && this.inputEnabled) this.canvas.requestPointerLock();
   };
 
   private onLockChange = (): void => {

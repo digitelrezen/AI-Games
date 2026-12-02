@@ -8,6 +8,8 @@ import { GoreSystem } from '../effects/gore/GoreSystem';
 import { TestArena } from '../maps/TestArena';
 import { Player } from '../entities/player/Player';
 import { HUD } from '../ui/HUD';
+import { CreationScreen } from '../ui/CreationScreen';
+import { PlayerProfile, ProfileStore } from '../systems/PlayerProfile';
 import { TestPistol } from '../weapons/TestPistol';
 import { WeaponSlots } from '../weapons/WeaponSlots';
 
@@ -33,6 +35,8 @@ export class Game {
   private debug!: DebugOverlay;
   private devConsole!: DevConsole;
   private gore!: GoreSystem;
+  private profile: PlayerProfile | null = null;
+  private creation: CreationScreen | null = null;
   private lastTime = 0;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -43,6 +47,11 @@ export class Game {
       powerPreference: 'high-performance'
     });
     this.scene = new Scene(this.engine);
+    // v8: route DOM keyboard/pointer events from the canvas into the scene
+    // (scene.inputManager). Keyboard events land on the FOCUSED element —
+    // the input system focuses the canvas on pointer-down, and the GUI's
+    // onPreKeyboardObservable path (ADT.focusedControl) consumes them.
+    this.scene.attachControl(true, true, true);
     this.scene.clearColor = new Color4(0.05, 0.06, 0.09, 1);
     this.scene.fogMode = Scene.FOGMODE_EXP2;
     this.scene.fogDensity = 0.006;
@@ -88,12 +97,51 @@ export class Game {
 
     this.lan.onStatusChanged(() => this.eventBus.emit(GameEvents.LanStatusChanged, this.lan.status));
 
+    // boot flow (task 3): existing profile → straight into the run;
+    // no profile → creation screen (name + class) over the live arena
+    const existing = ProfileStore.load();
+    if (existing) {
+      this.beginRun(existing);
+    } else {
+      this.showCreation();
+    }
+  }
+
+  /** Show the creation screen; player input gated until launch. */
+  private showCreation(): void {
+    this.player.controller.inputEnabled = false;
+    if (document.pointerLockElement) document.exitPointerLock();
+    // canvas focus routes keyboard to the GUI's focused control (v8)
+    this.canvas.focus();
+    this.creation = new CreationScreen(this.scene, this.canvas, {
+      onClassSelected: (classId) => {
+        const preset = GameConfig.classes[classId];
+        this.player.avatar.setTint(preset.color, preset.darkColor, preset.emissive);
+      },
+      onLaunch: (name, classId) => {
+        this.creation?.dispose();
+        this.creation = null;
+        this.beginRun(ProfileStore.newProfile(name, classId));
+      }
+    });
+    this.creation.open();
+  }
+
+  /** Activate a profile and go live: class stats + tint applied, run begins. */
+  private beginRun(profile: PlayerProfile): void {
+    this.profile = profile;
+    profile.history.runs += 1;
+    ProfileStore.save(profile);
+    this.player.applyProfile(profile);
+    this.player.controller.inputEnabled = true;
+    this.eventBus.emit(GameEvents.PlayerProfileLoaded, profile);
     this.eventBus.emit(GameEvents.GameStarted);
   }
 
   private debugInfo(): string {
     const p = this.player.controller.position;
-    return `pos ${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)} | lives ${this.player.lives.lives}`;
+    const who = this.profile ? `${this.profile.name} (${GameConfig.classes[this.profile.classId].displayName})` : 'guest';
+    return `pos ${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)} | lives ${this.player.lives.lives} | ${who}`;
   }
 
   private registerConsoleCommands(): void {
@@ -153,6 +201,7 @@ export class Game {
 
   dispose(): void {
     this.canvas.removeEventListener('mousedown', this.onMouseDown);
+    this.creation?.dispose();
     this.player.dispose();
     this.weapons.dispose();
     this.hud.dispose();

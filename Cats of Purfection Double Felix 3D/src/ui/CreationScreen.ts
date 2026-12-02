@@ -1,0 +1,261 @@
+import { Scene } from '@babylonjs/core';
+import { AdvancedDynamicTexture, Container, Control, InputText, TextBlock } from '@babylonjs/gui';
+import { ClassId, GameConfig } from '../game/GameConfig';
+
+export interface CreationCallbacks {
+  /** A class card was clicked — the game re-tints the avatar preview. */
+  onClassSelected?: (classId: ClassId) => void;
+  /** Name + class confirmed — the game creates the profile and starts the run. */
+  onLaunch: (name: string, classId: ClassId) => void;
+}
+
+/**
+ * Player creation screen (task 3).
+ *
+ * Shown on boot when no profile exists: name entry + class picker
+ * (Titan / Warlock / Hunter — the roster is data in GameConfig) over the
+ * live arena, with the player's avatar standing as the 3D preview.
+ *
+ * Babylon GUI v8: keyboard for the focused control routes through
+ * `scene.onPreKeyboardObservable` → `adt.focusedControl.processKeyboard()`;
+ * we simply call `nameInput.focus()` on open. Player input is gated by the
+ * game (controller.inputEnabled = false) while this screen is up.
+ */
+export class CreationScreen {
+  private texture: AdvancedDynamicTexture;
+  private panel: Container;
+  private nameInput: InputText;
+  private desc: TextBlock;
+  private descStats: TextBlock;
+  private descKit: TextBlock;
+  private startBg: Container;
+  private startLabel: TextBlock;
+  private cards = new Map<ClassId, Container>();
+  private selected: ClassId = 'hunter';
+  private callbacks: CreationCallbacks;
+  private canvas: HTMLCanvasElement;
+
+  constructor(scene: Scene, canvas: HTMLCanvasElement, callbacks: CreationCallbacks) {
+    this.canvas = canvas;
+    this.callbacks = callbacks;
+    this.texture = AdvancedDynamicTexture.CreateFullscreenUI('creationScreen', undefined, scene);
+
+    // dim the arena behind the screen; swallows all pointer input
+    const veil = new Container('creationVeil');
+    veil.width = '100%';
+    veil.height = '100%';
+    veil.background = '#01020499';
+    veil.isPointerBlocker = true;
+    this.texture.addControl(veil);
+
+    this.panel = new Container('creationPanel');
+    this.panel.widthInPixels = 588;
+    this.panel.heightInPixels = 619;
+    this.panel.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+    this.panel.verticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
+    this.panel.background = '#0a0d15f5';
+    this.texture.addControl(this.panel);
+
+    // v8 layout ground truth (traced in gui 2D/controls/control.js):
+    //  - _preMeasure applies the control's left/top (ValueAndUnit) offset
+    //  - THEN _computeAlignment adds the alignment delta
+    // So: LEFT+TOP alignment + leftInPixels/topInPixels = deterministic
+    // absolute positioning. Default alignment centers. A plain Container
+    // does NOT stack its children (Container._postMeasure is empty).
+    // (left/top/x/y setters DO exist in v8 — they were hidden by an
+    // indentation mistake in an earlier d.ts grep. AND bare numbers are
+    // PERCENTAGE ratios in ValueAndUnit — always use the *InPixels
+    // setters or 'NNNpx' strings for pixel sizes.)
+    const place = (c: Control, x: number, y: number, w: number, h: number) => {
+      c.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
+      c.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
+      c.leftInPixels = x;
+      c.topInPixels = y;
+      c.widthInPixels = w;
+      c.heightInPixels = h;
+    };
+    const hcenter = (c: Control) => {
+      c.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+      c.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
+    };
+
+    const title = new TextBlock('creationTitle', 'CATS OF PURFECTION');
+    title.fontSize = 40;
+    title.color = '#fbbf24';
+    title.isPointerBlocker = false;
+    place(title, 0, 18, 588, 58);
+    title.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+    this.panel.addControl(title);
+
+    const subtitle = new TextBlock('creationSubtitle', 'choose your cat');
+    subtitle.fontSize = 16;
+    subtitle.color = '#94a3b8';
+    subtitle.isPointerBlocker = false;
+    place(subtitle, 0, 78, 588, 22);
+    subtitle.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+    this.panel.addControl(subtitle);
+
+    const nameLabel = new TextBlock('creationNameLabel', 'NAME');
+    nameLabel.fontSize = 13;
+    nameLabel.color = '#64748b';
+    nameLabel.isPointerBlocker = false;
+    place(nameLabel, 24, 110, 540, 16);
+    this.panel.addControl(nameLabel);
+
+    this.nameInput = new InputText('nameInput', '');
+    this.nameInput.fontSize = 20;
+    this.nameInput.color = '#ffffff';
+    this.nameInput.placeholderText = 'Enter a name';
+    this.nameInput.placeholderColor = '#4b5563';
+    this.nameInput.background = '#111827';
+    this.nameInput.onTextChangedObservable.add(() => this.refreshStartState());
+    place(this.nameInput, 24, 130, 540, 42);
+    this.panel.addControl(this.nameInput);
+
+    // --- class cards (180x130, three across) ---
+    let i = 0;
+    for (const preset of Object.values(GameConfig.classes)) {
+      const card = new Container(`classCard_${preset.id}`);
+      card.background = '#151b2b';
+      card.isPointerBlocker = true;
+      card.onPointerClickObservable.add(() => this.select(preset.id));
+      place(card, 24 + i * 186, 190, 180, 130);
+      this.panel.addControl(card);
+      this.cards.set(preset.id, card);
+      if (card.name) this.exemptFocus.add(card.name);
+
+      const label = new TextBlock(`classLabel_${preset.id}`, preset.displayName);
+      label.fontSize = 20;
+      label.color = preset.color;
+      label.isPointerBlocker = false;
+      place(label, 0, 12, 180, 28);
+      hcenter(label);
+      card.addControl(label);
+
+      const tag = new TextBlock(`classTag_${preset.id}`, preset.tagline);
+      tag.fontSize = 11;
+      tag.color = '#94a3b8';
+      tag.textWrapping = true;
+      tag.isPointerBlocker = false;
+      place(tag, 8, 48, 164, 70);
+      hcenter(tag);
+      card.addControl(tag);
+      i++;
+    }
+
+    this.desc = new TextBlock('creationDesc', '');
+    this.desc.fontSize = 13;
+    this.desc.color = '#cbd5e1';
+    this.desc.isPointerBlocker = false;
+    place(this.desc, 24, 348, 540, 22);
+    this.panel.addControl(this.desc);
+
+    this.descStats = new TextBlock('creationDescStats', '');
+    this.descStats.fontSize = 13;
+    this.descStats.color = '#cbd5e1';
+    this.descStats.isPointerBlocker = false;
+    place(this.descStats, 24, 374, 540, 22);
+    this.panel.addControl(this.descStats);
+
+    this.descKit = new TextBlock('creationDescKit', '');
+    this.descKit.fontSize = 13;
+    this.descKit.color = '#cbd5e1';
+    this.descKit.isPointerBlocker = false;
+    place(this.descKit, 24, 400, 540, 22);
+    this.panel.addControl(this.descKit);
+
+    // --- start button ---
+    this.startBg = new Container('creationStart');
+    this.startBg.background = '#1f2937';
+    this.startBg.isPointerBlocker = true;
+    if (this.startBg.name) this.exemptFocus.add(this.startBg.name);
+    this.startBg.onPointerClickObservable.add(() => {
+      if (this.nameInput.text.trim()) this.callbacks.onLaunch(this.nameInput.text.trim(), this.selected);
+    });
+    place(this.startBg, 194, 540, 200, 50);
+    this.panel.addControl(this.startBg);
+
+    this.startLabel = new TextBlock('creationStartLabel', 'START MISSION');
+    this.startLabel.fontSize = 20;
+    this.startLabel.color = '#6b7280';
+    this.startLabel.isPointerBlocker = false;
+    place(this.startLabel, 0, 0, 200, 50);
+    hcenter(this.startLabel);
+    this.startBg.addControl(this.startLabel);
+
+    this.select(this.selected);
+  }
+
+  /** Show the screen and take keyboard focus for the name field. */
+  open(): void {
+    this.nameInput.text = '';
+    this.refreshStartState();
+    this.nameInput.focus();
+    // v8: a pointer-up anywhere on the ADT clears GUI focus. Re-grab it on
+    // canvas pointer-up UNLESS the click intentionally landed on a class
+    // card or the start button — our canvas listener is registered after
+    // the engine's, so the ADT's own clear has already run by the time we
+    // re-focus. Keeps the field typeable after any background click.
+    this.canvas.addEventListener('pointerup', this.onCanvasPointerUp);
+  }
+
+  private onCanvasPointerUp = (e: PointerEvent): void => {
+    // map client px -> ADT px (covers high-DPI where the render buffer is
+    // larger than the CSS canvas)
+    const r = this.canvas.getBoundingClientRect();
+    const size = this.texture.getSize();
+    const sx = size.width / Math.max(1, r.width);
+    const sy = size.height / Math.max(1, r.height);
+    if (!this.hitsExempt((e.clientX - r.left) * sx, (e.clientY - r.top) * sy)) {
+      this.nameInput.focus();
+    }
+  };
+
+  /**
+   * Does the point fall inside one of the intentional click targets?
+   * (v8's ADT.pick() is camera-based and returns void — we hit-test the
+   * measured rectangles directly; the fullscreen ADT maps 1:1 to the canvas
+   * client rect.)
+   */
+  private hitsExempt(x: number, y: number): boolean {
+    for (const name of this.exemptFocus) {
+      const ctl = this.texture.getControlByName(name);
+      const m = (ctl as unknown as { _currentMeasure?: { left: number; top: number; width: number; height: number } } | null)?._currentMeasure;
+      if (m && x >= m.left && x <= m.left + m.width && y >= m.top && y <= m.top + m.height) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Controls that should keep the clear (intentional click targets). */
+  private exemptFocus = new Set<string>();
+
+  dispose(): void {
+    this.canvas.removeEventListener('pointerup', this.onCanvasPointerUp);
+    this.texture.dispose();
+  }
+
+  get selectedClass(): ClassId {
+    return this.selected;
+  }
+
+  private select(classId: ClassId): void {
+    this.selected = classId;
+    const preset = GameConfig.classes[classId];
+    for (const [id, card] of this.cards) {
+      card.background = id === classId ? `${preset.color}55` : '#151b2b';
+    }
+    const s = preset.stats;
+    this.desc.text = preset.description.length > 78 ? preset.description.slice(0, 77) + '…' : preset.description;
+    this.descStats.text = `HP ${s.maxHp}  ·  Walk ${s.walkSpeed}  ·  Sprint ${s.sprintSpeed}  ·  Jump ${s.jumpVelocity}  ·  Dmg x${s.damage}`;
+    this.descKit.text = `Abilities: ${preset.abilities.join(', ')}   ·   Loadout: ${preset.loadout.join(', ')}`;
+    this.callbacks.onClassSelected?.(classId);
+  }
+
+  private refreshStartState(): void {
+    const ready = this.nameInput.text.trim().length > 0;
+    this.startBg.background = ready ? '#1d4ed8' : '#1f2937';
+    this.startLabel.color = ready ? '#ffffff' : '#6b7280';
+  }
+}

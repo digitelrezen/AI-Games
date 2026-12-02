@@ -11,6 +11,10 @@ export class CatAvatar {
   private tailRoot: TransformNode;
   private body: Mesh;
   private time = 0;
+  /** shared materials — exposed for re-tinting (class selection, task 3) */
+  private furMat!: StandardMaterial;
+  private darkMat!: StandardMaterial;
+  private eyeMat!: StandardMaterial;
 
   constructor(scene: Scene, name: string, position: Vector3, scale = 1) {
     this.scene = scene;
@@ -31,10 +35,10 @@ export class CatAvatar {
   }
 
   private build(): void {
-    const fur = this.mat(`${this.root.name}_fur`, '#e8842c');
-    const dark = this.mat(`${this.root.name}_dark`, '#b35a17');
+    const fur = (this.furMat = this.mat(`${this.root.name}_fur`, '#e8842c'));
+    const dark = (this.darkMat = this.mat(`${this.root.name}_dark`, '#b35a17'));
     const white = this.mat(`${this.root.name}_white`, '#f5f0e6');
-    const eyeMat = this.mat(`${this.root.name}_eyes`, '#101418', '#7cfc00');
+    const eyeMat = (this.eyeMat = this.mat(`${this.root.name}_eyes`, '#101418', '#7cfc00'));
     const noseMat = this.mat(`${this.root.name}_nose`, '#ff6b9d');
 
     // body (created in ctor, parented here)
@@ -119,6 +123,13 @@ export class CatAvatar {
     // breathing
     const s = 1 + Math.sin(this.time * 2) * 0.012;
     this.body.scaling.set(s, 1, s);
+  }
+
+  /** Re-tint the avatar (class selection on the creation screen, task 3). */
+  setTint(fur: string, dark: string, emissive: string): void {
+    this.furMat.diffuseColor = Color3.FromHexString(fur);
+    this.darkMat.diffuseColor = Color3.FromHexString(dark);
+    this.eyeMat.emissiveColor = Color3.FromHexString(emissive);
   }
 
   dispose(): void {

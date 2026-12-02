@@ -45,6 +45,8 @@ export const GameEvents = {
   GameStarted: 'game:started',
   GamePaused: 'game:paused',
   GameResumed: 'game:resumed',
+  /** task 3: a profile (name/class) is active and the run is live */
+  PlayerProfileLoaded: 'profile:loaded',
   PlayerDied: 'player:died',
   PlayerRespawned: 'player:respawned',
   LivesChanged: 'lives:changed',

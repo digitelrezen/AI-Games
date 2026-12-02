@@ -1,7 +1,7 @@
 # Cats of Purfection Double Felix 3D — Architecture Log
 
 > Living document. Update this log with every significant change.
-> Last updated: 2026-12-02 (8) — enemy tier ladder added per user: **Trash → Champion → Mini Boss → Boss** (goal 22; bases `EnemyBase`/`BossBase` already exist — the ladder is data on them, §6, lands in task 8); **characters keep evolving as the player progresses** (goal 16 extended) and **there is no end to the game** — endless scaling (goal 23). (7) server box provisioned (CT 124, CoP.powertrippin.arpa) + combat additions (ADS/melee/grenades/weapon economy; class roster Titan/Warlock/Hunter). (6) server model settled: LXC + Node ws server, Babylon stays. (5) roadmap v3. (4) task 2 movement done. (3) roadmap v2. (2) roadmap v1. (1) v8 fixes. **Step 1: project init, test arena, FPS controller, build validation.**
+> Last updated: 2026-12-02 (9) — **task 3 done: player profile + creation screen** (localStorage persistence, class picker with live avatar re-tint, name-gated start, auto-resume on reload; verified headless end-to-end — §14 v8 GUI layout rules: absolute positioning via `leftInPixels`/`topInPixels` + LEFT/TOP alignment, bare numbers = percentage ratios). (8) enemy tier ladder added per user: **Trash → Champion → Mini Boss → Boss** (goal 22; bases `EnemyBase`/`BossBase` already exist — the ladder is data on them, §6, lands in task 8); **characters keep evolving as the player progresses** (goal 16 extended) and **there is no end to the game** — endless scaling (goal 23). (7) server box provisioned (CT 124, CoP.powertrippin.arpa) + combat additions (ADS/melee/grenades/weapon economy; class roster Titan/Warlock/Hunter). (6) server model settled: LXC + Node ws server, Babylon stays. (5) roadmap v3. (4) task 2 movement done. (3) roadmap v2. (2) roadmap v1. (1) v8 fixes. **Step 1: project init, test arena, FPS controller, build validation.**
 
 ---
 
@@ -243,7 +243,7 @@ on earlier items, so later shape is always known.
 |---|------|----------------|
 | 1 | **Bank the foundation batch.** The 2026-12-02 batch is on disk uncommitted (`systems/` stats/settings/inventory/pipeline/registry, `audio/` SFX synth + MP3 player, `GameFlow`, `LootDrop`, edits to `EntityBase`/`EventBus`/`GameConfig`/`LootTable`/`tsconfig`). Make it compile, build green, commit. No behavior change — `Game.ts` doesn't reference it yet. | Clean tree before new work |
 | 2 | ~~**Movement system.**~~ **DONE 2026-12-02.** Velocity-based grounded controller: bunny hop (air velocity preserved, `airAcceleration` 0), custom jumps (jump buffer 0.15 s + coyote 0.1 s), contextual Ctrl (slide while running / crouch otherwise) with **hold OR toggle per binding** in the new `Keybinds` module. Verified headless (see header note). | Most load-bearing system; bots, PvP and all polish ride on it |
-| 3 | **Player profile & creation screen.** `PlayerProfile` (name, class, level/XP, lifetime history, vault refs, mail refs) + **creation screen UI**: name input, **class picker with preview — the pick-before-mission moment** (class bundles stats + abilities + starting loadout), start-run flow; solo persistence = localStorage, host persistence = server-side (task 14) behind the same interface. **Classes are data** — starter roster (user, 2026-12-02): **Titan, Warlock, Hunter** (more later); stat/ability presets in `GameConfig`, never code branches. | Everything after this (actors, PvP, server) needs player identity first |
+| 3 | ~~**Player profile & creation screen.**~~ **DONE 2026-12-02.** `PlayerProfile` (name, class, level/XP placeholders, lifetime history, vault/mail refs — localStorage `cop_profile_v1`; same interfaces move to the host in task 14) + `CreationScreen` GUI: name input, **class picker with live avatar preview** (pick re-tints the cat), start-run flow gated on a non-empty name; boot auto-resumes an existing profile (no creation on reload). Classes are data — starter roster **Titan, Warlock, Hunter** (more later) as stat/tint presets in `GameConfig.CLASSES`. Verified headless: full flow (type → select Warlock → start) + reload persistence. **v8 GUI layout lessons** (§14): `leftInPixels`/`topInPixels` + `LEFT`/`TOP` alignment = absolute positioning; bare numbers are percentage ratios (`ValueAndUnit`) — use `*InPixels` setters; plain `Container` does NOT stack children. | Everything after this (actors, PvP, server) needs player identity first |
 | 4 | **Actor model + bots.** Player and bots are the same `Actor` (profile ref, team, health, score, visible `CatAvatar`, respawn rules) + simple AI movement; the actor root owns a **segmented body** (head/torso/arms/legs) ready for task 5. | The "see it in the world" test bed |
 | 5 | **Destructible bodies + gore.** Segmented bodies: heavy hits **detach arms/legs/heads** (segments fly off as free bodies), death → ragdoll + organ chunks + blood spray + growing blood pools (§7). Shared by enemies, actors and later bosses. Physics approach (Babylon built-in vs homebrew impulse chunks) decided at task start. | The user's favorite spectacle — PvP deaths must look right before the modes task |
 | 6 | **PvP modes.** Mode manager + **TDM → CTF → Team Point Control** as separate rules modules with scoreboards; bots fill teams (each bot = an actor with a class profile); kills use the destructible body. | User-requested test vehicle for movement/gore "in action" |
@@ -303,6 +303,40 @@ roadmap v3 (scope additions above; decisions 9–11).
 5. **GUI v8 API shape:** `AdvancedDynamicTexture._rootContainer.children`
    (no `adt.children`), controls expose `widthInPixels`/`heightInPixels`,
    package layout is `@babylonjs/gui/2D/...`.
+6. **GUI v8 layout is alignment-based — and sneaky (learned 2026-12-02,
+   creation screen):**
+   - `Control` HAS settable `left`/`top` (+ `leftInPixels`/`topInPixels`)
+     — d.ts grep for `left|top` with a wrong indent pattern "found nothing";
+     they are real. Measure order: `_preMeasure` applies the left/top
+     offset, THEN `_computeAlignment` adds the alignment delta.
+   - **A bare number is a PERCENTAGE ratio** in `ValueAndUnit`
+     (`width = 588` → 588 × host width!). Use `*InPixels` setters or
+     `'NNNpx'` strings for pixel sizes.
+   - Default alignment = CENTER; explicit `LEFT`/`TOP` +
+     `leftInPixels`/`topInPixels` = deterministic absolute positioning
+     (the only reliable panel layout recipe).
+   - A plain `Container` does NOT stack its children
+     (`Container._postMeasure` is empty) — children with unset alignment
+     all center over each other. `StackPanel` does stack, but its
+     height accumulation silently skips any child whose height is a
+     percentage (`isDimensionFullyDefined` gate) → use pixel heights
+     inside stacks.
+   - `_currentMeasure` is absolute screen coords; `leftInPixels` reads
+     stale 0 before the first layout pass — re-read after a render.
+   - Non-blocker controls (TextBlocks with `isPointerBlocker=false`)
+     still win hit-testing by insertion order — a later-added text block
+     overlapping a button eats its clicks.
+   - Keyboard: v8 routes DOM key events to the FOCUSED canvas element
+     (`scene.attachControl(...)` + `canvas.focus()`), then the ADT pumps
+     `scene.onPreKeyboardObservable` → `focusedControl.processKeyboard()`.
+     Headless CDP `rawKeyDown` events carry `keyCode: 0` (rejected by
+     `InputText`'s printable gate) — use `type:'keyDown'` +
+     `windowsVirtualKeyCode`.
+   - ADT clears `focusedControl` on ANY pointer-up; re-grab focus from a
+     canvas `pointerup` listener (hit-test the measured rects yourself —
+     `ADT.pick()` is camera-based) unless the click hit an intentional
+     target.
+   - `Color3` has no `.toHex()` — build the hex string manually.
 
 ## 15. Design Goals & Structural Decisions (agreed 2026-12-02)
 
