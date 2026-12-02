@@ -1,7 +1,7 @@
 # Cats of Purfection Double Felix 3D — Architecture Log
 
 > Living document. Update this log with every significant change.
-> Last updated: 2026-12-02 (9) — **task 3 done: player profile + creation screen** (localStorage persistence, class picker with live avatar re-tint, name-gated start, auto-resume on reload; verified headless end-to-end — §14 v8 GUI layout rules: absolute positioning via `leftInPixels`/`topInPixels` + LEFT/TOP alignment, bare numbers = percentage ratios). (8) enemy tier ladder added per user: **Trash → Champion → Mini Boss → Boss** (goal 22; bases `EnemyBase`/`BossBase` already exist — the ladder is data on them, §6, lands in task 8); **characters keep evolving as the player progresses** (goal 16 extended) and **there is no end to the game** — endless scaling (goal 23). (7) server box provisioned (CT 124, CoP.powertrippin.arpa) + combat additions (ADS/melee/grenades/weapon economy; class roster Titan/Warlock/Hunter). (6) server model settled: LXC + Node ws server, Babylon stays. (5) roadmap v3. (4) task 2 movement done. (3) roadmap v2. (2) roadmap v1. (1) v8 fixes. **Step 1: project init, test arena, FPS controller, build validation.**
+> Last updated: 2026-12-02 (10) — **roadmap v4: co-op + authoring scope (user).** New: **3-player PvE co-op — any class combo (three Titans fine) — and fully solo-playable** (cat bot allies fill the squad; goal 24 / decision 14); **user self-serve asset import pipeline** for skins/armor/models/textures (goal 25 / decision 15); **weapon slots become roles — primary/special/heavy — swapped on 1/2/3 (keybindable) with a pre-mission loadout pick** from inventory or last loadout (goal 26 / decision 16); **F = super ability, B = timed form change, plus a skill tree** (goals 27–28); **enemy builder** — author/tweak enemies per map as data (goal 29 / decision 17). Task table renumbered 4–17 (inserts: 5 weapons/loadout, 6 asset pipeline, 10 enemy builder; old 5–14 shift to 7–17; old task 12's weapons half moved to 5, abilities half stays at 15). (9) task 3 done: player profile + creation screen (localStorage persistence, class picker with live avatar re-tint, name-gated start, auto-resume on reload; verified headless end-to-end — §14.6 v8 GUI layout rules: absolute positioning via `leftInPixels`/`topInPixels` + LEFT/TOP alignment, bare numbers = percentage ratios). (8) enemy tier ladder added per user: **Trash → Champion → Mini Boss → Boss** (goal 22; bases `EnemyBase`/`BossBase` already exist — the ladder is data on them, §6, lands in task 11); **characters keep evolving as the player progresses** (goal 16 extended) and **there is no end to the game** — endless scaling (goal 23). (7) server box provisioned (CT 124, CoP.powertrippin.arpa) + combat additions (ADS/melee/grenades/weapon economy; class roster Titan/Warlock/Hunter). (6) server model settled: LXC + Node ws server, Babylon stays. (5) roadmap v3. (4) task 2 movement done. (3) roadmap v2. (2) roadmap v1. (1) v8 fixes. **Step 1: project init, test arena, FPS controller, build validation.**
 
 ---
 
@@ -9,7 +9,7 @@
 
 | | |
 |---|---|
-| **Genre** | PvE-first action looter shooter — open world with portals to maps/dungeons, PvP modes (TDM/CTF/Points), up to 6 players on LAN |
+| **Genre** | PvE-first action looter shooter — open world with portals to maps/dungeons, **3-player co-op PvE (solo-playable — bots fill the squad)**, PvP modes (TDM/CTF/Points) up to 6 players on LAN |
 | **Theme** | Genetically Modified Super Cats with 9 lives |
 | **Tone** | Violent & explicit — destructible bodies, blood, gore (see §7) |
 | **Engine** | Babylon.js (WebGL) + TypeScript + Vite |
@@ -72,7 +72,7 @@ src/
 │       └── BossBase.ts      # phase system (1..N)
 ├── weapons/
 │   ├── WeaponBase.ts        # viewmodel root, cooldown, fire() contract
-│   ├── WeaponSlots.ts       # 3-slot manager
+│   ├── WeaponSlots.ts       # 3 role slots: primary / special / heavy
 │   └── TestPistol.ts        # procedural viewmodel, hitscan, tracer, impact
 ├── abilities/
 │   └── AbilityBase.ts       # cat powers contract (pounce, dash, ...)
@@ -86,10 +86,15 @@ src/
 │       └── DestructibleBody.ts  # ragdoll/segment destruction scaffold
 ├── ui/
 │   └── HUD.ts               # crosshair, 9-lives, weapon, hints (Babylon GUI)
-└── admin/
-    ├── DevConsole.ts        # ` key console (help/lives/respawn/pos/lan/gore)
-    ├── DebugOverlay.ts      # FPS/draw/mesh/position readout
-    └── LanHooks.ts          # LAN status + API surface (relay in step 4)
+├── admin/
+│   ├── DevConsole.ts        # ` key console (help/lives/respawn/pos/lan/gore)
+│   ├── DebugOverlay.ts      # FPS/draw/mesh/position readout
+│   └── LanHooks.ts          # LAN status + API surface (relay in step 4)
+└── assets/                  # (task 6) user-authored content — decision 15
+    ├── audio/               #   MP3 soundtrack (auto-discovered)
+    ├── models/              #   glTF models (skins, armor, enemies, props)
+    ├── textures/            #   texture sets referenced by model manifests
+    └── manifests/           #   auto-generated asset registry (data, no code)
 ```
 
 ---
@@ -145,7 +150,9 @@ All cross-module communication goes through `EventBus`
   `BossBase` (phase system). Trash / Champion / Mini Boss are **tiers as
   data** on `EnemyBase` (stat multipliers, attack variants, loot quality —
   maps/enemies are data, decision 4); Boss uses `BossBase`. All tiers share
-  the segmented destruction model (decision 6). The ladder lands in task 8.
+  the segmented destruction model (decision 6). The ladder lands in task 11;
+  enemy definitions are authored in the **enemy builder** (task 10) — data,
+  never code (decision 17).
 
 ## 7. Gore & Destructible Body System (design map — explicit content)
 
@@ -169,6 +176,11 @@ Bosses: multi-stage destruction gated by `BossBase.phase`.
 **ClawDash** (melee arc), **NightVision**, **FelineAgility** (speed/jump
 boost), **LifeSteal** (convert a lost life into a burst — 9-lives synergy).
 
+Task 15 (v4) adds the user's shape: **F = super ability** (per class —
+specifics the user's to decide), **B = form change** (enter a new form for
+a duration — TBD), Q = per-class grenades, new attacks; the **skill tree**
+spends task-11 skill points on stat/ability nodes (goal 28).
+
 ## 9. Loot Framework
 
 `Rarity` (Common→Legendary, color-coded), `ItemBase.applyTo(player)`,
@@ -187,7 +199,7 @@ land in step 3.
   process — no kernel of its own needed; we have the standardized
   template-clone flow (`pct clone` of the Debian 13 template); boots in
   seconds. A VM only if the host box ever needs Windows or its own kernel.
-  Provisioned at task 14 start (protocol design first, either way).
+  Provisioned at task 17 start (protocol design first, either way).
 - **Babylon.js stays** (user left the engine call open — "if you like
   babylon.js"). Verdict: yes, for our goals. The client is
   browser-native (friends open a URL, no install) and Babylon is the only
@@ -195,7 +207,7 @@ land in step 3.
   "epic" layer (creation screen, chat panel, mail/vault/vendor screens,
   dev panel). Scene graph, particles and skeletal-animation hooks cover
   gore + zones; the server is renderer-agnostic Node, so no conflict.
-  Only a physics module (cannon-es or homebrew) may be added for task 5
+  Only a physics module (cannon-es or homebrew) may be added for task 7
   ragdolls — a module choice, not a framework swap.
 - `Vite host: true` already exposes dev/preview on the LAN (pre-server use).
 - **PROVISIONED 2026-12-02:** CT **124 `cop`** — Debian 13 (template 122,
@@ -203,7 +215,7 @@ land in step 3.
   192.168.1.25, unprivileged 1GB, agent-key SSH, Node installed. Name:
   **CoP.powertrippin.arpa** (unbound → .25, direct-IP style like truenas —
   players open the name, no HAProxy). Placeholder ws service stands in
-  until task 14 replaces it with the real game server.
+  until task 17 replaces it with the real game server.
 
 ## 11. Admin / Developer Tools
 
@@ -243,28 +255,43 @@ on earlier items, so later shape is always known.
 |---|------|----------------|
 | 1 | **Bank the foundation batch.** The 2026-12-02 batch is on disk uncommitted (`systems/` stats/settings/inventory/pipeline/registry, `audio/` SFX synth + MP3 player, `GameFlow`, `LootDrop`, edits to `EntityBase`/`EventBus`/`GameConfig`/`LootTable`/`tsconfig`). Make it compile, build green, commit. No behavior change — `Game.ts` doesn't reference it yet. | Clean tree before new work |
 | 2 | ~~**Movement system.**~~ **DONE 2026-12-02.** Velocity-based grounded controller: bunny hop (air velocity preserved, `airAcceleration` 0), custom jumps (jump buffer 0.15 s + coyote 0.1 s), contextual Ctrl (slide while running / crouch otherwise) with **hold OR toggle per binding** in the new `Keybinds` module. Verified headless (see header note). | Most load-bearing system; bots, PvP and all polish ride on it |
-| 3 | ~~**Player profile & creation screen.**~~ **DONE 2026-12-02.** `PlayerProfile` (name, class, level/XP placeholders, lifetime history, vault/mail refs — localStorage `cop_profile_v1`; same interfaces move to the host in task 14) + `CreationScreen` GUI: name input, **class picker with live avatar preview** (pick re-tints the cat), start-run flow gated on a non-empty name; boot auto-resumes an existing profile (no creation on reload). Classes are data — starter roster **Titan, Warlock, Hunter** (more later) as stat/tint presets in `GameConfig.CLASSES`. Verified headless: full flow (type → select Warlock → start) + reload persistence. **v8 GUI layout lessons** (§14): `leftInPixels`/`topInPixels` + `LEFT`/`TOP` alignment = absolute positioning; bare numbers are percentage ratios (`ValueAndUnit`) — use `*InPixels` setters; plain `Container` does NOT stack children. | Everything after this (actors, PvP, server) needs player identity first |
-| 4 | **Actor model + bots.** Player and bots are the same `Actor` (profile ref, team, health, score, visible `CatAvatar`, respawn rules) + simple AI movement; the actor root owns a **segmented body** (head/torso/arms/legs) ready for task 5. | The "see it in the world" test bed |
-| 5 | **Destructible bodies + gore.** Segmented bodies: heavy hits **detach arms/legs/heads** (segments fly off as free bodies), death → ragdoll + organ chunks + blood spray + growing blood pools (§7). Shared by enemies, actors and later bosses. Physics approach (Babylon built-in vs homebrew impulse chunks) decided at task start. | The user's favorite spectacle — PvP deaths must look right before the modes task |
-| 6 | **PvP modes.** Mode manager + **TDM → CTF → Team Point Control** as separate rules modules with scoreboards; bots fill teams (each bot = an actor with a class profile); kills use the destructible body. | User-requested test vehicle for movement/gore "in action" |
-| 7 | **Robust dev admin panel.** Replaces `DevConsole`: action registry (systems self-register commands), sections, live readouts, headless `__cop.run()` bridge. | Dev tool for everything above and below |
-| 8 | **PvE loop + leveling & history.** Finish the foundation batch wiring: **enemy tier ladder Trash → Champion → Mini Boss → Boss** (tiers as data on `EnemyBase`; Boss = `BossBase` phases — bases already exist) + spawner, player HP/lives model, damage pipeline into `Game`, grunt deaths run the destructible body, loot drops → inventory. **Plus `LevelSystem`**: XP from kills/loot/completes (scales by enemy tier), XP curve + level-up rewards in `GameConfig` — **character keeps evolving as the player progresses (goal 16)**; per-run `StatsSystem` rolls up into the profile's lifetime history; endless scaling, no end (goal 23). | The MAIN game's core loop — leveling hooks straight into it |
-| 9 | **Chat system.** `ChatSystem`: message records on the EventBus (who/what/channel), GUI chat panel (recent lines + input line via keybinds), local echo for solo; **wire protocol lands with task 14** (chat rides the same connection). | "should have a chat system" — cheap to build early, protocol deferred |
-| 10 | **Open world + home/starting area.** Persistent **home = starting area**: the hub zone is the player's home (portal structure, §7/decision 7) with **mail, vault and vendor stations placed in its map data**; zone manager (load/unload, position continuity); all maps as DATA + generic builder + sample importer; convert `TestArena` to data. | "starting area" + "lots of maps, easy way to add them" |
-| 11 | **Player services: mail, bank/vault, vendors.** **Mail** — missed/overflow/death-dropped loot routes to a per-player mailbox, claimed at home; **vault** — deposit/withdraw, persistent per profile; **vendors** — NPC stations with `LootTable`-driven stock (buy/sell); **world consumables** — a consumable item type with on-pickup effects (health/ammo/buffs) spawable from map data. Solo = localStorage persistence; LAN = host-side storage (task 14) behind the same interfaces. | "missed loot goes to mail", "bank/vault/home", "vendors, consumables" |
-| 12 | **Abilities + weapons pass (real).** `AbilityBase` implementation on the keybind system — **per-class ability sets** (Titan/Warlock/Hunter own their abilities; "abilities will most likely use the hands"), **Q = grenades** (basic now, each class its own, pickable pre-mission); the **weapons module** (decision 12): roster as data, right-mouse **ADS**, **basic melee punch**, throwables — "lots of weapons to find and acquire" (goal 21: weapons become a loot category). | Hands-based combat feel + a real weapon economy |
-| 13 | **Audio pass.** MP3 auto-discovery from `src/assets/audio/`, SFX tuning, music volume/ducking. | Soundtrack is MP3 |
-| 14 | **Spin up a server — friends connect.** The user's words: a player spins up a server, LAN friends connect and play (max 6). **Server = dedicated LXC running a Node ws server — settled 2026-12-02** (user offered a VM; LXC preferred; Babylon confirmed as client engine). Provision the LXC first (template clone + Node), then **protocol design**: host-authoritative (`KVE`'s ws relay as reference) — zone transitions, chat, mail/vault/account persistence, class/profile sync. | The riskiest item — last; every system above gets its network face here |
+| 3 | ~~**Player profile & creation screen.**~~ **DONE 2026-12-02.** `PlayerProfile` (name, class, level/XP placeholders, lifetime history, vault/mail refs — localStorage `cop_profile_v1`; same interfaces move to the host in task 17) + `CreationScreen` GUI: name input, **class picker with live avatar preview** (pick re-tints the cat), start-run flow gated on a non-empty name; boot auto-resumes an existing profile (no creation on reload). Classes are data — starter roster **Titan, Warlock, Hunter** (more later) as stat/tint presets in `GameConfig.CLASSES`. Verified headless: full flow (type → select Warlock → start) + reload persistence. **v8 GUI layout lessons** (§14): `leftInPixels`/`topInPixels` + `LEFT`/`TOP` alignment = absolute positioning; bare numbers are percentage ratios (`ValueAndUnit`) — use `*InPixels` setters; plain `Container` does NOT stack children. | Everything after this (actors, PvP, server) needs player identity first |
+| 4 | **Actor model + co-op squad.** Player and bots are the same `Actor` (profile ref, team, health, score, visible `CatAvatar`, respawn rules) + simple AI. **Co-op squad = 3 slots, ANY class combo — three Titans as valid as any mix** (goal 24); **solo play auto-fills the squad with 2 cat bot allies** (follow + attack-nearest AI) so every PvE feature is testable single-player, co-op optional (decision 14). The actor root owns a **segmented body** (head/torso/arms/legs) ready for task 7. | PvE co-op is the main game's session shape — everything after builds on it |
+| 5 | **Weapon roles + loadout pick.** The 3 `WeaponSlots` become **roles: primary / special / heavy**; **1 / 2 / 3 swap** (custom in the keybinding section — decisions 2/13); **pre-mission loadout pick**: choose weapons from the inventory, or re-use the **last loadout** (saved on the profile); class presets define per-role defaults (decision 16 extends 12). | User-requested (v4); small — rides on existing `WeaponSlots` + `Keybinds` |
+| 6 | **Asset import pipeline (user self-serve).** The easy way to import **skins (armor), models, textures**: glTF + folder conventions → **auto-registered data manifest** (decision 15 — zero code per asset); skin parts on `CatAvatar` (head/torso/arms/legs swaps); open-source asset sources (CC0/CC-BY, license recorded in the manifest) as starter content; validation + versioning. **The user authors most of the content** ("i think i can do a lot of it"). | Unblocks the user's parallel content work; every later task wants real skins |
+| 7 | **Destructible bodies + gore.** Segmented bodies: heavy hits **detach arms/legs/heads** (segments fly off as free bodies), death → ragdoll + organ chunks + blood spray + growing blood pools (§7). Shared by enemies, actors and later bosses. Physics approach (Babylon built-in vs homebrew impulse chunks) decided at task start. | The user's favorite spectacle — PvP deaths must look right before the modes task |
+| 8 | **PvP modes.** Mode manager + **TDM → CTF → Team Point Control** as separate rules modules with scoreboards; bots fill teams (each bot = an actor with a class profile); kills use the destructible body. | User-requested test vehicle for movement/gore "in action" |
+| 9 | **Robust dev admin panel.** Replaces `DevConsole`: action registry (systems self-register commands), sections, live readouts, headless `__cop.run()` bridge. | Dev tool for everything above and below |
+| 10 | **Enemy builder + tier content.** Authoring tool (a dev-panel section): pick a model (from imported assets), assign a **tier (Trash / Champion / Mini Boss / Boss)**, stats, attack behaviors, per-map enemy sets → **writes enemy data files** (decision 17 — the builder writes DATA, never code). | User: "we will be tweaking them and adding more and more for different maps" |
+| 11 | **PvE co-op loop + leveling & history.** The **3-player co-op session** (solo = bots fill the squad, goal 24): tier ladder on `EnemyBase`/`BossBase` + spawner, player HP/lives, damage pipeline into `Game`, grunt deaths run the destructible body, loot drops → inventory/mail. **Plus `LevelSystem`**: XP from kills/loot/completes (scales by enemy tier), XP curve + **skill points** + level-up rewards in `GameConfig` — **character keeps evolving as the player progresses (goal 16)**; per-run `StatsSystem` rolls up into the profile's lifetime history; endless scaling, no end (goal 23). | The MAIN game's core loop — leveling + skill points feed task 15 |
+| 12 | **Chat system.** `ChatSystem`: message records on the EventBus (who/what/channel), GUI chat panel (recent lines + input line via keybinds), local echo for solo; **wire protocol lands with task 17** (chat rides the same connection). | "should have a chat system" — cheap to build early, protocol deferred |
+| 13 | **Open world + home + loadout screen.** Persistent **home = starting area**: the hub zone is the player's home (portal structure, §7/decision 7) with **mail, vault and vendor stations placed in its map data**; zone manager (load/unload, position continuity); all maps as DATA + generic builder + sample importer; convert `TestArena` to data. **Plus the pre-mission loadout screen** (task 5's picker, inventory-based, at home): pick weapons per role + consumables before entering a portal. | "starting area" + "lots of maps" + the pick-before-mission moment, fully inventory-based |
+| 14 | **Player services: mail, bank/vault, vendors.** **Mail** — missed/overflow/death-dropped loot routes to a per-player mailbox, claimed at home; **vault** — deposit/withdraw, persistent per profile; **vendors** — NPC stations with `LootTable`-driven stock (buy/sell); **world consumables** — a consumable item type with on-pickup effects (health/ammo/buffs) spawable from map data. Solo = localStorage persistence; LAN = host-side storage (task 17) behind the same interfaces. | "missed loot goes to mail", "bank/vault/home", "vendors, consumables" |
+| 15 | **Combat + abilities pass (the real one).** **F = super ability** (per class; specifics the user's to decide — goal 27), **B = form change** (enter a new form that lasts a duration — goal 27), Q = grenades (per class, pickable pre-mission), new attacks; **per-class kits** on the keybind system; the **skill tree screen** (spend task-11 skill points on stat/ability nodes — goal 28); and the real **weapons module** (decision 12): roster as data, right-mouse **ADS**, **basic melee punch**, throwables — "lots of weapons to find and acquire" (goal 21: weapons are a loot category). | Combat feel + the hands the user described — after the loop it plays in exists |
+| 16 | **Audio pass.** MP3 auto-discovery from `src/assets/audio/`, SFX tuning, music volume/ducking. | Soundtrack is MP3 |
+| 17 | **Spin up a server — friends connect (co-op first).** **The primary multiplayer is a 3-player co-op PvE session** (host-authoritative; solo = same loop with local bots); the 6-player PvP testbed modes come after on the same wire; **profile/mail/vault/account persistence**, class/profile sync; **protocol design FIRST** (`KVE`'s ws relay as reference). Server = dedicated LXC (CT 124, CoP.powertrippin.arpa) running a Node ws server — settled 2026-12-02, box provisioned. | The riskiest item — last; every system above gets its network face here |
 
 **Roadmap v3** — 2026-12-02: the user's expansion ("something epic"):
 **chat**, **mail** (missed loot → mailbox), **bank/vault/home**, **vendors
 + world consumables**, **player creation screen** (name/account + class),
 **starting area**, **leveling + player history**, and **spin up a server
-with friends connecting**. Folded in as tasks 3, 8 (leveling/history), 9
-(chat), 10 (home/starting area) and 11 (player services); the LAN task
-becomes the real server story (task 14). Open question at v3: server
+with friends connecting**. Folded in as tasks 3, 11 (leveling/history), 12
+(chat), 13 (home/starting area) and 14 (player services); the LAN task
+becomes the real server story (task 17). Open question at v3: server
 model — browser-host (KVE-style) vs small Node ws server (better for
 persistent mail/vault/accounts); defaulting to the Node ws server.
+
+**Roadmap v4** — 2026-12-02: the user's co-op + authoring expansion:
+**3-player PvE co-op, any class combo, solo-playable** (bots fill the
+squad — goal 24 / decision 14); **asset import pipeline the user
+self-serves** (skins/armor/models/textures — goal 25 / decision 15);
+**weapon roles primary/special/heavy + 1/2/3 + loadout pick** (goal 26 /
+decision 16); **F super + B timed form + skill tree** (goals 27–28);
+**enemy builder** (goal 29 / decision 17). Table renumbered 4–17: inserts
+at 5 (weapons/loadout — old task 12's weapons half), 6 (asset pipeline)
+and 10 (enemy builder); old 5–14 shifted to 7–17 (old 12's abilities half
+stays at 15, now joined by F/B/skill tree); the server task (17) is
+co-op-first — the 3-player PvE session is the primary multiplayer.
 
 **History:** Step 1 (done 2026-09, Cline): project init, rules, test arena,
 FPS controller, visible cat avatar + pistol viewmodel, build validation.
@@ -382,7 +409,9 @@ additions land here the moment they're stated):
 18. **Spin up a server** — a player runs the server, friends/LAN people
     connect and play ("the person should be able to spin of a server.. and
     then have their friends or local lan people connect and play"). Server
-    name: **CoP.powertrippin.arpa** (user, 2026-12-02).
+    name: **CoP.powertrippin.arpa** (user, 2026-12-02). **v4:** the
+    primary session on that server is the **3-player co-op PvE run**
+    (goal 24); the 6-player PvP testbed modes ride the same wire.
 19. **Aim Down Sights (right mouse) + melee.** ADS on right click; a basic
     melee punch for now — "abilities will most likely use the hands in some
     way" (2026-12-02).
@@ -399,6 +428,41 @@ additions land here the moment they're stated):
 23. **No end to the game** — "there really is no end to the game"
     (2026-12-02): endless by design — zones/content scale infinitely
     (portal structure, scaling difficulty/loot), no final ending.
+24. **3-player PvE co-op — any class combo — solo-playable** — "it is
+    3 player co-op for the pve. and any combo of classes is fine.. so
+    all 3 titans that is ok.. or any mix combo.. and it should all be
+    able to be played single player not requiring a team. but co-op is
+    an option" (2026-12-02, v4): a PvE session holds 3 player slots with
+    no class-composition rules; solo players auto-fill the squad with cat
+    bot allies (decision 14) so the whole game works alone.
+25. **User self-serve asset import** — "we will need an easy way to import
+    new skins aka: armor and other assets... we will make custom stuff or
+    use open source libraries for the textures and some models.. but i
+    think i can do a lot of it" (2026-12-02, v4): drop-in glTF + folder
+    conventions → auto-registered data manifest (decision 15); the user is
+    the primary content author — the pipeline must stay simple enough to
+    use without an engineer.
+26. **Weapon roles: primary / special / heavy** — "Players have primary,
+    special weapon, and a heavy weapon. Buttons 1 2 and 3 to swap or
+    custom keybind in the keybinding section... Players pick for their
+    current load out at the start from their inventory can swap to new
+    stuff in players inventory or current last load out" (2026-12-02, v4):
+    the three slots are ROLES; loadout is profile-owned (last loadout +
+    inventory pick, decision 16).
+27. **F = super ability, B = form change** — "some (yet to decide) Super
+    Ability by pressing F and some other ability to enter a new form
+    (yet to be determined) that lasts for a certain duration by pressing
+    B. new attacks and abilities" (2026-12-02, v4): per-class, bound via
+    keybinds, specifics the user's to design — the framework (cooldown,
+    duration, form swap) is what we build.
+28. **Skill tree** — "skill tree" (2026-12-02, v4): points from leveling
+    (goal 16) spent on stat/ability nodes; the tree is data (decision 8).
+29. **Enemy builder** — "Enemy Builder. not sure how the models work. but
+    we will be tweaking them and adding more and more for different
+    maps" (2026-12-02, v4): an authoring tool (dev-panel section) that
+    composes enemy definitions — model from imported assets + tier +
+    stats + behaviors + per-map sets — and writes them as DATA
+    (decision 17).
 
 **Structural decisions — lock these in early, retrofitting is expensive:**
 
@@ -410,9 +474,9 @@ additions land here the moment they're stated):
    hold/toggle mode; movement, abilities and UI all read from it. Never
    scatter per-feature key listeners.
 3. **Player ≡ bot: one `Actor` type** (team, health, score, visible
-   avatar, respawn rules). All three PvP modes — and later LAN — must
-   build on it. Player-specific code inside mode logic = guaranteed
-   rewrite.
+   avatar, respawn rules). All three PvP modes — **and the 3-player co-op
+   squad (decision 14)** — and later LAN must build on it. Player-specific
+   code inside mode logic = guaranteed rewrite.
 4. **Maps are data, not code.** A map/zone = data (bounds, colliders,
    spawns, objectives, **portals**, loot tables) + one generic builder.
    A hand-coded class per map kills the "easy to add maps" goal.
@@ -431,11 +495,11 @@ additions land here the moment they're stated):
 8. (standing discipline) cross-module comms only via `EventBus` +
    canonical names; tuning numbers only in `GameConfig`.
 9. **The player profile is THE persistence unit.** Name, class, level/XP,
-   lifetime history, vault contents and mailbox all live in ONE profile
-   record; an actor holds only a session reference to it. Solo =
-   localStorage store; LAN = host-side store — behind the SAME
-   profile-storage interface, so the swap is mechanical (task 14).
-   Never scatter player-owned state across systems.
+   lifetime history, **loadout (per weapon role),** vault contents and
+   mailbox all live in ONE profile record; an actor holds only a session
+   reference to it. Solo = localStorage store; LAN = host-side store —
+   behind the SAME profile-storage interface, so the swap is mechanical
+   (task 17). Never scatter player-owned state across systems.
 10. **Home IS the starting area.** The hub zone is the player's home:
     mail terminal, vault and vendor stations live in its map data
     (extends decisions 4 + 7). Every run starts at home; the portal world
@@ -453,15 +517,42 @@ additions land here the moment they're stated):
     the controller. "Lots of weapons to find and acquire" = weapons are a
     loot category (goal 21). A class is a preset bundle: stats + ability
     set + starting loadout — the creation screen's pick-before-mission
-    (goals 15/20) composes it.
+    (goals 15/20) composes it. **v4:** the three slots are ROLES —
+    primary / special / heavy — swapped on 1/2/3 (decision 16); the
+    loadout itself is profile-owned (decision 9).
 13. **Mouse is an input source too.** `Keybinds` (decision 2) extends to
-    mouse actions: right-click = ADS, left = primary, Q = grenade, ...
+    mouse actions: right-click = ADS, left = primary, Q = grenade, 1/2/3 =
+    weapon role swap, F = super, B = form change, ...
     Same action→binding→mode model, same persistence, so dev-panel
     rebinding covers the mouse for free.
+14. **Co-op squad = 3 slots, any class combo; solo = bots fill the squad.**
+    A PvE session holds exactly 3 player slots with NO class-composition
+    rules (three Titans as valid as any mix); a solo player auto-gets 2
+    cat bot allies (decision 3's `Actor`) so every PvE feature — loot
+    sharing, squad wipes, boss enrage — is fully testable single-player.
+    Co-op is an option, never a requirement (goal 24).
+15. **Assets are data, user-authored.** Skins/armor, models and textures
+    come from the user (custom work or open-source libraries — license
+    recorded per asset in the manifest); importing = drop files into
+    `src/assets/<kind>/` by convention → auto-registered data manifest.
+    ZERO code per asset (extends decision 4). glTF is the model format
+    (`@babylonjs/loaders` is already in the stack).
+16. **Weapon slots are roles: primary / special / heavy.** The three
+    `WeaponSlots` are ROLES, not generic pockets; swap on 1/2/3 (keybind
+    data, decisions 2/13). The loadout — which weapon fills each role —
+    is profile-owned: last loadout is remembered, and the pre-mission
+    screen (home, task 13) allows picking from the inventory (extends
+    decisions 9 + 12).
+17. **Enemy authoring = builder writes data.** The enemy builder
+    (dev-panel section, task 10) composes enemy definitions — model ref
+    (from imported assets), tier, stats, behaviors, per-map sets — and
+    saves them as data files the spawner loads. No per-enemy code
+    (extends decisions 4 + 15).
 
 **Safe to placeholder for now:** per-segment animation polish (the
 destruction itself is the show), real cat animation rig (GLTF later),
 actual SFX/music files (user drops MP3s into `src/assets/audio/`),
 specific enemy/loot content, panel styling, class roster beyond the first
-presets (names/flavor are the user's to set), and the full server protocol
-(task 14 designs it before implementing).
+presets (names/flavor are the user's to set), the F/B ability specifics
+(goal 27 — framework first, the user designs the powers), and the full
+server protocol (task 17 designs it before implementing).
