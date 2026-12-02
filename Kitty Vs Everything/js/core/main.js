@@ -169,7 +169,7 @@
 //          MONETIZATION / AD BANNERS (#set-ads, default ON) drives
 //          adBanner.setEnabled() — localStorage 'kitty_enable_ads'.
 //          Milestone version synced with package.json.
-export const VERSION = 'v4.31.0';
+export const VERSION = 'v4.32.0';
 import Game from './Game.js';
 import PlayerRenderer from '../player/PlayerRenderer.js';
 import { PLAYER_THEMES, PLAYER_THEME_SPRITES } from './config.js'; // v3.89.0: hangar sprite lookup
@@ -178,6 +178,17 @@ import { disableImageSmoothing } from './utils.js'; // v3.89.0: crisp hangar pre
 import netSettingsUI from '../../net/NetSettingsUI.js'; // v3.20.0: LAN / multiplayer
 import MenuKeybinds from '../input/MenuKeybinds.js'; // v3.23.0: dynamic keybind footer
 import { adBanner } from './ui/AdBannerManager.js'; // v4.29.0: Eridath's Mom Enterprises ad banner
+
+// v4.32.0: TEST HARNESS OPT-OUT — loading the page with ?autopause=off (or
+// #autopause=off) marks the document element. DisplayPolicy.onPointerLockChange
+// then skips the auto-pause on pointer-lock loss: headless test sessions
+// grant and immediately drop the pointer lock (no real user/focus), which
+// would otherwise pause a bot-driven playtest every few seconds. Real
+// players never load the page with the flag — their pause-on-ESC/alt-tab
+// safety net is untouched.
+if (/[?#]autopause=off/.test(location.search + location.hash)) {
+  document.documentElement.dataset.autopause = 'off';
+}
 
 const canvas = document.getElementById('game-canvas');
 const game = new Game(canvas);

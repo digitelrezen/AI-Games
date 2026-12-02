@@ -2,7 +2,9 @@
 // Kitty Vs Everything — v3.1.0
 // Base class: position, HP/shield, stun timer.
 // v3.1.0: Removed legacy elemental status (dot/slow/armor). Added stunTimer.
-export const VERSION = 'v3.1.0';
+// v4.32.0: Added burnTime (napalm burn — how long the enemy's visible flame
+// overlay + charring state remain; decremented alongside stunTimer).
+export const VERSION = 'v4.32.0';
 import { TAU } from './utils.js';
 export default class Entity {
   constructor(opts = {}) {
@@ -18,6 +20,7 @@ export default class Entity {
     this.vx = 0;
     this.vy = 0;
     this.stunTimer = 0;
+    this.burnTime = 0;   // v4.32.0: napalm burn (visible flame overlay)
   }
   applyDamage(amount) {
     if (!this.alive) return;
@@ -35,6 +38,7 @@ export default class Entity {
     this.x += this.vx * dt;
     this.y += this.vy * dt;
     if (this.stunTimer > 0) this.stunTimer = Math.max(0, this.stunTimer - dt);
+    if (this.burnTime > 0) this.burnTime = Math.max(0, this.burnTime - dt); // v4.32.0
   }
   draw(ctx) {
     ctx.fillStyle = this.color;

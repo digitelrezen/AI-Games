@@ -88,6 +88,13 @@ class AudioSystem {
   dock()        { this.sfxEngine.dock(); }
   /** v4.11.0: weapon cycle click (PlayerWeapons.cycleWeapon). */
   weaponSwitch() { this.sfxEngine.weaponSwitch(); }
+  // ─── v4.32.0: rocket-weapon impact SFX (stun zap / napalm blast / fire crackle) ───
+  /** v4.32.0: stun-rocket impact — electric arc discharge (crackle + buzz + shimmer). */
+  stunZap() { this.sfxEngine.stunZap(); }
+  /** v4.32.0: napalm-rocket impact — fireball whoosh + low rumble + sub thump. */
+  napalmBlast() { this.sfxEngine.napalmBlast(); }
+  /** v4.32.0: napalm pool — looping fire crackle bed for the pool's lifetime. */
+  fireCrackle(dur) { this.sfxEngine.fireCrackle(dur); }
   /** v3.86.0: gold coin pickup: classic two-note arcade coin (B5 to E6). */
   coin()        { this.sfxEngine.coin(); }
   powerup()     { this.sfxEngine.powerup(); }

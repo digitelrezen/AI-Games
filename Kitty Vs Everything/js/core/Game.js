@@ -318,7 +318,7 @@
 //          primary-weapon master bus WEAPON_BUS_GAIN 0.65 in
 //          SoundEffects.js and the rebuilt vulkanShot() dual-layer
 //          mechanical snap). Milestone version synced with package.json.
-export const VERSION = 'v4.31.0';
+export const VERSION = 'v4.32.0';
 import { PLAYER } from './config.js';
 import ViewScaler from './ViewScaler.js'; // v3.12.0: display scaling + fullscreen (U)
 import { loadAssets } from './AssetManager.js'; // v3.33.0: shared PNG pipeline (power-up art)
@@ -338,6 +338,7 @@ import { updateHoming } from '../combat/Homing.js';
 import { stunRockets } from '../combat/StunRockets.js'; // v3.70.0: modular stun rockets (Q/H)
 import { napalmRockets } from '../combat/NapalmRockets.js'; // v3.70.0: modular napalm rockets (E/J)
 import { drawAttackTelegraph } from '../enemies/EnemyAttackModule.js'; // v3.84.0: telegraphed enemy attacks
+import { drawEnemyStatus } from '../enemies/EnemyStatusFx.js'; // v4.32.0: visible stun/burn status overlays
 import { updateEnemyHazards, drawEnemyHazards } from '../enemies/EnemyHazard.js'; // v3.84.0: on-death hazards
 import HazardManager from '../hazards/HazardManager.js'; // v3.97.0: independent hazard field
 import { initStars, updateStars, drawStars } from './Starfield.js';
@@ -770,6 +771,7 @@ export default class Game {
     this.hazards.draw(this, ctx); // v3.97.0: hazard pools → sprites → shockwaves → nuke flash
     for (const bt of this.bonusTargets) bt.draw(ctx);
     for (const e of this.enemies) { e.draw(ctx); drawAttackTelegraph(e, ctx); } // v3.84.0: telegraph after sprite
+    for (const e of this.enemies) drawEnemyStatus(e, ctx); // v4.32.0: stun sparks / burn flames over the sprite
     if (this.player && !this.player.dead) this.player.draw(ctx);
     this.crosshair.draw(ctx); // v3.48.0: procedural aim reticle (offset + heading-rotated)
     if (coopManager.active) coopManager.render(ctx); // v3.20.0: P2

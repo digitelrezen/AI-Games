@@ -40,10 +40,21 @@ export function settingsOpen(game) {
   return !!(s && !s.classList.contains('hidden'));
 }
 
+// v4.32.0: TEST HARNESS OPT-OUT — when the page loaded with ?autopause=off
+// (main.js marks document.documentElement.dataset.autopause = 'off'), a
+// pointer-lock loss does NOT auto-pause: headless sessions grant and
+// immediately drop the lock (no real user/focus), which would pause a
+// bot-driven playtest every few seconds. Real players never load the page
+// with the flag, so the pause-on-ESC/alt-tab safety net is untouched.
+export function autopauseDisabled() {
+  return document.documentElement.dataset.autopause === 'off';
+}
+
 /** pointerlockchange callback: an unexpected lock loss mid-mission (ESC /
  *  alt-tab) pauses the game — the browser consumes the Escape keydown
  *  while locked, so PauseMenu's own keydown handler never sees it. */
 export function onPointerLockChange(game, locked) {
   if (locked) return;
+  if (autopauseDisabled()) return; // v4.32.0: test-harness opt-out
   if (wantsPointerLock(game)) game.pauseMenu.toggle();
 }

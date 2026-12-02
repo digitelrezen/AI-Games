@@ -56,7 +56,7 @@ const { fireNow, updateWeaponState, cycleWeapon } = await mod('js/player/PlayerW
 const makeGame = () => ({
   W: 1280, viewW: 1280, viewH: 720, H: 720,
   view: { viewW: 1280, viewH: 720 }, // v4.30.1: lifeDropTick reads game.view (ViewScaler)
-  particles: { burst() {} }, shake: 0, time: 0,
+  particles: { burst() {}, lightning() {}, ring() {} }, shake: 0, time: 0, // v4.32.0: mock gains the ring()/lightning() surface (stun/napalm redesign FX)
   bullets: [], score: 0, multiplier: 1,
   msglog: { log() {} }, aimbot: { active: false, trigger() {} },
 });

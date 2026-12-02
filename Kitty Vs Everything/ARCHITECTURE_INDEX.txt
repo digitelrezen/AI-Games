@@ -1,5 +1,5 @@
-Kitty Vs Everything — v4.0.0 (SEARCH & DESTROY: displacement-accumulator camera + world-anchored sector journey)
-Generated: 2026-10-08
+Kitty Vs Everything — v4.32.0 (STUN + NAPALM WEAPON REDESIGN: tesla darts + electric impact arcs/ring/zap; incendiary firebombs + firebloom + living crackling fire pools; VISIBLE stun/burn enemy status via the new EnemyStatusFx.js; all balance numbers unchanged; no DOM changes)
+Generated: 2026-12-02
 Workspace: C:\Dev\AI-GAMES\Kitty Vs Everything
 Git root: C:\Dev\AI-GAMES (remote: https://github.com/digitelrezen/AI-Games.git)
 Build: npm run build -> C:\Dev\AI-GAMES\Builds\Kitty Vs Everything 4.0.0.html

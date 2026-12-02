@@ -584,6 +584,163 @@ export class SoundEffects {
     return buf;
   }
 
+  /**
+   * v4.32.0: STUN ROCKET IMPACT — an electric arc discharge, replacing the
+   * v3.11.0 pure-sine beep:
+   *   1) ARC CRACKLE — highpassed (2.6 kHz) white noise, 90 ms, the
+   *      bright "pssk" of the arc striking.
+   *   2) DISCHARGE BUZZ — a 1800→220 Hz square drop (220 ms) through a
+   *      4 kHz cutoff, the capacitor dump.
+   *   3) HIGH SHIMMER — a 3200→800 Hz sine tail (120 ms), the fading
+   *      electric hum.
+   */
+  stunZap() {
+    if (!this.core.enabled) return;
+    const ctx = this.core.ensure();
+    if (!ctx || !this.core.sfxBus || !this._noiseBuf(ctx)) return;
+    const t0 = ctx.currentTime;
+    // 1) Arc crackle
+    const crack = ctx.createBufferSource();
+    crack.buffer = this._noiseBuf(ctx);
+    crack.playbackRate.value = 1.1;
+    const crackFilter = ctx.createBiquadFilter();
+    crackFilter.type = 'highpass';
+    crackFilter.frequency.value = 2600;
+    const crackGain = ctx.createGain();
+    crackGain.gain.setValueAtTime(0.14, t0);
+    crackGain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.09);
+    crack.connect(crackFilter); crackFilter.connect(crackGain); crackGain.connect(this.core.sfxBus);
+    crack.start(t0); crack.stop(t0 + 0.09);
+    this._track(crack);
+    // 2) Discharge buzz
+    const v = makeVoice(ctx, this.core.sfxBus, {
+      t: t0, freq: 1800, slideTo: 220,
+      type: 'square', detunes: [0],
+      cutoff: 4000, q: 0.7,
+      adsr: { a: 0.003, d: 0.1, s: 0.25, r: 0.04 },
+      vol: 0.07, dur: 0.22,
+    });
+    for (const s of v.sources) this._track(s);
+    // 3) High shimmer
+    const v2 = makeVoice(ctx, this.core.sfxBus, {
+      t: t0, freq: 3200, slideTo: 800,
+      type: 'sine', detunes: [0],
+      cutoff: 8000, q: 0.5,
+      adsr: { a: 0.002, d: 0.05, s: 0.2, r: 0.03 },
+      vol: 0.035, dur: 0.12,
+    });
+    for (const s of v2.sources) this._track(s);
+  }
+
+  /**
+   * v4.32.0: NAPALM ROCKET IMPACT — a fireball blast, replacing the
+   * v3.11.0 sawtooth thump:
+   *   1) WHOOSH — bandpassed noise sweeping 300→900 Hz (0.3 s), the
+   *      ignition rush.
+   *   2) RUMBLE — lowpassed (200 Hz) noise (0.5 s), the low fire body.
+   *   3) THUMP — a 100→32 Hz sine sub (0.35 s), the blast pressure.
+   */
+  napalmBlast() {
+    if (!this.core.enabled) return;
+    const ctx = this.core.ensure();
+    if (!ctx || !this.core.sfxBus || !this._noiseBuf(ctx)) return;
+    const t0 = ctx.currentTime;
+    // 1) Whoosh — bandpass sweep
+    const whoosh = ctx.createBufferSource();
+    whoosh.buffer = this._noiseBuf(ctx);
+    whoosh.playbackRate.value = 0.85;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.value = 1.1;
+    bp.frequency.setValueAtTime(300, t0);
+    bp.frequency.exponentialRampToValueAtTime(900, t0 + 0.3);
+    const wGain = ctx.createGain();
+    wGain.gain.setValueAtTime(0.001, t0);
+    wGain.gain.exponentialRampToValueAtTime(0.2, t0 + 0.08);
+    wGain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.32);
+    whoosh.connect(bp); bp.connect(wGain); wGain.connect(this.core.sfxBus);
+    whoosh.start(t0); whoosh.stop(t0 + 0.32);
+    this._track(whoosh);
+    // 2) Rumble — lowpassed noise body
+    const rumble = ctx.createBufferSource();
+    rumble.buffer = this._noiseBuf(ctx);
+    rumble.loop = true;
+    rumble.playbackRate.value = 0.5;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 200;
+    const rGain = ctx.createGain();
+    rGain.gain.setValueAtTime(0.12, t0);
+    rGain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.5);
+    rumble.connect(lp); lp.connect(rGain); rGain.connect(this.core.sfxBus);
+    rumble.start(t0); rumble.stop(t0 + 0.5);
+    this._track(rumble);
+    // 3) Thump — sub drop
+    const v = makeVoice(ctx, this.core.sfxBus, {
+      t: t0, freq: 100, slideTo: 32,
+      type: 'sine', detunes: [0],
+      cutoff: 300, q: 0.5,
+      adsr: { a: 0.005, d: 0.15, s: 0.3, r: 0.08 },
+      vol: 0.18, dur: 0.35,
+    });
+    for (const s of v.sources) this._track(s);
+  }
+
+  /**
+   * v4.32.0: FIRE POOL CRACKLE — the looping fire bed for a napalm pool's
+   * lifetime: a low looping bandpassed-noise wash (the steady fire) plus
+   * 5–7 short highpassed "crackle" pops at random offsets (the pops and
+   * pops of burning fuel). Every source is tracked; clearAll() kills all
+   * of it. Headless-safe (guarded like every other voice).
+   * @param {number} dur the pool's lifetime in seconds.
+   */
+  fireCrackle(dur = 4) {
+    if (!this.core.enabled) return;
+    const ctx = this.core.ensure();
+    if (!ctx || !this.core.sfxBus || !this._noiseBuf(ctx)) return;
+    const t0 = ctx.currentTime;
+    // Steady fire wash — looping noise through a 900 Hz bandpass
+    const wash = ctx.createBufferSource();
+    wash.buffer = this._noiseBuf(ctx);
+    wash.loop = true;
+    wash.playbackRate.value = 0.7;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 900;
+    bp.Q.value = 0.8;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, t0);
+    g.gain.exponentialRampToValueAtTime(0.05, t0 + 0.25);
+    g.gain.setValueAtTime(0.05, t0 + dur - 0.5);
+    g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+    wash.connect(bp); bp.connect(g); g.connect(this.core.sfxBus);
+    wash.start(t0); wash.stop(t0 + dur + 0.05);
+    this._track(wash);
+    // Random crackle pops across the pool's life
+    const pops = 5 + Math.floor(Math.random() * 3);
+    for (let i = 0; i < pops; i++) {
+      const delay = 200 + Math.random() * (dur * 1000 - 500);
+      this._after(delay, () => {
+        if (!this.core.enabled) return;
+        const c = this.core.ensure();
+        if (!c || !c.sfxBus || !this._noiseBuf(c)) return;
+        const pt = c.currentTime;
+        const pop = c.createBufferSource();
+        pop.buffer = this._noiseBuf(c);
+        pop.playbackRate.value = 1.4 + Math.random() * 0.8;
+        const pf = c.createBiquadFilter();
+        pf.type = 'highpass';
+        pf.frequency.value = 2200;
+        const pg = c.createGain();
+        pg.gain.setValueAtTime(0.05, pt);
+        pg.gain.exponentialRampToValueAtTime(0.001, pt + 0.03);
+        pop.connect(pf); pf.connect(pg); pg.connect(c.sfxBus);
+        pop.start(pt); pop.stop(pt + 0.03);
+        this._track(pop);
+      });
+    }
+  }
+
   /** Tracked setTimeout — clearAll() never leaves a dangling timer. */
   _after(ms, fn) {
     const id = setTimeout(() => { this._timers.delete(id); fn(); }, ms);

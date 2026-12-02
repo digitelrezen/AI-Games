@@ -53,7 +53,7 @@
 //          Spawning" (the primary debug tab) opens by default; every group's
 //          open state is remembered in localStorage (kve-dev-acc). The
 //          jukebox gains an explicit PLAY button next to STOP.
-export const VERSION = 'v4.18.0';
+export const VERSION = 'v4.32.0';
 import { ENEMY_TYPES, TIERS, WEAPONS, WEAPON_ORDER, MINI_SHIP, ASTEROID } from '../core/config.js';
 import { SONGS, PLAYLISTS } from '../core/audio/MusicPlaylists.js'; // v4.11.0: jukebox track list; v4.15.0: playlist queues
 import { audio } from '../core/AudioSystem.js'; // v4.11.0: jukebox preview API
@@ -397,6 +397,33 @@ export default class DevPanel {
       fsBtn.onclick = () => game.view.toggleFullscreen();
       document.addEventListener('fullscreenchange', refreshFs);
       refreshFs();
+    }
+    // ─── v4.32.0: auto-pause opt-out (headless test runs + stuck-session rescue) ───
+    // Pointer-lock loss (ESC / alt-tab) auto-pauses the game; headless test
+    // sessions drop the lock immediately and would pause every few seconds.
+    // The flag lives on document.documentElement (main.js sets it from
+    // ?autopause=off / #autopause=off at load) and DisplayPolicy.onPointerLockChange
+    // reads it. Switching it OFF while the game is paused resumes it too, so
+    // one click rescues a stuck test session.
+    const apBtn = document.getElementById('dev-autopause');
+    if (apBtn) {
+      const refreshAp = () => {
+        const off = document.documentElement.dataset.autopause === 'off';
+        apBtn.textContent = off ? 'AUTO-PAUSE: OFF' : 'AUTO-PAUSE: ON';
+        apBtn.classList.toggle('active', off);
+      };
+      apBtn.onclick = () => {
+        const off = document.documentElement.dataset.autopause !== 'off';
+        if (off) delete document.documentElement.dataset.autopause;
+        else document.documentElement.dataset.autopause = 'off';
+        refreshAp();
+        bus.emit('banner', {
+          text: off ? "AUTO-PAUSE: OFF — LOCK LOSS WON'T PAUSE" : 'AUTO-PAUSE: ON — ESC/ALT-TAB PAUSES',
+          tone: 'good', duration: 1.5,
+        });
+        if (off && g.paused && g.pauseMenu) g.pauseMenu.toggle();
+      };
+      refreshAp();
     }
   }
   /** v3.98.0: build the terminal-style passphrase gate. It lives in
