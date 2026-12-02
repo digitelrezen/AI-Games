@@ -1,7 +1,7 @@
 # Cats of Purfection Double Felix 3D — Architecture Log
 
 > Living document. Update this log with every significant change.
-> Last updated: 2026-12-02 — **No-screenshot policy removed** (environment upgrade — validation may now use browser screenshots). **Babylon v8 fixes:** pistol viewmodel moved in front of the camera (was behind it, invisible), HUD lives anchored top-left (v8 default is center), test cat grounded and facing spawn (was floating 1.7 m, facing 51° off). **Step 1: project init, test arena, FPS controller, build validation.**
+> Last updated: 2026-12-02 (2) — **Roadmap agreed (§13) + design goals & structural decisions (§15).** PvE-first looter shooter; PvP modes (TDM/CTF/Points) double as the movement/physics/animation test bed; movement = bunny hop, custom jumps, slide, crouch with hold/toggle keybinds; data-driven maps + importer; robust dev panel; MP3 soundtrack. Earlier that day: no-screenshot policy removed; v8 fixes (pistol viewmodel, HUD anchoring, avatar grounding). **Step 1: project init, test arena, FPS controller, build validation.**
 
 ---
 
@@ -202,18 +202,33 @@ npm run preview    # serve the packaged build (port 4173)
   after resize to 3440×1440), and capture browser screenshots for visual
   checks (policy updated 2026-12-02).
 
-## 13. Roadmap
+## 13. Roadmap — agreed 2026-12-02, worked ONE TASK AT A TIME
 
-- **Step 1 (done):** project init, rules, test arena, FPS controller,
-  visible cat avatar + pistol viewmodel, build validation.
-- **2026-12-02:** v8 fixes — pistol viewmodel in front of camera (§14.1),
-  HUD lives top-left (§14.2), avatar grounded + facing (§14.3/14.4);
-  no-screenshot policy removed.
-- **Step 2:** enemy base implementation + spawner, blood spray/pool,
-  damage pipeline, capsule collision, GLTF cat models via loaders.
-- **Step 3:** bosses + phases, abilities, loot drops, destructible bodies,
-  gore decals, PBR materials.
-- **Step 4:** LAN relay (6 players), input/state protocol, net HUD.
+Working agreement with the user: **no big-bang drops; placeholders are OK
+where a system is immature, but every task must respect the structural
+decisions in §15** — that's what keeps the backbone from fighting itself.
+Each task is an independent commit; the list below is visible while working
+on earlier items, so later shape is always known.
+
+| # | Task | Why this order |
+|---|------|----------------|
+| 1 | **Bank the foundation batch.** The 2026-12-02 batch is on disk uncommitted (`systems/` stats/settings/inventory/pipeline/registry, `audio/` SFX synth + MP3 player, `GameFlow`, `LootDrop`, edits to `EntityBase`/`EventBus`/`GameConfig`/`LootTable`/`tsconfig`). Make it compile, build green, commit. No behavior change — `Game.ts` doesn't reference it yet. | Clean tree before new work |
+| 2 | **Movement system.** Velocity-based grounded controller: bunny hop, custom jumps (jump buffer + coyote time), slide (Ctrl while running), crouch (Ctrl) — with a **keybind config where each binding is hold OR toggle**. | Most load-bearing system; bots, PvP and all polish ride on it |
+| 3 | **Actor model + bots.** Player and bots are the same `Actor` (team, health, score, visible `CatAvatar`, respawn rules) + simple AI movement. | The "see it in the world" test bed |
+| 4 | **PvP modes.** Mode manager + **TDM → CTF → Team Point Control** as separate rules modules with scoreboards; bots fill teams. | User-requested test vehicle for movement/animation |
+| 5 | **Robust dev admin panel.** Replaces `DevConsole`: action registry (systems self-register commands), sections, live readouts, headless `__cop.run()` bridge. | Dev tool for everything above and below |
+| 6 | **PvE loop.** Finish the foundation batch: `EnemyBase` damage events, `GruntEnemy` + spawner, player HP/lives model, damage pipeline wired into `Game`, gore particles, loot drops → inventory. | The MAIN game's core loop (PvE is the focus) |
+| 7 | **Map system v2 + importer.** Maps as DATA (bounds, colliders, spawns, objectives, loot tables) + generic builder; easy to add maps later; sample importer; convert `TestArena` to data. | "Lots of maps, easy way to add them" goal |
+| 8 | **Abilities (real).** `AbilityBase` implementation: CatPounce, ClawDash, FelineAgility, ... on the keybind system. | "There should already be an abilities module" |
+| 9 | **Audio pass.** MP3 auto-discovery from `src/assets/audio/`, SFX tuning, music volume/ducking. | Soundtrack is MP3 |
+| 10 | **LAN 6p.** Protocol design FIRST (host-authoritative relay, `KVE`'s ws relay as reference), then implementation + net HUD. | Riskiest item — last |
+
+**History:** Step 1 (done 2026-09, Cline): project init, rules, test arena,
+FPS controller, visible cat avatar + pistol viewmodel, build validation.
+2026-12-02 (1): v8 fixes — pistol viewmodel in front of camera (§14.1),
+HUD lives top-left (§14.2), avatar grounded + facing (§14.3/14.4);
+no-screenshot policy removed. Old step 2/3/4 items (enemy+spawner, gore,
+bosses, loot, LAN) are folded into tasks 6, 8 and 10 above.
 
 ## 14. Babylon v8 Pitfalls (learned the hard way — 2026-12-02 headless audit)
 
@@ -241,3 +256,49 @@ npm run preview    # serve the packaged build (port 4173)
 5. **GUI v8 API shape:** `AdvancedDynamicTexture._rootContainer.children`
    (no `adt.children`), controls expose `widthInPixels`/`heightInPixels`,
    package layout is `@babylonjs/gui/2D/...`.
+
+## 15. Design Goals & Structural Decisions (agreed 2026-12-02)
+
+**Goals** (user, reconstructed from memory — the checklist every task
+design is checked against):
+
+1. **PvE-focused looter shooter** (GM super cats, 9 lives) — the main game.
+2. **PvP modes: Team Death Match, Capture the Flag, Team Point Control** —
+   doubles as the test bed for movement/physics/animation "in action in
+   the world" (bots + local player).
+3. **Movement:** bunny hop, custom jumps, slide (Ctrl while running),
+   crouch (Ctrl) — with **hold vs toggle selectable per binding** in
+   keybinds.
+4. **Abilities module** (scaffold exists: `abilities/AbilityBase.ts`).
+5. **Lots of maps** — easy way to add maps/loot/etc. later; an importer
+   to help.
+6. **Robust dev/testing admin panel** ("for sure").
+7. **MP3 soundtrack.**
+8. **Backbone first** — all systems in place before content/design/polish
+   ("before we really go ham").
+
+**Structural decisions — lock these in early, retrofitting is expensive:**
+
+1. **Movement = velocity-based grounded controller.** Preserve horizontal
+   velocity while airborne (that IS bunny hop); jump buffer + coyote time;
+   slide/crouch modify velocity + collision box + eye height. No camera
+   hacks — bots, PvP and polish all build on this controller.
+2. **Keybinds are data.** One config maps action → key(s) with a
+   hold/toggle mode; movement, abilities and UI all read from it. Never
+   scatter per-feature key listeners.
+3. **Player ≡ bot: one `Actor` type** (team, health, score, visible
+   avatar, respawn rules). All three PvP modes — and later LAN — must
+   build on it. Player-specific code inside mode logic = guaranteed
+   rewrite.
+4. **Maps are data, not code.** A map = data (bounds, colliders, spawns,
+   objectives, loot tables) + one generic builder. A hand-coded class per
+   map kills the "easy to add maps" goal.
+5. **Modes are rules modules.** A mode owns rules/scoring/objectives and
+   talks to the rest through the event bus — never a fork of the game
+   core. PvE and PvP share one codebase.
+6. (standing discipline) cross-module comms only via `EventBus` +
+   canonical names; tuning numbers only in `GameConfig`.
+
+**Safe to placeholder for now:** real cat animation rig (GLTF later),
+actual SFX/music files (user drops MP3s into `src/assets/audio/`),
+specific enemy/loot content, panel styling.
