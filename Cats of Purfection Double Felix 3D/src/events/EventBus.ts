@@ -48,9 +48,18 @@ export const GameEvents = {
   PlayerDied: 'player:died',
   PlayerRespawned: 'player:respawned',
   LivesChanged: 'lives:changed',
+  HpChanged: 'player:hp',
   WeaponFired: 'weapon:fired',
   WeaponHit: 'weapon:hit',
   WeaponSwitched: 'weapon:switched',
   ConsoleToggled: 'console:toggled',
-  LanStatusChanged: 'lan:status'
+  LanStatusChanged: 'lan:status',
+  // --- step 2 (0.2.0) ---
+  EntityDamaged: 'entity:damaged',
+  EntityDied: 'entity:died',
+  LootPicked: 'loot:picked',
+  SettingsChanged: 'settings:changed',
+  MusicStatus: 'music:status',
+  RunOverStarted: 'run:over',
+  RunRestarted: 'run:restart'
 } as const;

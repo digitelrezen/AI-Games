@@ -26,8 +26,12 @@ export abstract class EnemyBase extends EntityBase {
     return this.health <= 0;
   }
 
-  takeDamage(amount: number): void {
+  /** Last hit point (world) — set by takeDamage, used by death events (task 7). */
+  protected lastHitPoint: Vector3 | null = null;
+
+  takeDamage(amount: number, point?: Vector3): void {
     if (this.isDead) return;
+    if (point) this.lastHitPoint = point.clone();
     this.health -= amount;
     if (this.health <= 0) {
       this.health = 0;

@@ -35,6 +35,12 @@ export class GoreSystem {
     console.debug(`[Gore] bloodSpray at ${point.x.toFixed(1)},${point.y.toFixed(1)},${point.z.toFixed(1)} x${amount}`);
   }
 
+  /** Compact death/kill burst (DamagePipeline entry point). Delegates to the
+   *  spray scaffold until task 4 implements real particles/ragdoll. */
+  burst(point: Vector3): void {
+    this.spawnBloodSpray(point, new Vector3(0, 1, 0), 1);
+  }
+
   /** Persistent pool on the surface below the point. */
   spawnBloodPool(point: Vector3, radius = 0.5): void {
     if (!this.enabled) return;
