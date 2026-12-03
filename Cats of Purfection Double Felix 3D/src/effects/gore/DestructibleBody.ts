@@ -57,6 +57,13 @@ export class DestructibleBody {
    *  gone or every unit gone) — the owner purges the corpse. */
   onFullyDestroyed: (() => void) | null = null;
   private corpseDone = false;
+  /** Whether the torso was ALREADY severed at the moment of collapse (the
+   *  killing blow tore it off pre-death). Such a corpse must NOT purge on
+   *  the first post-mortem hit — "torso torn" only counts as done when the
+   *  torso is ripped off while the corpse already lies there (found
+   *  2026-12-03: torso kills made the corpse vanish before the player
+   *  could blow the rest off the ground). */
+  private torsoGoneAtDeath = false;
 
   constructor(
     readonly body: SegmentedBody,
@@ -184,14 +191,17 @@ export class DestructibleBody {
     }
     this.postMortem = true;
     this.destroyed = true;
+    // snapshot the pre-death tear state (see torsoGoneAtDeath)
+    this.torsoGoneAtDeath = this.body.isSevered('torso');
     const origin = root?.getAbsolutePosition() ?? base.clone();
     this.gore.spawnBloodPool(origin.clone().add(new Vector3(0, 0.02, 0)), 0.6);
     this.gore.spawnBloodSpray(origin, new Vector3(0, 1, 0), 1.5);
   }
 
   /**
-   * Post-mortem corpse check: when the torso breaks OR every unit is gone
-   * the corpse has nothing left to shoot — fire onFullyDestroyed once.
+   * Post-mortem corpse check: the corpse is done when the torso is ripped
+   * off WHILE IT LIES THERE, or every unit is gone (a torso torn off by
+   * the killing blow doesn't count — the corpse stays a target).
    */
   private checkCorpseDone(): void {
     if (this.corpseDone) return;
@@ -199,7 +209,8 @@ export class DestructibleBody {
     for (const part of PART_NAMES) {
       if (!this.body.isSevered(part)) { allGone = false; break; }
     }
-    if (this.body.isSevered('torso') || allGone) {
+    const torsoTornAfterDeath = this.body.isSevered('torso') && !this.torsoGoneAtDeath;
+    if (torsoTornAfterDeath || allGone) {
       this.corpseDone = true;
       this.onFullyDestroyed?.();
     }
@@ -219,6 +230,7 @@ export class DestructibleBody {
     this.destroyed = false;
     this.postMortem = false;
     this.corpseDone = false;
+    this.torsoGoneAtDeath = false;
   }
 
   /** Dev console: force a unit off. */

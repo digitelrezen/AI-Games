@@ -49,6 +49,14 @@ export abstract class EnemyBase extends EntityBase implements Combatant {
     return this.health <= 0;
   }
 
+  /** Whether this entity leaves a shootable CORPSE after death (collapsed
+   *  post-mortem bodies: dummies + built enemies). False for entities
+   *  that fully ragdoll and are cleaned up on death. The Game's EntityDied
+   *  handler keeps corpse-remaining entities in the enemy list/registry. */
+  get corpseRemains(): boolean {
+    return false;
+  }
+
   /** Last hit point (world) — set by takeDamage, used by death events (task 7). */
   protected lastHitPoint: Vector3 | null = null;
 

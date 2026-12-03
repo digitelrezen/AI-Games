@@ -465,6 +465,11 @@ export const GameConfig = {
   /** weapon roster (task 5, decisions 12/16) — weapons are data */
   weapons: WEAPONS,
   enemy: {
+    /** Seconds a collapsed (post-mortem) built-enemy corpse stays
+     *  shootable before it dissolves — same lifecycle as the dummies
+     *  (2026-12-03, user: "when they die they should fall.. and when on
+     *  the ground i should still be able to blow them apart"). */
+    corpseDecay: 120,
     grunt: {
       hp: 100,
       speed: 2.2,

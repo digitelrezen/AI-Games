@@ -8,6 +8,7 @@ import { DestructibleBody } from '../../effects/gore/DestructibleBody';
 import type { GoreSystem } from '../../effects/gore/GoreSystem';
 import type { EventBus } from '../../events/EventBus';
 import { TIERS, type EnemyDefinition } from '../../data/EnemyTypes';
+import { GameConfig } from '../../game/GameConfig';
 import { EnemyBrain, type BrainContext } from './EnemyBrain';
 import type { IPathfinder } from '../../pathfinding/PathGrid';
 
@@ -52,6 +53,17 @@ export class EnemyInstance extends EnemyBase {
   private facing = new Vector3(0, 0, 1);
   private moveVel = new Vector3();
   private baseY: number;
+
+  /** Collapsed corpse (post-mortem target) lifecycle — mirrors the
+   *  dummies (2026-12-03, user: "when they die they should fall.. and when
+   *  on the ground i should still be able to blow them apart"). */
+  override get corpseRemains(): boolean {
+    return this.isDead && !this.corpseGone && this.destructible.postMortem;
+  }
+  private corpseGone = false;
+  private corpseTimer = 0;
+  /** Fired by the Game when the corpse is purged (list/registry cleanup). */
+  onPurged: (() => void) | null = null;
   /** double-dispose guard: death cleanup (EntityDied) and the builder's
    *  dispose() can both reach this instance. */
   private disposedOnce = false;
@@ -87,11 +99,34 @@ export class EnemyInstance extends EnemyBase {
     const tint = def.color ?? TIERS[def.tier].color;
     this.avatar.setTint(tint.body, tint.dark, tint.emissive);
 
-    // per-segment gore (segment nodes double as joint pivots below)
+    // Register every part mesh on the entity's hit surface (same pattern
+    // as TestDummy). WITHOUT this getMeshes() falls back to root children
+    // (the seg nodes), and — since EnemyInstance was never passed a
+    // registry — the EntityRegistry map never contained this enemy at all:
+    // DamagePipeline.resolve() walked up mesh→spine→seg→root, found no
+    // registered node, returned null, and EVERY shot silently no-opped
+    // (found 2026-12-03: the user's "following cats don't take damage" —
+    // unkillable wave enemies piling on the player every wave).
+    for (const m of this.avatar.partMeshList()) this.registerMesh(m);
+
+    // per-segment gore (segment nodes double as joint pivots below).
+    // SPINE routing (same as the player + dummies): the upper-body part
+    // meshes live under the avatar's SPINE (CatAvatar.rig) — without the
+    // spine they were never snapshotted into their segment nodes, so hits
+    // on head/arms/torso resolved to NO segment and only the legs (root
+    // children) ever severed (2026-12-03, user: "just the bottom blows
+    // off.. heads should come off"). The spine-parented seg nodes are also
+    // what the gait's shoulder/elbow pivots hang from (buildJoints) —
+    // without this the arms stand completely stiff.
     this.body = new SegmentedBody(scene, this.avatar.root.name);
-    this.body.attachTo(this.avatar.root);
+    this.body.attachTo(this.avatar.root, this.avatar.spine);
     this.segmentBody = this.body;
     this.destructible = new DestructibleBody(this.body, this.gore, def.stats.maxHp);
+    // death = collapse to the ground and STAY a target (post-mortem hits
+    // keep severing units while it lies there) until torn apart or the
+    // decay timer fires — the dummy lifecycle
+    this.destructible.collapseOnDeath = true;
+    this.destructible.onFullyDestroyed = () => this.purgeCorpse();
     this.buildJoints();
 
     this.brain = new EnemyBrain(def, opts.pathfinder, this.position.clone(), opts.getPrimary ?? null);
@@ -118,9 +153,14 @@ export class EnemyInstance extends EnemyBase {
    */
   private buildJoints(): void {
     const p = this.avatar.root.name;
+    // the upper seg nodes live under the SPINE (attachTo with spine); the
+    // leg pair stays under the root — search BOTH, or the arms/head never
+    // get their pivots and the arms stand stiff (2026-12-03, user)
     const segOf = (n: string): TransformNode | null => {
-      for (const c of this.avatar.root.getChildren()) {
-        if (c.name === `${p}_${n}`) return c as TransformNode;
+      for (const r of [this.avatar.root, this.avatar.spine]) {
+        for (const c of r.getChildren()) {
+          if (c.name === `${p}_${n}`) return c as TransformNode;
+        }
       }
       return null;
     };
@@ -182,7 +222,17 @@ export class EnemyInstance extends EnemyBase {
   }
 
   update(dt: number): void {
-    if (this.isDead) return;
+    this.avatar.update(dt); // tail wag + breathing (a corpse keeps it too)
+    if (this.isDead) {
+      // collapsed corpse: static, but it decays (the dummy lifecycle)
+      if (this.corpseRemains) {
+        this.corpseTimer += dt;
+        if (this.corpseTimer >= GameConfig.enemy.corpseDecay) this.purgeCorpse();
+      } else {
+        this.corpseTimer = 0;
+      }
+      return;
+    }
 
     this.brain.update(this.ctx, dt);
     this.root.position.x += this.moveVel.x * dt;
@@ -199,7 +249,6 @@ export class EnemyInstance extends EnemyBase {
     this.avatar.root.rotation.y = Math.atan2(this.facing.x, this.facing.z);
 
     this.animateGait(dt);
-    this.avatar.update(dt); // tail wag + breathing
   }
 
   /** Sine gait: hips and shoulders swing out of phase (cross rhythm),
@@ -238,8 +287,9 @@ export class EnemyInstance extends EnemyBase {
     super.takeDamage(amount, point, attacker, mesh);
   }
 
-  /** Killed: ragdoll (the whole body flies) + the bus event that cleans up
-   *  the game's lists/registry. */
+  /** Killed: collapse to the ground (collapseOnDeath) — the corpse STAYS
+   *  visible and shootable (post-mortem hits keep severing units) until
+   *  torn apart or it decays; the bus event credits the kill. */
   protected override die(): void {
     const base = this.position.clone();
     const dir = new Vector3(0, 1, 0);
@@ -249,15 +299,29 @@ export class EnemyInstance extends EnemyBase {
     }
     this.destructible.onDeath(this.lastHitPoint, base, dir);
     this.notifyDeath();
-    // the ragdoll took every segment away — hide the empty shell root
-    this.root.setEnabled(false);
+    // NOTE: no root.setEnabled(false) — the corpse stays a target
+  }
+
+  /** Purge the corpse (fully torn apart, decay timer, eclear): a last
+   *  burst, then everything is disposed. */
+  purgeCorpse(): void {
+    if (this.corpseGone) return;
+    this.corpseGone = true;
+    const p = this.root.position.clone();
+    this.gore.spawnBloodPool(p, 0.8);
+    this.gore.spawnGuts(p);
+    this.destructible.dispose();
+    this.body.dispose();
+    this.avatar.dispose();
+    this.root.dispose(true);
+    this.onPurged?.();
   }
 
   override dispose(): void {
     if (this.disposedOnce) return;
     this.disposedOnce = true;
-    this.body.dispose();
-    this.avatar.dispose();
-    super.dispose();
+    // purgeCorpse disposes the body/avatar/root itself (mirrors the
+    // dummies — no super.dispose() on top of that)
+    this.purgeCorpse();
   }
 }

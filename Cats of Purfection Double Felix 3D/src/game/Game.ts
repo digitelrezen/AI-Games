@@ -177,7 +177,10 @@ export class Game {
     // decays.
     this.eventBus.on(GameEvents.EntityDied, (e) => {
       const p = e as { entity: EnemyBase };
-      if (p.entity instanceof TestDummy && p.entity.corpseRemains) return;
+      // a collapsed corpse (dummy OR built enemy) stays in the list +
+      // registry — it remains a shootable target until torn apart or it
+      // decays (purgeCorpse → onPurged does the removal)
+      if (p.entity instanceof EnemyBase && p.entity.corpseRemains) return;
       if (p.entity instanceof EnemyBase) {
         const idx = this.enemies.indexOf(p.entity);
         if (idx >= 0) this.enemies.splice(idx, 1);
@@ -245,7 +248,16 @@ export class Game {
     // same colliders the player pushes against, so paths stay honest
     this.pathfinder = new PathGrid(GameConfig.arena.size, 1.0, this.map.getColliders());
     // enemy builder (task 10): store + spawner + authoring screen
-    this.enemyBuilder = new EnemyBuilder(this.scene, this.gore, this.pathfinder, this.eventBus, () => this.getCombatants(), () => this.player, (inst) => this.enemies.push(inst));
+    this.enemyBuilder = new EnemyBuilder(this.scene, this.gore, this.pathfinder, this.eventBus, () => this.getCombatants(), () => this.player, (inst) => {
+      this.enemies.push(inst);
+      // EVERY spawned enemy joins the mesh→entity registry (its part meshes
+      // were registered on the entity in the ctor) so DamagePipeline.resolve
+      // can route shots/melee to takeDamage. Wave enemies skipped this for
+      // the whole wave era → unkillable (see EnemyInstance note).
+      this.registry.register(inst);
+      // corpse purge (torn apart / decay / eclear) → drop from the lists
+      inst.onPurged = () => this.onEnemyPurged(inst);
+    });
     void this.enemyBuilder.loadFromDataFile(); // merges public/assets/enemies/enemies.json (defaults are the fallback)
 
     // player
@@ -649,6 +661,10 @@ export class Game {
         e.purgeCorpse();
         continue;
       }
+      // built enemies torn down without a death event — drop the registry
+      // entries so a disposed node never resolves to a dead entity (the
+      // EntityDied path already unregistered the killed ones)
+      this.registry.unregister(e);
       e.dispose();
     }
     this.enemies.length = 0;
@@ -931,6 +947,14 @@ export class Game {
       this.registry.register(d);
       this.enemies.push(d);
     }
+  }
+
+  /** A built enemy's corpse was purged (torn apart / decay / eclear) —
+   *  drop it from the live lists now (mirrors the dummy purge). */
+  private onEnemyPurged(e: EnemyInstance): void {
+    const idx = this.enemies.indexOf(e);
+    if (idx >= 0) this.enemies.splice(idx, 1);
+    this.registry.unregister(e);
   }
 
   /** A dummy's corpse was purged (torn apart / decay / dclear) — drop it
