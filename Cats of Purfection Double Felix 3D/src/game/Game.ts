@@ -1,6 +1,7 @@
 import { Color3, Color4, Engine, Scene, Vector3 } from '@babylonjs/core';
 import { DebugOverlay } from '../admin/DebugOverlay';
-import { DevConsole } from '../admin/DevConsole';
+import { ActionRegistry } from '../admin/ActionRegistry';
+import { AdminPanel } from '../admin/AdminPanel';
 import { ModeManager } from '../modes/ModeManager';
 import type { Actor } from '../entities/actors/Actor';
 import { AssetRegistry } from '../assets/AssetRegistry';
@@ -54,7 +55,11 @@ export class Game {
   private weapons!: WeaponSlots;
   private hud!: HUD;
   private debug!: DebugOverlay;
-  private devConsole!: DevConsole;
+  private devConsole!: AdminPanel;
+  /** Action registry (task 9): the command/readout bus behind the admin
+   *  panel and the headless `__cop` bridge. (Name avoids the pre-existing
+   *  EntityRegistry field, also called `registry`. */
+  private actionRegistry!: ActionRegistry;
   /** PvP mode lifecycle (task 8): tdm / ctf / tpc / pve. */
   private modeManager!: ModeManager;
   /** Asset registry (task 6) — skin packs are data in public/assets. */
@@ -207,12 +212,25 @@ export class Game {
       () => this.mapData()
     );
     this.debug = new DebugOverlay(this.scene, this.canvas, this.engine, () => this.debugInfo());
-    this.devConsole = new DevConsole(this.scene, this.canvas);
+    // task 9: the action registry is the single command bus — the on-screen
+    // admin panel and the headless __cop bridge both execute through it.
+    this.actionRegistry = new ActionRegistry();
+    this.registerConsoleCommands();
+    this.devConsole = new AdminPanel(this.scene, this.canvas, this.actionRegistry);
     this.devConsole.onToggle = (open) => {
       this.consoleOpen = open;
       this.eventBus.emit(GameEvents.ConsoleToggled, open);
     };
-    this.registerConsoleCommands();
+    // headless bridge (task 9): automation drives the SAME registry the
+    // panel runs — __cop.run('chop armL'), __cop.readouts(), __cop.help().
+    // (window.__game in main.ts stays for older probes.)
+    (window as unknown as {
+      __cop: { run: (l: string) => string; readouts: () => Record<string, string>; help: () => string };
+    }).__cop = {
+      run: (l: string) => this.actionRegistry.run(l),
+      readouts: () => this.actionRegistry.readoutMap(),
+      help: () => this.actionRegistry.help()
+    };
 
     // firing input (left mouse while pointer-locked)
     this.canvas.addEventListener('mousedown', this.onMouseDown);
@@ -469,136 +487,282 @@ export class Game {
     if (bot) bot.takeDamage(9999, undefined, this.player);
   }
 
+  /** Command line entries (task 9): every legacy dev-console command is now
+   *  registered on the ActionRegistry under a section, plus live readouts.
+   *  'help'/'clear' are panel builtins (help is generated from the registry). */
   private registerConsoleCommands(): void {
-    this.devConsole.registerCommand('help', () =>
-      'commands: help | map | inv | respawn | kill | dummy [n] | dclear | killbot | squad | loadout | pos | clear | lan | mode <tdm|ctf|tpc|pve> | gore <on|off> | chop <segment> | binds | bind <action> <key> | bindmode <action> <hold|toggle> | bindreset'
-    );
-    this.devConsole.registerCommand('loadout', () => {
-      if (!this.profile) return 'no active profile';
-      const kit = this.profile.loadout ?? defaultLoadout(this.profile.classId);
-      const nm = (id: string | null) => (id ? WEAPONS[id]?.displayName ?? id : '—');
-      const rack = (r: RoleLoadout) =>
-        `${nm(r.equipped)} [${r.stash.map(nm).join(' | ') || 'no stashes'}]`;
-      const active = this.weapons.currentWeapon;
-      return `loadout: P ${rack(kit.primary)} · S ${rack(kit.special)} · H ${rack(kit.heavy)} | active: ${active ? active.name : '—'} (${this.weapons.roleAt(this.weapons.currentIndexSlot)})`;
-    });
-    this.devConsole.registerCommand('inv', () => {
-      if (this.inventoryScreen) {
-        this.closeInventory();
-        return 'inventory closed';
+    const reg = this.actionRegistry;
+
+    // ── Player ─────────────────────────────────────────────────────────
+    reg.registerCommand('Player', {
+      name: 'respawn',
+      desc: 'back to a safe spot, full HP',
+      run: () => {
+        this.player.respawnAtSafe();
+        return 'respawned at safe spot';
       }
-      this.openInventory();
-      return 'inventory opened (I / Esc closes it · click a weapon slot for details)';
     });
-    this.devConsole.registerCommand('map', () => {
-      this.hud.toggleMap();
-      return `map mode: ${this.hud.mapMode}`;
-    });
-    this.devConsole.registerCommand('respawn', () => {
-      this.player.respawnAtSafe();
-      return 'respawned at safe spot';
-    });
-    this.devConsole.registerCommand('kill', () => {
-      this.player.takeDamage(9999);
-      return 'you are down (watch the revive/respawn timer)';
-    });
-    this.devConsole.registerCommand('dummy', (args) => {
-      const n = Math.max(1, Math.min(10, args.length > 0 ? parseInt(args[0], 10) || 1 : 1));
-      this.spawnDummy(n);
-      return `${n} dummy(ies) spawned`;
-    });
-    this.devConsole.registerCommand('dclear', () => {
-      const n = this.enemies.length;
-      for (const e of this.enemies) e.root.dispose(true);
-      this.enemies.length = 0;
-      this.gore.clearAll();
-      return `cleared ${n} dummies (pools wiped)`;
-    });
-    this.devConsole.registerCommand('killbot', () => {
-      this.killFirstBot();
-      return 'squad bot dropped — titan will revive it';
-    });
-    this.devConsole.registerCommand('squad', () => {
-      const list = this.squad.slots
-        .map((a, i) =>
-          a
-            ? `${i}:${a.name}${a.isPlayer ? '(you)' : ''}${a.isDowned ? ' [down]' : a.isDead ? ' [dead]' : ''}`
-            : `${i}:empty`
-        )
-        .join('  ');
-      return list;
-    });
-    this.devConsole.registerCommand('pos', () => {
-      const p = this.player.controller.position;
-      return `pos: ${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)}`;
-    });
-    this.devConsole.registerCommand('clear', () => {
-      this.devConsole.clear();
-      return '';
-    });
-    this.devConsole.registerCommand('lan', () => `LAN: ${this.lan.status} (max ${this.lan.maxPlayers} players, relay in step 4)`);
-    this.devConsole.registerCommand('mode', (args) => this.modeManager.setMode(args[0] ?? 'tdm'));
-    this.devConsole.registerCommand('gore', (args) => {
-      const on = (args[0] ?? 'on').toLowerCase() === 'on';
-      this.settings.set('gore', on);
-      return `gore ${on ? 'ON' : 'OFF'} (settings) — off = clean hits, no spray/pools/debris`;
-    });
-    this.devConsole.registerCommand('chop', (args) => {
-      const seg = (args[0] ?? '').toLowerCase();
-      if (!SEGMENT_NAMES.includes(seg as never)) {
-        return `segment must be one of: ${SEGMENT_NAMES.join(', ')}`;
+    reg.registerCommand('Player', {
+      name: 'kill',
+      desc: 'take 9999 damage — downed',
+      run: () => {
+        this.player.takeDamage(9999);
+        return 'you are down (watch the revive/respawn timer)';
       }
-      const dummy = this.enemies.find((e) => e.destructible && e.segmentBody);
-      if (!dummy || !dummy.destructible) {
-        return 'no segmented dummy present — spawn one first (dummy 1)';
+    });
+    reg.registerCommand('Player', {
+      name: 'pos',
+      desc: 'print the eye position',
+      run: () => {
+        const p = this.player.controller.position;
+        return `pos: ${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)}`;
       }
-      dummy.destructible.chop(seg as SegmentName, dummy.root.position.clone());
-      return `chopped ${seg} off ${dummy.name} — it flies off and sprays; dclear wipes everything`;
     });
-    // assets (task 6): list packs + their credits, or wear one
-    this.devConsole.registerCommand('assets', () => {
-      if (this.assets.packCount === 0) return 'no asset packs (public/assets/models/<id>/manifest.json)';
-      const lines = [`${this.assets.packCount} skin pack(s) — 'skin <id>' to wear, 'skin none' to clear`];
-      for (const p of this.assets.packs) lines.push(`  ${p.id} — ${this.assets.creditsLine(p)}`);
-      for (const w of this.assets.warnings) lines.push(`  WARN: ${w}`);
-      return lines.join('\n');
+    reg.registerReadout('Player', {
+      name: 'pos',
+      get: () => {
+        const p = this.player.controller.position;
+        return `${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)}`;
+      }
     });
-    this.devConsole.registerCommand('skin', (args) => {
-      const id = args[0] ?? 'none';
-      this.player.clearSkinPack();
-      if (id !== 'none') this.player.applySkinPack(id, this.assets);
-      const p = id === 'none' ? null : this.assets.getPack(id);
-      return p ? `wearing ${p.id} (${this.assets.creditsLine(p)})` : `skin cleared (id '${id}' ${p === null && id !== 'none' ? 'is not a known pack' : ''})`;
+    reg.registerReadout('Player', { name: 'speed', get: () => `${this.player.controller.speed.toFixed(2)} m/s` });
+    reg.registerReadout('Player', { name: 'hp', get: () => `${this.player.hp} / ${this.player.maxHp}` });
+    reg.registerReadout('Player', { name: 'state', get: () => (this.player.isDowned ? 'DOWNED' : 'alive') });
+
+    // ── Movement / input ───────────────────────────────────────────────
+    reg.registerCommand('Movement', {
+      name: 'binds',
+      desc: 'open the keybind settings page',
+      run: () => {
+        this.openSettings();
+        return 'keybinds settings panel opened (the settings key — Esc by default — closes it)';
+      }
     });
-    this.devConsole.registerCommand('binds', () => {
-      this.openSettings();
-      return 'keybinds settings panel opened (the settings key — Esc by default — closes it)';
+    reg.registerCommand('Movement', {
+      name: 'bind',
+      usage: 'bind <action> <key>',
+      desc: 'rebind one action to a single key',
+      run: (args) => {
+        const kb = this.player.controller.keybinds;
+        if (!kb || !args[0] || !args[1]) return 'usage: bind <action> <key>   (e.g. bind left Q | bind crouch lctrl)';
+        const action = args[0].toLowerCase();
+        if (!kb.getBinding(action)) return `unknown action '${action}'`;
+        const code = codeFromFriendly(args[1]);
+        if (!code) return `unknown key '${args[1]}'`;
+        const owner = kb.findOwner(code, action);
+        if (owner) return `key '${code}' is in use by '${owner}' — rebind that one first`;
+        kb.setKeys(action, [code]);
+        return `${action} → ${keyLabel(code)}`;
+      }
     });
-    this.devConsole.registerCommand('bind', (args) => {
-      const kb = this.player.controller.keybinds;
-      if (!kb || !args[0] || !args[1]) return 'usage: bind <action> <key>   (e.g. bind left Q | bind crouch lctrl)';
-      const action = args[0].toLowerCase();
-      if (!kb.getBinding(action)) return `unknown action '${action}'`;
-      const code = codeFromFriendly(args[1]);
-      if (!code) return `unknown key '${args[1]}'`;
-      const owner = kb.findOwner(code, action);
-      if (owner) return `key '${code}' is in use by '${owner}' — rebind that one first`;
-      kb.setKeys(action, [code]);
-      return `${action} → ${keyLabel(code)}`;
+    reg.registerCommand('Movement', {
+      name: 'bindmode',
+      usage: 'bindmode <action> <hold|toggle>',
+      desc: "set an action's hold/toggle mode",
+      run: (args) => {
+        const kb = this.player.controller.keybinds;
+        if (!kb || !args[0] || !args[1]) return 'usage: bindmode <action> <hold|toggle>';
+        const action = args[0].toLowerCase();
+        if (!kb.getBinding(action)) return `unknown action '${action}'`;
+        const mode = args[1].toLowerCase() === 'toggle' ? 'toggle' : 'hold';
+        kb.setMode(action, mode);
+        return `${action} mode → ${mode}`;
+      }
     });
-    this.devConsole.registerCommand('bindmode', (args) => {
-      const kb = this.player.controller.keybinds;
-      if (!kb || !args[0] || !args[1]) return 'usage: bindmode <action> <hold|toggle>';
-      const action = args[0].toLowerCase();
-      if (!kb.getBinding(action)) return `unknown action '${action}'`;
-      const mode = args[1].toLowerCase() === 'toggle' ? 'toggle' : 'hold';
-      kb.setMode(action, mode);
-      return `${action} mode → ${mode}`;
+    reg.registerCommand('Movement', {
+      name: 'bindreset',
+      desc: 'all keybinds back to defaults (persisted)',
+      run: () => {
+        this.player.controller.keybinds?.reset();
+        return 'keybinds reset to defaults (persisted)';
+      }
     });
-    this.devConsole.registerCommand('bindreset', () => {
-      this.player.controller.keybinds?.reset();
-      return 'keybinds reset to defaults (persisted)';
+    reg.registerReadout('Movement', {
+      name: 'sprint',
+      get: () => {
+        const kb = this.player.controller.keybinds;
+        return kb && kb.isDown('sprint') ? 'LATCHED' : 'off';
+      }
     });
+    reg.registerReadout('Movement', {
+      name: 'ads',
+      get: () => {
+        const kb = this.player.controller.keybinds;
+        return kb && kb.isDown('ads') ? 'aiming' : 'off';
+      }
+    });
+
+    // ── Weapons ────────────────────────────────────────────────────────
+    reg.registerCommand('Weapons', {
+      name: 'loadout',
+      desc: 'print the equipped rack + active weapon',
+      run: () => {
+        if (!this.profile) return 'no active profile';
+        const kit = this.profile.loadout ?? defaultLoadout(this.profile.classId);
+        const nm = (id: string | null) => (id ? WEAPONS[id]?.displayName ?? id : '—');
+        const rack = (r: RoleLoadout) =>
+          `${nm(r.equipped)} [${r.stash.map(nm).join(' | ') || 'no stashes'}]`;
+        const active = this.weapons.currentWeapon;
+        return `loadout: P ${rack(kit.primary)} · S ${rack(kit.special)} · H ${rack(kit.heavy)} | active: ${active ? active.name : '—'} (${this.weapons.roleAt(this.weapons.currentIndexSlot)})`;
+      }
+    });
+    reg.registerCommand('Weapons', {
+      name: 'inv',
+      desc: 'toggle the inventory screen',
+      run: () => {
+        if (this.inventoryScreen) {
+          this.closeInventory();
+          return 'inventory closed';
+        }
+        this.openInventory();
+        return 'inventory opened (I / Esc closes it · click a weapon slot for details)';
+      }
+    });
+    reg.registerCommand('Weapons', {
+      name: 'skin',
+      usage: 'skin <id|none>',
+      desc: 'wear a skin pack (assets lists ids)',
+      run: (args) => {
+        const id = args[0] ?? 'none';
+        this.player.clearSkinPack();
+        if (id !== 'none') this.player.applySkinPack(id, this.assets);
+        const p = id === 'none' ? null : this.assets.getPack(id);
+        return p ? `wearing ${p.id} (${this.assets.creditsLine(p)})` : `skin cleared (id '${id}' ${p === null && id !== 'none' ? 'is not a known pack' : ''})`;
+      }
+    });
+    reg.registerCommand('Weapons', {
+      name: 'assets',
+      desc: 'list skin packs + credits',
+      run: () => {
+        if (this.assets.packCount === 0) return 'no asset packs (public/assets/models/<id>/manifest.json)';
+        const lines = [`${this.assets.packCount} skin pack(s) — 'skin <id>' to wear, 'skin none' to clear`];
+        for (const p of this.assets.packs) lines.push(`  ${p.id} — ${this.assets.creditsLine(p)}`);
+        for (const w of this.assets.warnings) lines.push(`  WARN: ${w}`);
+        return lines.join('\n');
+      }
+    });
+    reg.registerReadout('Weapons', {
+      name: 'weapon',
+      get: () => {
+        const w = this.weapons.currentWeapon;
+        return w ? `${w.name} (${this.weapons.roleAt(this.weapons.currentIndexSlot)})` : '—';
+      }
+    });
+
+    // ── Enemies ────────────────────────────────────────────────────────
+    reg.registerCommand('Enemies', {
+      name: 'dummy',
+      usage: 'dummy [n]',
+      desc: 'spawn n (1-10) segmented test dummies',
+      run: (args) => {
+        const n = Math.max(1, Math.min(10, args.length > 0 ? parseInt(args[0], 10) || 1 : 1));
+        this.spawnDummy(n);
+        return `${n} dummy(ies) spawned`;
+      }
+    });
+    reg.registerCommand('Enemies', {
+      name: 'dclear',
+      desc: 'destroy all dummies (pools wiped)',
+      run: () => {
+        const n = this.enemies.length;
+        for (const e of this.enemies) e.root.dispose(true);
+        this.enemies.length = 0;
+        this.gore.clearAll();
+        return `cleared ${n} dummies (pools wiped)`;
+      }
+    });
+    reg.registerCommand('Enemies', {
+      name: 'killbot',
+      desc: 'drop a squad bot (titan revives it)',
+      run: () => {
+        this.killFirstBot();
+        return 'squad bot dropped — titan will revive it';
+      }
+    });
+    reg.registerCommand('Enemies', {
+      name: 'squad',
+      desc: 'list squad slot states',
+      run: () => {
+        const list = this.squad.slots
+          .map((a, i) =>
+            a
+              ? `${i}:${a.name}${a.isPlayer ? '(you)' : ''}${a.isDowned ? ' [down]' : a.isDead ? ' [dead]' : ''}`
+              : `${i}:empty`
+          )
+          .join('  ');
+        return list;
+      }
+    });
+    reg.registerCommand('Enemies', {
+      name: 'chop',
+      usage: 'chop <segment>',
+      desc: 'chop a segment off a segmented dummy (gore test)',
+      run: (args) => {
+        // case-insensitive match against the camelCase segment names
+        // ('armL' typed any-case — the old toLowerCase() broke them)
+        const raw = (args[0] ?? '').toLowerCase();
+        const seg = SEGMENT_NAMES.find((s) => s.toLowerCase() === raw) as SegmentName | undefined;
+        if (!seg) {
+          return `segment must be one of: ${SEGMENT_NAMES.join(', ')}`;
+        }
+        const dummy = this.enemies.find((e) => e.destructible && e.segmentBody);
+        if (!dummy || !dummy.destructible) {
+          return 'no segmented dummy present — spawn one first (dummy 1)';
+        }
+        dummy.destructible.chop(seg, dummy.root.position.clone());
+        return `chopped ${seg} off ${dummy.name} — it flies off and sprays; dclear wipes everything`;
+      }
+    });
+    reg.registerReadout('Enemies', { name: 'dummies', get: () => `${this.enemies.length}` });
+    reg.registerReadout('Enemies', {
+      name: 'bots',
+      get: () => `${this.squad.slots.filter((a) => a && !a.isDowned && !a.isDead).length} up`
+    });
+
+    // ── World ──────────────────────────────────────────────────────────
+    reg.registerCommand('World', {
+      name: 'map',
+      desc: 'toggle the map overlay (M)',
+      run: () => {
+        this.hud.toggleMap();
+        return `map mode: ${this.hud.mapMode}`;
+      }
+    });
+    reg.registerCommand('World', {
+      name: 'mode',
+      usage: 'mode <tdm|ctf|tpc|pve>',
+      desc: 'switch the live game mode',
+      run: (args) => this.modeManager.setMode(args[0] ?? 'tdm')
+    });
+    reg.registerCommand('World', {
+      name: 'gore',
+      usage: 'gore <on|off>',
+      desc: 'gore on/off (settings)',
+      run: (args) => {
+        const on = (args[0] ?? 'on').toLowerCase() === 'on';
+        this.settings.set('gore', on);
+        return `gore ${on ? 'ON' : 'OFF'} (settings) — off = clean hits, no spray/pools/debris`;
+      }
+    });
+    reg.registerReadout('World', {
+      name: 'mode',
+      get: () => {
+        const m = this.modeManager.mode;
+        return m ? `${m.id} — ${m.displayName}` : 'none (pve)';
+      }
+    });
+    reg.registerReadout('World', { name: 'gore', get: () => (Boolean(this.settings.get('gore')) ? 'on' : 'off') });
+
+    // ── Network ────────────────────────────────────────────────────────
+    reg.registerCommand('Network', {
+      name: 'lan',
+      desc: 'LAN bridge status',
+      run: () => `LAN: ${this.lan.status} (max ${this.lan.maxPlayers} players, relay in step 4)`
+    });
+    reg.registerReadout('Network', { name: 'lan', get: () => `${this.lan.status} (max ${this.lan.maxPlayers})` });
+
+    // ── System ─────────────────────────────────────────────────────────
+    reg.registerReadout('System', { name: 'fps', get: () => `${this.engine.getFps().toFixed(0)}` });
   }
 
   private onMouseDown = (e: MouseEvent): void => {

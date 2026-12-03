@@ -40,6 +40,10 @@ export class PlayerController {
   readonly camera: FreeCamera;
   /** Eye position (world). The camera follows it. */
   readonly position = new Vector3(0, GameConfig.player.eyeHeight, 0);
+  /** Ground speed (m/s) — admin panel readout / debug probes. */
+  get speed(): number {
+    return this.velocity.length();
+  }
   /** Movement input source — `Keybinds` (player) or `BotBrain` (bots). */
   readonly input: MovementSource;
   /** True for squad bots (no pointer lock / canvas listeners). */
