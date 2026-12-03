@@ -47,6 +47,12 @@ export interface PlayerProfile {
    * screen lets the player tune it before launch.
    */
   loadout: Loadout;
+  /**
+   * The player's skin pack (task 6, decision 15): an asset id from the
+   * generated asset index (`public/assets/models/<id>/manifest.json`), or
+   * undefined/`'none'` for the base procedural cat. Remembered across runs.
+   */
+  skin?: string;
 }
 
 const STORAGE_KEY = 'cop_profile_v1';
@@ -88,7 +94,7 @@ export class ProfileStore {
   }
 
   /** Fresh level-1 profile with zeroed history. */
-  static newProfile(name: string, classId: ClassId, loadout?: Loadout): PlayerProfile {
+  static newProfile(name: string, classId: ClassId, loadout?: Loadout, skin?: string): PlayerProfile {
     return {
       id: `p_${Date.now().toString(36)}`,
       name: name.trim(),
@@ -97,6 +103,7 @@ export class ProfileStore {
       xp: 0,
       createdAt: Date.now(),
       lastPlayedAt: Date.now(),
+      skin,
       history: {
         runs: 0,
         kills: 0,

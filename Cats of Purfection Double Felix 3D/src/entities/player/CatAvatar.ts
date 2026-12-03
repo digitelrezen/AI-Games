@@ -1,9 +1,16 @@
 import { Color3, Mesh, MeshBuilder, Scene, StandardMaterial, TransformNode, Vector3 } from '@babylonjs/core';
+import type { SegmentName } from '../../effects/gore/SegmentedBody';
+import { freshWorldMatrix } from '../../math/MatrixUtil';
 
 /**
  * Procedural GM super-cat avatar — the visible test player model.
  * Built from primitives (no external assets): body, head, ears, eyes,
  * muzzle, legs, stripes and a wagging tail. Idle animation: tail wag + breathing.
+ *
+ * Task 6 (skins): every part is tracked by name in `partMeshes`, grouped
+ * into SLOTS that mirror the body SEGMENTS (SegmentedBody) — a skin pack
+ * hides a slot's originals and parents its replacement under that segment,
+ * so task 7's detach() keeps working on a skinned body.
  */
 export class CatAvatar {
   readonly root: TransformNode;
@@ -15,6 +22,8 @@ export class CatAvatar {
   private furMat!: StandardMaterial;
   private darkMat!: StandardMaterial;
   private eyeMat!: StandardMaterial;
+  /** every built part, by its UNPREFIXED name (task 6 slot mapping) */
+  private partMeshes = new Map<string, Mesh>();
 
   constructor(scene: Scene, name: string, position: Vector3, scale = 1) {
     this.scene = scene;
@@ -45,12 +54,14 @@ export class CatAvatar {
     this.body.position.y = 0.5;
     this.body.material = fur;
     this.body.parent = this.root;
+    this.partMeshes.set('body', this.body);
 
     // head
     const head = MeshBuilder.CreateBox(`${this.root.name}_head`, { width: 0.42, height: 0.4, depth: 0.4 }, this.scene);
     head.position.set(0, 0.95, 0.55);
     head.material = fur;
     head.parent = this.root;
+    this.partMeshes.set('head', head);
 
     // ears
     for (const side of [-1, 1]) {
@@ -63,6 +74,7 @@ export class CatAvatar {
       ear.position.set(0.12 * side, 1.24, 0.55);
       ear.material = dark;
       ear.parent = this.root;
+      this.partMeshes.set(side > 0 ? 'earR' : 'earL', ear);
     }
 
     // eyes (glowing)
@@ -71,6 +83,7 @@ export class CatAvatar {
       eye.position.set(0.1 * side, 1.0, 0.76);
       eye.material = eyeMat;
       eye.parent = this.root;
+      this.partMeshes.set(side > 0 ? 'eyeR' : 'eyeL', eye);
     }
 
     // muzzle + nose
@@ -78,10 +91,12 @@ export class CatAvatar {
     muzzle.position.set(0, 0.88, 0.78);
     muzzle.material = white;
     muzzle.parent = this.root;
+    this.partMeshes.set('muzzle', muzzle);
     const nose = MeshBuilder.CreateSphere(`${this.root.name}_nose`, { diameter: 0.05 }, this.scene);
     nose.position.set(0, 0.9, 0.84);
     nose.material = noseMat;
     nose.parent = this.root;
+    this.partMeshes.set('nose', nose);
 
     // legs
     const legSpots: [number, number][] = [
@@ -95,6 +110,7 @@ export class CatAvatar {
       leg.position.set(x, 0.15, z);
       leg.material = fur;
       leg.parent = this.root;
+      this.partMeshes.set(`leg${i}`, leg);
     });
 
     // stripes
@@ -103,6 +119,7 @@ export class CatAvatar {
       stripe.position.set(0, 0.5, -0.2 + i * 0.2);
       stripe.material = dark;
       stripe.parent = this.root;
+      this.partMeshes.set(`stripe${i}`, stripe);
     }
 
     // tail (segmented, wagging)
@@ -113,7 +130,83 @@ export class CatAvatar {
       seg.position.set(0, i * 0.13, -i * 0.09);
       seg.material = dark;
       seg.parent = this.tailRoot;
+      this.partMeshes.set(`tail${i}`, seg);
     }
+  }
+
+  // ------------------------------------------------------------------
+  // Task 6 — skin slots (mirror the SegmentedBody segment names)
+  // ------------------------------------------------------------------
+
+  /** Part names (unprefixed) belonging to each skin slot. */
+  private static SLOT_PARTS: Record<SegmentName, string[]> = {
+    head: ['head', 'muzzle', 'nose', 'earL', 'earR', 'eyeL', 'eyeR'],
+    torso: ['body', 'stripe0', 'stripe1', 'stripe2'],
+    legFL: ['leg0'],
+    legFR: ['leg1'],
+    legBL: ['leg2'],
+    legBR: ['leg3'],
+    tail: ['tail0', 'tail1', 'tail2', 'tail3']
+  };
+
+  /** Hide a slot's original parts (a skin replacement takes their place). */
+  hideSlotParts(slot: SegmentName): void {
+    for (const n of CatAvatar.SLOT_PARTS[slot]) {
+      this.partMeshes.get(n)?.setEnabled(false);
+    }
+  }
+
+  /** Restore a slot's original parts (skin removed or its load failed). */
+  showSlotParts(slot: SegmentName): void {
+    for (const n of CatAvatar.SLOT_PARTS[slot]) {
+      this.partMeshes.get(n)?.setEnabled(true);
+    }
+  }
+
+  /** Restore every slot (clearSkinPack). */
+  showAllParts(): void {
+    for (const m of this.partMeshes.values()) m.setEnabled(true);
+  }
+
+  /**
+   * The slot's target box — the union of the ORIGINAL parts' bounding
+   * boxes, expressed in the SLOT SEGMENT's local space (segment node at
+   * the avatar-root origin for all slots but the tail; the tail's
+   * tailRoot carries its own offset + wag, so its target is local to it).
+   * Skin replacements fit into this box, so they occupy the same space
+   * as the procedural part and follow the segment when it detaches.
+   */
+  computeSlotTarget(slot: SegmentName, segment: TransformNode): { center: Vector3; size: Vector3 } {
+    // FRESH matrices (parent-chain walk) — the cached getWorldMatrix()
+    // held a stale ancestor translation and produced a slot center 24m
+    // off, which sent the first glTF head 12m behind the player.
+    const inv = freshWorldMatrix(segment).invert();
+    const min = new Vector3(Infinity, Infinity, Infinity);
+    const max = new Vector3(-Infinity, -Infinity, -Infinity);
+    const corner = new Vector3();
+    for (const n of CatAvatar.SLOT_PARTS[slot]) {
+      const m = this.partMeshes.get(n);
+      if (!m) continue;
+      const bb = m.getBoundingInfo().boundingBox;
+      const mm = freshWorldMatrix(m).multiply(inv);
+      for (const sx of [0, 1])
+        for (const sy of [0, 1])
+          for (const sz of [0, 1]) {
+            corner.set(
+              sx ? bb.maximum.x : bb.minimum.x,
+              sy ? bb.maximum.y : bb.minimum.y,
+              sz ? bb.maximum.z : bb.minimum.z
+            );
+            Vector3.TransformCoordinatesToRef(corner, mm, corner);
+            min.minimizeInPlace(corner);
+            max.maximizeInPlace(corner);
+          }
+    }
+    if (min.x >= max.x) return { center: new Vector3(0, 0, 0), size: new Vector3(0.4, 0.4, 0.4) };
+    return {
+      center: min.add(max).scale(0.5),
+      size: max.subtract(min)
+    };
   }
 
   update(dt: number): void {

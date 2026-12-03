@@ -6,9 +6,9 @@
   "description": "Cats of Purfection Double Felix 3D - PVE action looter shooter with genetically modified super cats (Babylon.js)",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "node scripts/assets-sync.mjs && tsc --noEmit && vite build",
     "preview": "vite preview",
-    "validate": "tsc --noEmit && vite build"
+    "validate": "node scripts/assets-sync.mjs && tsc --noEmit && vite build"
   },
   "devDependencies": {
     "@babylonjs/core": "^8.0.0",

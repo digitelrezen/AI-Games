@@ -69,6 +69,28 @@ export class PlayerController {
 
   /** Set false by the game while the dev panel has keyboard focus. */
   inputEnabled = true;
+  /** Last preview sway angle (radians) — drives previewOffset(). */
+  private previewSide = new Vector3();
+  /**
+   * Lateral offset applied to the AVATAR while the creation screen is up
+   * (the centered panel covers anything at screen center, and the look
+   * target IS the player position). Sign picked by live screenshot: the
+   * cat must land LEFT of the panel.
+   */
+  previewOffset(): Vector3 | null {
+    return this.preview ? this.previewSide : null;
+  }
+  /**
+   * Creation-screen preview mode: the camera orbits the avatar (which
+   * stands at the controller's own position, i.e. BELOW the FPS eye —
+   * invisible from it) so the player can actually SEE their class tint +
+   * skin pick before launch. Movement/ground integration is paused; the
+   * normal update re-pins the camera to the eye on the first non-preview
+   * frame. yaw/pitch are untouched, so the first-person view resumes with
+   * its last heading.
+   */
+  preview = false;
+  private previewYaw = 0;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -179,6 +201,27 @@ export class PlayerController {
   update(dt: number): void {
     const cfg = GameConfig.player;
     const mv = cfg; // tuning values live directly on player (GameConfig)
+
+    // --- creation-screen preview: camera sways gently at a fixed radius,
+    //     the actor re-pins the avatar with previewOffset() (sideways of
+    //     the look target) so the centered panel doesn't cover the cat.
+    //     Movement/ground integration is paused; the normal update re-pins
+    //     the camera to the eye on the first non-preview frame. ---
+    if (this.preview) {
+      this.previewYaw += dt; // clock
+      const a = Math.sin(this.previewYaw * 0.35) * 0.25;
+      const r = 3.0;
+      this.camera.position.set(
+        this.position.x + Math.sin(a) * r,
+        this.position.y + 0.4,
+        this.position.z + Math.cos(a) * r
+      );
+      this.camera.setTarget(new Vector3(this.position.x, this.position.y - 0.9, this.position.z));
+      const side = 1.8; // flip sign if the cat lands RIGHT of the panel
+      this.previewSide.set(Math.cos(a) * side, 0, -Math.sin(a) * side);
+      this.input.endFrame();
+      return;
+    }
 
     // --- desired direction from the movement source ---
     // A directed move (BotBrain) is a world-space direction and wins over

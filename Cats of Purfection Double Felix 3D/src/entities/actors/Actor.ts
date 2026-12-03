@@ -6,9 +6,10 @@ import { ClassId, GameConfig } from '../../game/GameConfig';
 import { PlayerStats } from '../../systems/PlayerStats';
 import { CatAvatar } from '../player/CatAvatar';
 import { PlayerController } from '../player/PlayerController';
-import { SegmentedBody } from '../../effects/gore/SegmentedBody';
+import { SegmentedBody, type SegmentName } from '../../effects/gore/SegmentedBody';
 import { BotBrain } from './BotBrain';
 import { BotHitscan } from './BotHitscan';
+import type { AssetRegistry } from '../../assets/AssetRegistry';
 
 export interface ActorOptions {
   name: string;
@@ -87,6 +88,10 @@ export class Actor {
   readonly weapon?: BotHitscan;
   private nameTagMesh?: Mesh;
   private nameTagTex?: DynamicTexture;
+  /** The skin pack currently worn (task 6) — id from the asset index. */
+  skinPackId?: string;
+  /** Skin replacement nodes (one per slot) — disposed on clear/dispose. */
+  private skinNodes: TransformNode[] = [];
 
   constructor(
     scene: Scene,
@@ -207,7 +212,12 @@ export class Actor {
     // Babylon mesh rotation.y maps local +Z to (sin, 0, cos) — the MIRROR of
     // the camera forward convention; do not copy angles across (2026-12-02).
     const p = this.controller.position;
-    this.avatar.root.position.set(p.x, p.y - this.controller.eyeHeight(), p.z);
+    const off = this.controller.previewOffset();
+    this.avatar.root.position.set(
+      p.x + (off ? off.x : 0),
+      p.y - this.controller.eyeHeight(),
+      p.z + (off ? off.z : 0)
+    );
     const f = this.controller.forward;
     if (f.x * f.x + f.z * f.z > 1e-6) this.avatar.root.rotation.y = Math.atan2(f.x, f.z);
 
@@ -360,7 +370,56 @@ export class Actor {
     this.nameTagTex = tex;
   }
 
+  // ------------------------------------------------------------------
+  // Task 6 — skin packs (assets are data; see AssetRegistry)
+  // ------------------------------------------------------------------
+
+  /**
+   * Wear a skin pack: each listed part hides the slot's procedural cat
+   * part and gets the replacement parented to that slot's SEGMENT node,
+   * fitted to the original part's bounding box. Slots the pack doesn't
+   * cover keep the base cat; task 7's detach() still tears the segments
+   * (the replacement lives inside the segment). Async glTF parts restore
+   * the original part on load failure.
+   */
+  applySkinPack(skinId: string | undefined, registry: AssetRegistry): void {
+    this.clearSkinPack();
+    if (!skinId || skinId === 'none') return;
+    const pack = registry.getPack(skinId);
+    if (!pack) {
+      console.warn(`[Actor] unknown skin pack '${skinId}' — keeping base cat`);
+      return;
+    }
+    this.skinPackId = skinId;
+    for (const [slot, def] of Object.entries(pack.parts)) {
+      const s = slot as SegmentName;
+      const segment = this.body.segments.get(s);
+      if (!segment) continue;
+      this.avatar.hideSlotParts(s);
+      const target = this.avatar.computeSlotTarget(s, segment);
+      registry
+        .loadPart(pack, s, def, target)
+        .then((node) => {
+          node.parent = segment;
+          this.skinNodes.push(node);
+        })
+        .catch((err) => {
+          console.warn(`[Actor] skin part ${slot} failed to load — keeping base part`, err);
+          this.avatar.showSlotParts(s);
+        });
+    }
+  }
+
+  /** Remove the current skin: dispose replacement nodes, restore originals. */
+  clearSkinPack(): void {
+    for (const n of this.skinNodes) n.dispose(true);
+    this.skinNodes = [];
+    this.avatar.showAllParts();
+    this.skinPackId = undefined;
+  }
+
   dispose(): void {
+    this.clearSkinPack();
     this.nameTagTex?.dispose();
     this.nameTagMesh?.dispose();
     this.body.dispose();

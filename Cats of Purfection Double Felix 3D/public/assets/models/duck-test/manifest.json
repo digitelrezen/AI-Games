@@ -1,0 +1,18 @@
+{
+  "id": "duck-test",
+  "displayName": "Duck Test (glTF loader)",
+  "version": 1,
+  "type": "skinpack",
+  "source": {
+    "name": "Khronos Group glTF Sample Assets (Duck)",
+    "license": "CC0",
+    "url": "https://github.com/KhronosGroup/glTF-Sample-Assets"
+  },
+  "parts": {
+    "head": {
+      "kind": "gltf",
+      "file": "head.glb",
+      "scale": 0.9
+    }
+  }
+}

@@ -1,0 +1,58 @@
+{
+  "id": "shadow-cat",
+  "displayName": "Shadow Cat",
+  "version": 1,
+  "type": "skinpack",
+  "source": {
+    "name": "Cats of Purfection (in-house starter)",
+    "license": "user-original",
+    "url": ""
+  },
+  "parts": {
+    "head": {
+      "kind": "procedural",
+      "shape": "box",
+      "size": [0.42, 0.4, 0.4],
+      "color": "#1c1f2e",
+      "emissive": "#2b2f4a"
+    },
+    "torso": {
+      "kind": "procedural",
+      "shape": "box",
+      "size": [0.5, 0.45, 0.9],
+      "color": "#232741",
+      "emissive": "#141628"
+    },
+    "legFL": {
+      "kind": "procedural",
+      "shape": "box",
+      "size": [0.12, 0.3, 0.12],
+      "color": "#1c1f2e"
+    },
+    "legFR": {
+      "kind": "procedural",
+      "shape": "box",
+      "size": [0.12, 0.3, 0.12],
+      "color": "#1c1f2e"
+    },
+    "legBL": {
+      "kind": "procedural",
+      "shape": "box",
+      "size": [0.12, 0.3, 0.12],
+      "color": "#1c1f2e"
+    },
+    "legBR": {
+      "kind": "procedural",
+      "shape": "box",
+      "size": [0.12, 0.3, 0.12],
+      "color": "#1c1f2e"
+    },
+    "tail": {
+      "kind": "procedural",
+      "shape": "capsule",
+      "size": [0.14, 0.45],
+      "color": "#232741",
+      "emissive": "#141628"
+    }
+  }
+}

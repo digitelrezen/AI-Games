@@ -6,11 +6,13 @@ import { WEAPON_ROLES, type Loadout, type WeaponRole } from '../weapons/WeaponTy
 export interface CreationCallbacks {
   /** A class card was clicked — the game re-tints the avatar preview. */
   onClassSelected?: (classId: ClassId) => void;
+  /** A skin was cycled — the game makes the avatar preview wear it live. */
+  onSkinSelected?: (skinId: string | undefined) => void;
   /**
-   * Name + class + loadout confirmed — the game creates the profile and
-   * starts the run (task 5: the loadout is what the run boots with).
+   * Name + class + loadout + skin confirmed — the game creates the profile
+   * and starts the run (task 5: loadout; task 6: skin pack id or undefined).
    */
-  onLaunch: (name: string, classId: ClassId, loadout: Loadout) => void;
+  onLaunch: (name: string, classId: ClassId, loadout: Loadout, skin?: string) => void;
 }
 
 /**
@@ -40,13 +42,27 @@ export class CreationScreen {
   private loadout: Loadout;
   /** loadout label per role button */
   private loadoutLabels = new Map<WeaponRole, TextBlock>();
+  /** The skin pack being picked (task 6) — cycles the registry's pack list. */
+  private skinId = 'none';
+  private skinOptions: { id: string; label: string }[];
+  private skinBtn: Container;
+  private skinLabel: TextBlock;
   private callbacks: CreationCallbacks;
   private canvas: HTMLCanvasElement;
 
-  constructor(scene: Scene, canvas: HTMLCanvasElement, callbacks: CreationCallbacks, initialLoadout?: Loadout) {
+  constructor(
+    scene: Scene,
+    canvas: HTMLCanvasElement,
+    callbacks: CreationCallbacks,
+    initialLoadout?: Loadout,
+    initialSkin?: string,
+    skinOptions?: { id: string; label: string }[]
+  ) {
     this.canvas = canvas;
     this.callbacks = callbacks;
     this.loadout = initialLoadout ? { ...initialLoadout } : defaultLoadout(this.selected);
+    this.skinId = initialSkin && initialSkin !== 'none' ? initialSkin : 'none';
+    this.skinOptions = skinOptions && skinOptions.length > 0 ? skinOptions : [{ id: 'none', label: 'SKIN · None (base cat)' }];
     this.texture = AdvancedDynamicTexture.CreateFullscreenUI('creationScreen', undefined, scene);
 
     // dim the arena behind the screen; swallows all pointer input
@@ -59,7 +75,7 @@ export class CreationScreen {
 
     this.panel = new Container('creationPanel');
     this.panel.widthInPixels = 588;
-    this.panel.heightInPixels = 619;
+    this.panel.heightInPixels = 643;
     this.panel.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
     this.panel.verticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
     this.panel.background = '#0a0d15f5';
@@ -204,15 +220,45 @@ export class CreationScreen {
     }
     this.refreshLoadoutLabels();
 
+    // --- skin row (task 6): one button cycling the asset registry's packs
+    //     (decision 15 — packs are data; the picker reads the generated
+    //     index, so a new pack appears here with zero code). ---
+    const skinLabelRow = new TextBlock('creationSkinLabel', 'SKIN  (click to change)');
+    skinLabelRow.fontSize = 13;
+    skinLabelRow.color = '#64748b';
+    skinLabelRow.isPointerBlocker = false;
+    place(skinLabelRow, 24, 496, 540, 14);
+    this.panel.addControl(skinLabelRow);
+
+    this.skinBtn = new Container('skinBtn');
+    this.skinBtn.background = '#111827';
+    this.skinBtn.isPointerBlocker = true;
+    if (this.skinBtn.name) this.exemptFocus.add(this.skinBtn.name);
+    this.skinBtn.onPointerClickObservable.add(() => this.cycleSkin());
+    place(this.skinBtn, 24, 512, 540, 30);
+    this.panel.addControl(this.skinBtn);
+
+    this.skinLabel = new TextBlock('skinLbl', '');
+    this.skinLabel.fontSize = 13;
+    this.skinLabel.color = '#e2e8f0';
+    this.skinLabel.isPointerBlocker = false;
+    place(this.skinLabel, 0, 0, 540, 30);
+    hcenter(this.skinLabel);
+    this.skinBtn.addControl(this.skinLabel);
+    this.refreshSkinLabel();
+    // if a remembered skin id is not in the current index, fall back
+    if (!this.skinOptions.some((o) => o.id === this.skinId)) this.skinId = 'none';
+    this.refreshSkinLabel();
+
     // --- start button ---
     this.startBg = new Container('creationStart');
     this.startBg.background = '#1f2937';
     this.startBg.isPointerBlocker = true;
     if (this.startBg.name) this.exemptFocus.add(this.startBg.name);
     this.startBg.onPointerClickObservable.add(() => {
-      if (this.nameInput.text.trim()) this.callbacks.onLaunch(this.nameInput.text.trim(), this.selected, { ...this.loadout });
+      if (this.nameInput.text.trim()) this.callbacks.onLaunch(this.nameInput.text.trim(), this.selected, { ...this.loadout }, this.skinId === 'none' ? undefined : this.skinId);
     });
-    place(this.startBg, 194, 540, 200, 50);
+    place(this.startBg, 194, 564, 200, 50);
     this.panel.addControl(this.startBg);
 
     this.startLabel = new TextBlock('creationStartLabel', 'START MISSION');
@@ -230,6 +276,7 @@ export class CreationScreen {
   open(): void {
     this.nameInput.text = '';
     this.refreshStartState();
+    this.refreshSkinLabel();
     this.nameInput.focus();
     // v8: a pointer-up anywhere on the ADT clears GUI focus. Re-grab it on
     // canvas pointer-up UNLESS the click intentionally landed on a class
@@ -312,6 +359,22 @@ export class CreationScreen {
     const wname = (id: string) => WEAPONS[id]?.displayName ?? id;
     const kit = this.loadout;
     this.descKit.text = `Abilities: ${preset.abilities.join(', ')}   ·   Loadout: ${wname(kit.primary)} / ${wname(kit.special)} / ${wname(kit.heavy)}`;
+  }
+
+  /** Cycle the skin button to the next pack (wraps back to None). */
+  private cycleSkin(): void {
+    const n = this.skinOptions.length;
+    if (n < 2) return;
+    const idx = this.skinOptions.findIndex((o) => o.id === this.skinId);
+    this.skinId = this.skinOptions[(idx + 1) % n].id;
+    this.refreshSkinLabel();
+    this.callbacks.onSkinSelected?.(this.skinId === 'none' ? undefined : this.skinId);
+  }
+
+  private refreshSkinLabel(): void {
+    const o = this.skinOptions.find((o) => o.id === this.skinId);
+    this.skinLabel.text = o ? o.label : 'SKIN · None (base cat)';
+    if (!o) this.skinId = 'none';
   }
 
   /** Refresh the role buttons: "PRIMARY · Pistol" (role in small caps). */

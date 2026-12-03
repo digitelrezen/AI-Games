@@ -1,6 +1,7 @@
 import { Color3, Color4, Engine, Scene, Vector3 } from '@babylonjs/core';
 import { DebugOverlay } from '../admin/DebugOverlay';
 import { DevConsole } from '../admin/DevConsole';
+import { AssetRegistry } from '../assets/AssetRegistry';
 import { LanHooks } from '../admin/LanHooks';
 import { GameConfig } from './GameConfig';
 import { EventBus, GameEvents } from '../events/EventBus';
@@ -44,6 +45,8 @@ export class Game {
   private hud!: HUD;
   private debug!: DebugOverlay;
   private devConsole!: DevConsole;
+  /** Asset registry (task 6) — skin packs are data in public/assets. */
+  private assets!: AssetRegistry;
   private gore!: GoreSystem;
   /** Combat glue (task 5 wiring): weapon:hit → entity → damage → death. */
   private registry!: EntityRegistry;
@@ -127,6 +130,10 @@ export class Game {
   }
 
   private buildWorld(): void {
+    // assets (task 6): packs are data (public/assets/**/manifest.json),
+    // indexed at build time — the registry just serves them at runtime
+    this.assets = new AssetRegistry(this.scene);
+
     // map
     this.map = new TestArena(this.scene);
     this.map.build();
@@ -184,27 +191,39 @@ export class Game {
     if (existing) {
       this.beginRun(existing);
     } else {
-      this.showCreation();
+      this.showCreation(null);
     }
   }
 
   /** Show the creation screen; player input gated until launch. */
-  private showCreation(): void {
+  private showCreation(existing?: PlayerProfile | null): void {
     this.player.controller.inputEnabled = false;
+    this.player.controller.preview = true; // orbit the avatar so the pick is visible
     if (document.pointerLockElement) document.exitPointerLock();
     // canvas focus routes keyboard to the GUI's focused control (v8)
     this.canvas.focus();
-    this.creation = new CreationScreen(this.scene, this.canvas, {
-      onClassSelected: (classId) => {
-        const preset = GameConfig.classes[classId];
-        this.player.avatar.setTint(preset.color, preset.darkColor, preset.emissive);
+    this.creation = new CreationScreen(
+      this.scene,
+      this.canvas,
+      {
+        onClassSelected: (classId) => {
+          const preset = GameConfig.classes[classId];
+          this.player.avatar.setTint(preset.color, preset.darkColor, preset.emissive);
+        },
+        // the preview avatar wears the picked skin live (see it before you commit)
+        onSkinSelected: (skinId) => {
+          this.player.applySkinPack(skinId, this.assets);
+        },
+        onLaunch: (name, classId, loadout, skin) => {
+          this.creation?.dispose();
+          this.creation = null;
+          this.beginRun(ProfileStore.newProfile(name, classId, loadout, skin));
+        }
       },
-      onLaunch: (name, classId, loadout) => {
-        this.creation?.dispose();
-        this.creation = null;
-        this.beginRun(ProfileStore.newProfile(name, classId, loadout));
-      }
-    });
+      existing?.loadout,
+      existing?.skin,
+      this.assets.pickerList()
+    );
     this.creation.open();
   }
 
@@ -215,6 +234,8 @@ export class Game {
     this.loadLoadout(profile); // task 5: build the three role weapons
     ProfileStore.save(profile);
     this.player.applyProfile(profile); // also emits PlayerProfileLoaded (task 4)
+    this.player.applySkinPack(profile.skin, this.assets); // task 6: wear the profile's skin
+    this.player.controller.preview = false; // leave the creation-screen orbit
     this.player.controller.inputEnabled = true;
     this.squad.fill(); // co-op crew: auto-fill empty slots with bots (task 4)
     this.eventBus.emit(GameEvents.GameStarted);
@@ -342,6 +363,21 @@ export class Game {
     });
     this.devConsole.registerCommand('lan', () => `LAN: ${this.lan.status} (max ${this.lan.maxPlayers} players, relay in step 4)`);
     this.devConsole.registerCommand('gore', () => `gore system: ${this.gore.isEnabled ? 'enabled' : 'disabled'} (scaffold — effects land in step 2/3)`);
+    // assets (task 6): list packs + their credits, or wear one
+    this.devConsole.registerCommand('assets', () => {
+      if (this.assets.packCount === 0) return 'no asset packs (public/assets/models/<id>/manifest.json)';
+      const lines = [`${this.assets.packCount} skin pack(s) — 'skin <id>' to wear, 'skin none' to clear`];
+      for (const p of this.assets.packs) lines.push(`  ${p.id} — ${this.assets.creditsLine(p)}`);
+      for (const w of this.assets.warnings) lines.push(`  WARN: ${w}`);
+      return lines.join('\n');
+    });
+    this.devConsole.registerCommand('skin', (args) => {
+      const id = args[0] ?? 'none';
+      this.player.clearSkinPack();
+      if (id !== 'none') this.player.applySkinPack(id, this.assets);
+      const p = id === 'none' ? null : this.assets.getPack(id);
+      return p ? `wearing ${p.id} (${this.assets.creditsLine(p)})` : `skin cleared (id '${id}' ${p === null && id !== 'none' ? 'is not a known pack' : ''})`;
+    });
   }
 
   private onMouseDown = (e: MouseEvent): void => {
@@ -392,6 +428,7 @@ export class Game {
     this.creation?.dispose();
     this.player.dispose();
     this.weapons.dispose();
+    this.assets.dispose(); // cached glTF containers
     this.hud.dispose();
     this.squad.dispose(); // bots only — the player belongs to the Game
     this.debug.dispose();
