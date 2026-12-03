@@ -15,6 +15,12 @@ import { Squad } from '../entities/actors/Squad';
 import { TestDummy } from '../entities/enemies/TestDummy';
 import { EnemyBase } from '../entities/enemies/EnemyBase';
 import { EnemyBuilder } from '../entities/enemies/EnemyBuilder';
+import { EnemyInstance } from '../entities/enemies/EnemyInstance';
+import { EnemySpawner } from '../systems/EnemySpawner';
+import { LevelSystem } from '../systems/LevelSystem';
+import { Inventory } from '../systems/Inventory';
+import { LootDrop } from '../loot/LootDrop';
+import { generateItem, rollGruntLoot, rollRarity, type ItemData } from '../loot/LootTable';
 import { EnemyBuilderScreen } from '../ui/EnemyBuilderScreen';
 import { PathGrid, type IPathfinder } from '../pathfinding/PathGrid';
 import type { EnemyDefinition, EnemySpawnEntry } from '../data/EnemyTypes';
@@ -85,6 +91,19 @@ export class Game {
   /** Combat glue (task 5 wiring): weapon:hit → entity → damage → death. */
   private registry!: EntityRegistry;
   private stats!: StatsSystem;
+  /** PvE wave loop (task 11): the game spawns the enemies — endless. */
+  private spawner!: EnemySpawner;
+  /** Leveling (task 11): XP/level/skill points — profile-persisted. */
+  private leveling!: LevelSystem;
+  /** Player inventory (task 11 wiring): loot items, auto-applied mods. */
+  private inventory!: Inventory;
+  /** Visible loot pickups this run (orbs that bob until collected). */
+  private lootDrops: LootDrop[] = [];
+  /** Player kill streak (the profile's longestStreak updates live). */
+  private killStreak = 0;
+  /** Profile changed since the last throttled save (1.5 s). */
+  private profileDirty = false;
+  private profileSaveTimer = 0;
   private damagePipeline!: DamagePipeline;
   private consoleOpen = false;
   private profile: PlayerProfile | null = null;
@@ -120,7 +139,8 @@ export class Game {
 
     // combat glue (task 5): the damage pipeline was defined but never
     // constructed — weapon hits never reached enemies. Now: hit mesh →
-    // registry → takeDamage; death → stats + gore + loot hook (task 11).
+    // registry → takeDamage; death → stats + gore + the task-11
+    // kill hook (XP by tier, loot drop, profile history).
     this.registry = new EntityRegistry();
     this.stats = new StatsSystem();
     this.damagePipeline = new DamagePipeline(
@@ -128,11 +148,7 @@ export class Game {
       this.registry,
       this.stats,
       {
-        onEntityDied: (entity, point) => {
-          // loot drop arrives with task 11 — placeholder keeps the hook hot
-          void entity;
-          void point;
-        }
+        onEntityDied: (entity, point) => this.onEnemyKilled(entity, point)
       },
       this.gore
     );
@@ -143,6 +159,32 @@ export class Game {
         const idx = this.enemies.indexOf(p.entity);
         if (idx >= 0) this.enemies.splice(idx, 1);
         this.registry.unregister(p.entity);
+      }
+    });
+    // loot pickup (task 11): orb collected → inventory (auto-applied
+    // mods, re-ordered with the level mods) + run stats + a little XP +
+    // the profile's lifetime counter.
+    this.eventBus.on(GameEvents.LootPicked, (e) => {
+      const p = e as { item: ItemData };
+      this.inventory.add(p.item);
+      this.refreshPlayerMods();
+      this.stats.pickups += 1;
+      this.leveling.addXp(GameConfig.leveling.xp.loot);
+      if (this.profile) {
+        this.profile.history.lootCollected += 1;
+        this.profileDirty = true;
+      }
+    });
+    // player downed/died (task 11): lifetime history + streak reset.
+    // Bots die too — only the player's own deaths count here.
+    this.eventBus.on(GameEvents.ActorDied, (e) => {
+      const p = e as { actor: Actor; downed: boolean };
+      if (p.actor !== this.player) return;
+      this.stats.livesLost += 1;
+      this.killStreak = 0;
+      if (this.profile) {
+        this.profile.history.deaths += 1;
+        this.profileDirty = true;
       }
     });
 
@@ -281,6 +323,36 @@ export class Game {
       readouts: () => this.actionRegistry.readoutMap(),
       help: () => this.actionRegistry.help()
     };
+
+    // leveling (task 11): XP/level/skill points on the profile (the
+    // persistence unit). The run binds the profile in beginRun; level-up
+    // rewards rebuild the player's stat layer (Game owns the order).
+    this.leveling = new LevelSystem(this.player.stats, this.eventBus);
+    this.leveling.onLevelUp = () => this.refreshPlayerMods();
+    // inventory (task 11 wiring): items persist in their own localStorage
+    // key and stack modifiers on the SAME PlayerStats layer as leveling
+    // (level mods first, item mods on top — refreshPlayerMods).
+    this.inventory = new Inventory(this.player.stats);
+    // pve wave spawner (task 11): endless waves composed from the
+    // builder's definitions (tier unlocks + wave scaling in GameConfig).
+    // Built after the HUD — the wave events feed its banner/rows.
+    // beginRun starts the sequence (GameConfig.waves.autoStart).
+    this.spawner = new EnemySpawner(this.enemyBuilder, {
+      playerPos: () => this.player.controller.position,
+      arenaHalf: GameConfig.arena.size / 2,
+      onWaveStarted: (wave, total) => {
+        this.eventBus.emit(GameEvents.WaveStarted, { wave, total });
+      },
+      onWaveComplete: (wave) => {
+        const bonus = GameConfig.leveling.xp.waveBonus * wave;
+        this.leveling.addXp(bonus);
+        if (this.profile) {
+          this.profile.history.bestRun = Math.max(this.profile.history.bestRun, wave);
+          this.profileDirty = true;
+        }
+        this.eventBus.emit(GameEvents.WaveComplete, { wave, bonusXp: bonus });
+      }
+    });
 
     // firing input (left mouse while pointer-locked)
     this.canvas.addEventListener('mousedown', this.onMouseDown);
@@ -514,9 +586,22 @@ export class Game {
     this.profile = profile;
     profile.history.runs += 1;
     this.loadLoadout(profile); // task 5: build the three role weapons
-    ProfileStore.save(profile);
     this.player.applyProfile(profile); // also emits PlayerProfileLoaded (task 4)
     this.player.applySkinPack(profile.skin, this.assets); // task 6: wear the profile's skin
+    // leveling (task 11): the run starts from the profile's PERSISTED
+    // level — applyProfile just reset the stat layer to the class preset,
+    // so the level bonuses and item mods come back on top.
+    this.leveling.bind(profile);
+    this.refreshPlayerMods();
+    // wave loop (task 11): a fresh run is a fresh sequence (no leftover
+    // state from the previous one); auto-start per config.
+    this.spawner.reset();
+    this.stats.reset();
+    this.killStreak = 0;
+    if (GameConfig.waves.autoStart) this.spawner.start();
+    this.profileDirty = false;
+    this.profileSaveTimer = 0;
+    ProfileStore.save(profile);
     this.player.controller.preview = false; // leave the creation-screen orbit
     this.player.controller.inputEnabled = true;
     this.squad.fill(); // co-op crew: auto-fill empty slots with bots (task 4)
@@ -568,6 +653,52 @@ export class Game {
       arenaCenter: new Vector3(0, 0, 0),
       arenaSize: GameConfig.arena.size
     };
+  }
+
+  /**
+   * An enemy died (the DamagePipeline hook, task 11): XP by tier, a loot
+   * roll, and the profile's lifetime history.
+   *
+   * Credit goes to the KILLER — the player's own kills pay XP and drop
+   * loot; a squad bot's kill is a team win but has nowhere to persist
+   * (solo = one profile), so no XP/loot on those. Test dummies are pure
+   * targets and drop nothing either.
+   */
+  private onEnemyKilled(entity: EnemyBase, point: Vector3): void {
+    if (!(entity instanceof EnemyInstance)) return;
+    if (entity.lastAttacker !== this.player) return;
+    const tier = entity.def.tier;
+    this.leveling.addXp(GameConfig.leveling.xp.kill[tier]);
+    if (!this.profile) return;
+    this.profile.history.kills += 1;
+    this.killStreak += 1;
+    this.profile.history.longestStreak = Math.max(this.profile.history.longestStreak, this.killStreak);
+    // "best single-run score" = the deepest wave reached (endless game,
+    // goal 23 — the wave number IS the score).
+    this.profile.history.bestRun = Math.max(this.profile.history.bestRun, this.spawner.wave);
+    // Loot: miss chance by tier — bosses ALWAYS drop (the map climax pays),
+    // trash mostly doesn't.
+    const miss = tier === 'boss' ? 0 : tier === 'miniboss' ? 0.1 : tier === 'champion' ? 0.3 : 0.5;
+    const item = rollGruntLoot(miss);
+    if (item) {
+      this.lootDrops.push(new LootDrop(this.scene, point, item, GameConfig.loot.pickupRadius, this.eventBus));
+    }
+    this.profileDirty = true;
+  }
+
+  /**
+   * Rebuild the player's stat layer (task 11): clear, then level bonuses,
+   * then inventory item mods on top, then re-derive maxHp from the layer
+   * (a level up while fighting raises the bar immediately; items can push
+   * it further). Called on run start (after the class-preset reset in
+   * applyProfile), on every level up, and on every inventory change.
+   */
+  private refreshPlayerMods(): void {
+    this.player.stats.clearModifiers();
+    this.leveling.applyLevelMods(this.player.stats);
+    this.inventory.applyModsOnly();
+    this.player.maxHp = this.player.stats.stat('maxHp');
+    if (this.player.hp > this.player.maxHp) this.player.hp = this.player.maxHp;
   }
 
   // ------------------------------------------------------------------ testing
@@ -838,6 +969,36 @@ export class Game {
       }
     });
     reg.registerCommand('Enemies', {
+      name: 'wave',
+      usage: 'wave [n]',
+      desc: 'wave state — "wave 4" jumps straight to wave 4',
+      run: (args) => {
+        if (args.length > 0) {
+          const n = Math.max(1, Math.min(99, parseInt(args[0], 10) || 1));
+          this.spawner.jumpTo(n);
+          return `jumping to wave ${n} (1.5s)`;
+        }
+        return this.spawner.summary();
+      }
+    });
+    reg.registerCommand('Enemies', {
+      name: 'wavestart',
+      desc: 'skip the intermission — start the next wave now',
+      run: () => {
+        this.spawner.skipIntermission();
+        return this.spawner.summary();
+      }
+    });
+    reg.registerCommand('Enemies', {
+      name: 'loot',
+      desc: 'drop a random item at your feet (loot test)',
+      run: () => {
+        const item = generateItem(rollRarity());
+        this.lootDrops.push(new LootDrop(this.scene, this.player.controller.position, item, GameConfig.loot.pickupRadius, this.eventBus));
+        return `dropped ${item.name} — walk over it to collect`;
+      }
+    });
+    reg.registerCommand('Enemies', {
       name: 'killbot',
       desc: 'drop a squad bot (titan revives it)',
       run: () => {
@@ -930,6 +1091,10 @@ export class Game {
       name: 'enemies',
       get: () => `${this.enemyBuilder.alive.length} alive · ${this.enemyBuilder.store.definitions.size} defs · grid ${this.pathfinder.dimensions}`
     });
+    // wave state readout (task 11)
+    reg.registerReadout('Enemies', { name: 'wave', get: () => this.spawner.summary() });
+    // leveling readout (task 11)
+    reg.registerReadout('Player', { name: 'level', get: () => this.leveling.summary() });
 
     // ── System ─────────────────────────────────────────────────────────
     reg.registerReadout('System', { name: 'fps', get: () => `${this.engine.getFps().toFixed(0)}` });
@@ -1030,6 +1195,47 @@ export class Game {
     // enemies (task 10): dummies are static no-ops; built enemies run their
     // brains (wander/chase/attack over the pathfinder)
     for (const e of this.enemies) e.update(dt);
+    // PvE wave loop (task 11): the spawner ticks ONLY while no PvP mode is
+    // running (a TDM match must not be fed by the wave spawner). The row
+    // mirrors the live state; the moment banners ride the bus events.
+    if (!this.modeManager.active) {
+      this.spawner.update(dt);
+      this.hud.setWaveRow(
+        this.spawner.state === 'idle'
+          ? null
+          : this.spawner.state === 'intermission'
+            ? `WAVE ${this.spawner.wave} IN ${Math.max(1, Math.ceil(this.spawner.countdown))}s`
+            : `WAVE ${this.spawner.wave} — ${this.spawner.remaining} LEFT`
+      );
+    } else {
+      this.hud.setWaveRow(null);
+    }
+    this.hud.setLevelRow(
+      this.leveling.level,
+      this.leveling.xp,
+      this.leveling.xpNeeded(this.leveling.level),
+      this.leveling.skillPoints,
+      this.profile !== null
+    );
+    // visible loot pickups: bob/spin, collect on proximity — collection
+    // emits loot:picked (the constructor subscription banks item + XP +
+    // history), so this only drives the animation + list cleanup
+    if (this.lootDrops.length > 0) {
+      const ppos = this.player.controller.position;
+      for (const d of this.lootDrops) d.update(dt, ppos);
+      this.lootDrops = this.lootDrops.filter((d) => !d.isCollected);
+    }
+    // profile persistence (task 11): level/xp/skill points/history update
+    // LIVE (that's how the run "rolls up" — there is no run-over screen in
+    // the endless game); the localStorage write itself is throttled.
+    if (this.profileDirty) {
+      this.profileSaveTimer += dt;
+      if (this.profileSaveTimer >= 1.5) {
+        this.profileSaveTimer = 0;
+        if (this.profile) ProfileStore.save(this.profile);
+        this.profileDirty = false;
+      }
+    }
     if (this.inventoryScreen) this.inventoryScreen.update(dt); // hint label sync
     this.hud.setTeamScore(this.modeManager.active && this.modeManager.mode ? this.modeManager.mode.score() : null);
     this.weapons.update(dt);
@@ -1056,6 +1262,9 @@ export class Game {
     this.pvpTeam.dispose(); // bots only — the player belongs to the Game
     this.debug.dispose();
     this.builderScreen?.dispose();
+    this.spawner.dispose();
+    for (const d of this.lootDrops) d.dispose();
+    this.lootDrops = [];
     this.enemyBuilder.dispose();
     this.devConsole.dispose();
     this.eventBus.clear();

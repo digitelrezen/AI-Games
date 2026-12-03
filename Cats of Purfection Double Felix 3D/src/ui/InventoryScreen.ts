@@ -98,6 +98,8 @@ export class InventoryScreen {
   private powerLabel!: TextBlock;
   private powerValue!: TextBlock;
   private version!: TextBlock;
+  /** Leveling/loot line under the power box (task 11). */
+  private itemsText!: TextBlock;
 
   private leftPanel!: Container;
   private rightPanel!: Container;
@@ -255,6 +257,18 @@ export class InventoryScreen {
     this.pin(this.powerValue, 26, 24, 200, 34);
     pb.inner.addControl(this.powerValue);
 
+    // leveling/loot line under the power box (task 11): LVL / SKILLS /
+    // ITEMS — items are read from the inventory's own localStorage key
+    // (the screen never held an Inventory reference; the key is shared)
+    this.itemsText = new TextBlock('invItems', '');
+    this.itemsText.fontSize = 12;
+    this.itemsText.color = '#c4b5fd';
+    this.itemsText.isPointerBlocker = false;
+    this.itemsText.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+    this.itemsText.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
+    this.pin(this.itemsText, 1216, 78, 200, 16);
+    this.root.addControl(this.itemsText);
+
     // version tag under the power box
     this.version = new TextBlock('invVersion', 'COP · v9.7.0.7 · preview');
     this.version.fontSize = 11;
@@ -262,7 +276,7 @@ export class InventoryScreen {
     this.version.isPointerBlocker = false;
     this.version.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
     this.version.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
-    this.pin(this.version, 1216, 78, 200, 16);
+    this.pin(this.version, 1216, 96, 200, 16);
     this.root.addControl(this.version);
   }
 
@@ -722,6 +736,20 @@ export class InventoryScreen {
       if (w) total += weaponPower(w);
     }
     this.powerValue.text = String(total);
+
+    // leveling/loot line (task 11): the profile owns level + banked skill
+    // points; the item count comes from the inventory's shared key
+    let itemCount = 0;
+    try {
+      const raw = localStorage.getItem('cop.inventory.v1');
+      if (raw) {
+        const items = JSON.parse(raw) as unknown[];
+        if (Array.isArray(items)) itemCount = items.length;
+      }
+    } catch {
+      itemCount = 0;
+    }
+    this.itemsText.text = `LVL ${this.profile.level} · ${this.profile.skillPoints} SKILLS · ${itemCount} ITEMS (auto-applied)`;
 
     for (const role of WEAPON_ROLES) {
       const rack = this.profile.loadout[role];

@@ -75,5 +75,12 @@ export const GameEvents = {
   // --- pvp modes (task 8: modes are separate rules modules) ---
   ModeStarted: 'mode:started',
   ScoreUpdated: 'score:updated',
-  ModeEnded: 'mode:ended'
+  ModeEnded: 'mode:ended',
+  // --- pve wave loop + leveling (task 11) ---
+  /** A wave begins (payload { wave, total }) */
+  WaveStarted: 'wave:started',
+  /** Every enemy of a wave is dead (payload { wave, bonusXp }) */
+  WaveComplete: 'wave:complete',
+  /** The player leveled up (payload { level, skillPoints }) */
+  LevelUp: 'level:up'
 } as const;

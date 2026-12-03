@@ -32,6 +32,9 @@ export interface PlayerProfile {
   /** leveling lands in task 8 — the character keeps evolving with it */
   level: number;
   xp: number;
+  /** Unspent skill points (task 11 banks them; the skill tree — task 15 —
+   *  spends them). Old profiles gain 0 via the load() migration. */
+  skillPoints: number;
   createdAt: number;
   lastPlayedAt: number;
   /** lifetime aggregates (per-run StatsSystem rolls up here, task 8) */
@@ -67,6 +70,8 @@ export class ProfileStore {
       // Migration (task 5): pre-loadout profiles gain the class default.
       // Migration (2026-12-03 rack rework): pre-rack loadouts (plain weapon
       // ids per role) gain a 4-slot stash; one migrator handles both.
+      // Migration (task 11): pre-leveling profiles gain 0 skill points.
+      p.skillPoints = p.skillPoints ?? 0;
       p.loadout = normalizeLoadout(p.loadout, p.classId);
       return p;
     } catch {
@@ -101,6 +106,7 @@ export class ProfileStore {
       classId,
       level: 1,
       xp: 0,
+      skillPoints: 0,
       createdAt: Date.now(),
       lastPlayedAt: Date.now(),
       skin,

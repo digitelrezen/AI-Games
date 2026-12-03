@@ -35,9 +35,16 @@ export class Inventory {
     this.persist();
   }
 
-  /** Re-apply every item's modifiers onto the player stats layer. */
+  /** Re-apply every item's modifiers onto the player stats layer
+   *  (clears the layer first). */
   applyAll(): void {
     this.stats.clearModifiers();
+    this.applyModsOnly();
+  }
+
+  /** Add item modifiers WITHOUT clearing the layer (task 11: the Game
+   *  owns the order — level mods first, item mods on top). */
+  applyModsOnly(): void {
     for (const item of this.items) {
       for (const [stat, value] of Object.entries(item.mods)) {
         this.stats.addModifier(stat, value);

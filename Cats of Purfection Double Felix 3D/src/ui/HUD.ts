@@ -38,6 +38,13 @@ export class HUD {
   private hpText: TextBlock;
   private weaponText: TextBlock;
   private teamScore: TextBlock;
+  /** PvE wave state row (task 11) — top center, same geometry as the PvP
+   *  scoreboard (they never show together: waves = PvE, score = PvP). */
+  private waveRow: TextBlock;
+  /** Level/XP/skill-points row (task 11) — under the HP row, top-left. */
+  private levelRow: TextBlock;
+  /** Seconds left on an auto-hiding banner (wave/level moments). */
+  private bannerTimer = 0;
   private getWeaponName: () => string;
 
   // map panel (top-left)
@@ -107,6 +114,12 @@ export class HUD {
     this.teamScore.fontSize = this.sx(24);
     this.teamScore.heightInPixels = this.sx(28);
     this.teamScore.topInPixels = this.sx(8);
+    this.waveRow.fontSize = this.sx(24);
+    this.waveRow.heightInPixels = this.sx(28);
+    this.waveRow.topInPixels = this.sx(8);
+    this.levelRow.fontSize = this.sx(14);
+    this.levelRow.leftInPixels = this.sx(10);
+    this.levelRow.topInPixels = this.sx(62);
     this.weaponText.fontSize = this.sx(20);
     this.weaponText.widthInPixels = this.sx(320);
     this.weaponText.heightInPixels = this.sx(28);
@@ -138,6 +151,9 @@ export class HUD {
     // ---- top-left rows -------------------------------------------------
     this.squadText = this.row('squad', 10, 8, 22, '#ffd166');
     this.hpText = this.row('hp', 10, 36, 18, '#9ef0ff');
+    // leveling row (task 11): LVL / XP / skill points — the map panel moved
+    // down 64 -> 82 to make room (third top-left row)
+    this.levelRow = this.row('level', 10, 62, 14, '#c4b5fd');
 
     // ---- mini-map + radar panel (top-left, under the rows) --------------
     // v8: Container has `background`; the border is `color` + `thickness`.
@@ -260,6 +276,21 @@ export class HUD {
       else if (p.winner === 'draw') this.showBanner(p.mode.toUpperCase(), 'draw');
       else this.showBanner(`${(p.winner ?? '?').toUpperCase()} WINS`, p.mode);
     });
+    // --- PvE waves + leveling (task 11): momentary, auto-hiding banners.
+    // (The player down overlay owns the same blocks — the hide is guarded
+    // in update() so a down that lands mid-banner survives.)
+    eventBus.on(GameEvents.WaveStarted, (payload) => {
+      const p = payload as { wave: number; total: number };
+      this.showBanner(`WAVE ${p.wave}`, `${p.total} INCOMING`, 3.5);
+    });
+    eventBus.on(GameEvents.WaveComplete, (payload) => {
+      const p = payload as { wave: number; bonusXp: number };
+      this.showBanner(`WAVE ${p.wave} CLEAR`, `+${p.bonusXp} XP · next wave incoming`, 3.5);
+    });
+    eventBus.on(GameEvents.LevelUp, (payload) => {
+      const p = payload as { level: number; skillPoints: number };
+      this.showBanner(`LEVEL ${p.level}`, `${p.skillPoints} skill point${p.skillPoints === 1 ? '' : 's'} banked · your stats are up`, 3.5);
+    });
 
     // Team scoreboard (task 8) — top center, visible while a PvP mode runs.
     // v8 quirk (verified 2026-12-03): CENTER alignment re-anchors the pixel
@@ -284,6 +315,24 @@ export class HUD {
     this.teamScore.isVisible = false;
     this.teamScore.isPointerBlocker = false;
     this.texture.addControl(this.teamScore);
+
+    // PvE wave row (task 11): same full-width box + top anchor as the
+    // scoreboard (the proven §14.18 idiom — CENTER alignment re-anchors
+    // pixel offsets from the texture center, so the box spans the full
+    // width and the text centers inside it).
+    this.waveRow = new TextBlock('waveRow', '');
+    this.waveRow.fontSize = 24;
+    this.waveRow.color = '#9ef0ff';
+    this.waveRow.width = 1; // full texture width (normalized)
+    this.waveRow.heightInPixels = 28;
+    this.waveRow.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
+    this.waveRow.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
+    this.waveRow.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+    this.waveRow.leftInPixels = 0;
+    this.waveRow.topInPixels = 8;
+    this.waveRow.isVisible = false;
+    this.waveRow.isPointerBlocker = false;
+    this.texture.addControl(this.waveRow);
   }
 
   /** PvP scoreboard line (task 8) — null hides it (PvE). */
@@ -296,13 +345,35 @@ export class HUD {
     this.teamScore.text = `${s.label}   RED ${s.red} : ${s.blue} BLUE`;
   }
 
-  /** Mode banner (reuses the down overlay's text blocks). */
-  private showBanner(title: string, sub: string): void {
+  /** Mode banner (reuses the down overlay's text blocks).
+   *  `autoHideSec` > 0 = the banner hides itself after that long
+   *  (wave/level moments; the mode banners stay up like before). */
+  private showBanner(title: string, sub: string, autoHideSec = 0): void {
     this.downTitle.text = title;
     this.downSub.text = sub;
     this.downTitle.isVisible = true;
     this.downSub.isVisible = true;
     this.downRevive.isVisible = false;
+    this.bannerTimer = autoHideSec;
+  }
+
+  /** PvE wave state row (task 11) — null hides it (PvP / no spawner). */
+  setWaveRow(text: string | null): void {
+    if (!text) {
+      this.waveRow.isVisible = false;
+      return;
+    }
+    this.waveRow.isVisible = true;
+    this.waveRow.text = text;
+  }
+
+  /** Leveling row (task 11): level, current-level XP progress, and the
+   *  banked (unspent) skill points. */
+  setLevelRow(level: number, xp: number, xpNeed: number, skillPoints: number, visible: boolean): void {
+    this.levelRow.isVisible = visible;
+    if (!visible) return;
+    const sk = skillPoints > 0 ? ` · ${skillPoints} skill point${skillPoints === 1 ? '' : 's'}` : '';
+    this.levelRow.text = `LVL ${level} · ${Math.floor(xp)}/${Math.max(1, Math.round(xpNeed))} XP${sk}`;
   }
 
   // ---------------------------------------------------------------- helpers
@@ -382,7 +453,7 @@ export class HUD {
       this.mapPanel.widthInPixels = this.sx(160);
       this.mapPanel.heightInPixels = this.sx(160);
       this.mapPanel.leftInPixels = this.sx(10);
-      this.mapPanel.topInPixels = this.sx(64);
+      this.mapPanel.topInPixels = this.sx(82);
       this.mapPanel.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
       this.mapPanel.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
       this.mapTitle.text = 'RADAR';
@@ -413,10 +484,21 @@ export class HUD {
     c.topInPixels = Math.round(y);
   }
 
-  update(_dt: number): void {
+  update(dt: number): void {
     const [alive, total] = this.squadStats();
     this.squadText.text = `SQUAD ${alive}/${total}`;
     if (!this.player.isOutOfAction) this.hpText.text = `HP ${Math.max(0, Math.ceil(this.player.hp))}/${this.player.maxHp}`;
+
+    // auto-hiding banner (task 11): wave/level announcements clear after a
+    // few seconds — but NOT when the player went down meanwhile, because
+    // the down overlay owns those blocks then (it re-writes them live).
+    if (this.bannerTimer > 0) {
+      this.bannerTimer -= dt;
+      if (this.bannerTimer <= 0 && !this.player.isOutOfAction) {
+        this.downTitle.isVisible = false;
+        this.downSub.isVisible = false;
+      }
+    }
 
     // ADS crosshair (2026-12-03): tightens + cools while the aim button is
     // held (the controller owns the state; this is display only).

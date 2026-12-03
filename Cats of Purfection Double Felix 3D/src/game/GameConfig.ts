@@ -312,6 +312,71 @@ export const GameConfig = {
     }
   },
 
+  /**
+   * PvE wave loop (task 11): the game spawns the enemies. Each run is an
+   * endless sequence of waves — count grows per wave, HP/damage scale per
+   * wave, higher tiers unlock on the configured waves, and a boss joins
+   * every `bossEvery`-th wave. There is deliberately NO final wave
+   * (goal 23: "there really is no end to the game"). The 0.2.0 `spawner`
+   * placeholder block (dummy waves) is gone — this config drives the real
+   * spawner, composed from the enemy builder's definitions.
+   */
+  waves: {
+    /** Waves begin automatically when a run starts (false = console-driven). */
+    autoStart: true,
+    /** Enemies on wave 1. */
+    startCount: 3,
+    /** Extra enemies added per wave (capped by maxCount). */
+    countPerWave: 2,
+    /** Performance cap on enemies per wave. */
+    maxCount: 18,
+    /** HP + attack damage multiplier growth per wave (1 + (wave-1) *
+     *  hpGrowth; wave 1 = x1.0, wave 10 = x1.72). Speed never creeps. */
+    hpGrowth: 0.08,
+    /** Seconds between staggered spawns within a wave. */
+    spawnInterval: 0.6,
+    /** Spawn ring around the player (m) — the wave is visible as it arrives. */
+    spawnRingMin: 16,
+    spawnRingMax: 24,
+    /** Seconds between waves after a clear. */
+    intermission: 6,
+    /** Delay before wave 1 after the run starts. */
+    firstWaveDelay: 5,
+    /** Earliest wave each tier joins the composition. */
+    tierUnlock: { champion: 2, miniboss: 4, boss: 5 },
+    /** A boss joins every Nth wave (5, 10, 15, ...); 0 = never. */
+    bossEvery: 5
+  },
+
+  /**
+   * Leveling (task 11, goal 16): open linear XP curve (no max level —
+   * goal 23). Level-up rewards are additive stat bonuses per level;
+   * skill points are banked on the profile and spent in the skill tree
+   * (task 15).
+   */
+  leveling: {
+    /** XP for level 1 -> 2. */
+    xpBase: 100,
+    /** Extra XP required for each subsequent level (1->2: 100, 2->3: 150,
+     *  3->4: 200, ... — the grind stays linear and readable). */
+    xpStep: 50,
+    /** Skill points granted per level (spent in the skill tree, task 15). */
+    skillPointsPerLevel: 1,
+    /** Per-LEVEL stat bonus, applied n * levelUp for a level-n character.
+     *  maxHp/walkSpeed/sprintSpeed are additive; damage is a fractional
+     *  multiplier (0.005 = +0.5% damage per level over class preset). */
+    levelUp: { maxHp: 5, walkSpeed: 0.05, sprintSpeed: 0.07, damage: 0.005 },
+    /** XP sources. Kill XP scales by the KILLED enemy's tier (task 11:
+     *  "XP from kills/loot/completes — scales by enemy tier"). */
+    xp: {
+      kill: { trash: 15, champion: 40, miniboss: 90, boss: 200 },
+      /** Wave-clear bonus = waveBonus * wave (clearing wave 5 = 125 xp). */
+      waveBonus: 25,
+      /** Per loot item collected. */
+      loot: 5
+    }
+  },
+
   player: {
     eyeHeight: 1.7,
     walkSpeed: 5.5,
@@ -445,18 +510,9 @@ export const GameConfig = {
     /** Chunk count for a death/kill gut burst. */
     gutsChunks: 24
   },
-  spawner: {
-    /** Seconds between spawn waves. */
-    interval: 8.0,
-    /** Hard cap on simultaneously alive grunts. */
-    maxAlive: 6,
-    /** Grace period after run start before the first wave. */
-    startDelay: 3.0,
-    /** Base grunts per wave (grows slowly with elapsed time). */
-    waveSize: 2
-  },
+  /** Loot drops (task 11): visible rarity orbs at the kill point. */
   loot: {
-    /** Distance at which a loot orb is picked up. */
-    pickupRadius: 1.3
+    /** Walk within this many meters to collect a dropped item. */
+    pickupRadius: 1.8
   }
 } as const;
