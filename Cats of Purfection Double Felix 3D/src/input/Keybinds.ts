@@ -54,9 +54,12 @@ export const DEFAULT_KEYBINDS: KeybindConfig = {
   // on.. and then tap it or stop moving to turn if off"): tap to latch, tap
   // again to release, or simply stop moving (auto-release: PlayerController).
   sprint: { keys: ['ShiftLeft', 'ShiftRight', 'Mouse4'], mode: 'toggle' },
-  // Melee (user 2026-12-03: "make sure a mele key is bound") — the action
-  // is a placeholder until the weapons module (task 15) ships a real one.
-  melee: { keys: ['KeyV'], mode: 'hold' },
+  // Melee (user 2026-12-03: "make sure a mele key is bound", then "i have it
+  // bound to 9 in the icue software.. so bind mele to 9" — his sniper
+  // side-button remaps to keyboard 9 in iCUE, so pressing it fires melee).
+  // V stays as the plain-keyboard fallback. The action itself lands with the
+  // weapons module (task 15).
+  melee: { keys: ['Digit9', 'KeyV'], mode: 'hold' },
   // Aim down sights (user spec 2026-12-03: "right mouse aim down sites").
   // Mouse3 = physical button 3 = RMB. HOLD: zoomed while the button is down.
   // Rebindable like everything else.
@@ -108,6 +111,15 @@ export class Keybinds implements MovementSource {
       sd.keys.every((k) => sb.keys.includes(k))
     ) {
       sb.mode = 'toggle';
+      this.persist();
+    }
+    // 2026-12-03: melee's default moved KeyV -> Digit9+KeyV (user: his iCUE
+    // sniper side-button remaps to keyboard 9, "bind mele to 9"). A saved
+    // binding that is EXACTLY the old default gets the new keys; a
+    // customized binding keeps the user's.
+    const mb = this.config.melee;
+    if (mb && mb.mode === 'hold' && mb.keys.length === 1 && mb.keys[0] === 'KeyV') {
+      mb.keys = [...DEFAULT_KEYBINDS.melee.keys];
       this.persist();
     }
     for (const a of Object.keys(this.config)) this.prevDown[a] = false;
