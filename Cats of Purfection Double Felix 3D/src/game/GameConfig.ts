@@ -350,6 +350,24 @@ export const GameConfig = {
       /** FOV lerp rate (higher = snappier zoom). */
       zoomRate: 14
     },
+    /** Melee (2026-12-03, task 15 slice 1 — the action behind the
+     *  `melee` keybind, Digit9/KeyV: the user's iCUE sniper side-button
+     *  remaps to top-row 9). A short telegraphed punch, then a ray cone:
+     *  rays spread across the arc and dip `pitchDeg` below the view
+     *  direction (a flat eye-height fan passes over shorter humanoids —
+     *  the "9 does nothing" fix). Each unique mesh struck takes one hit
+     *  through the normal WeaponHit pipeline (self-hits are no-ops — the
+     *  pipeline only damages EnemyBase entities). */
+    melee: {
+      damage: 30,
+      range: 2.0,
+      arcDeg: 80,
+      rays: 6,
+      pitchDeg: 18,
+      windup: 0.22,
+      cooldown: 0.8,
+      recoil: 0.008
+    },
     slide: {
       /** Crouch-press above this horizontal speed (m/s) triggers a slide
        *  (sitting between walk 5.5 and sprint 9.0 = "running"). */

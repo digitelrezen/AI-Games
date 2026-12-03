@@ -87,6 +87,37 @@ export const DEFAULT_KEYBINDS: KeybindConfig = {
 
 const STORAGE_KEY = 'cop.keybinds.v1';
 
+/**
+ * Every event.code value this KeyboardEvent could correspond to.
+ *
+ * Primary: the real `e.code`. Fallback: derived from `e.key` for digits
+ * (Digit0-9), letters (KeyA-Z) and F1-F12.
+ *
+ * WHY: driver-level remaps (the user's iCUE sniper side-button → keyboard
+ * 9) can deliver an event whose `key` is right but whose `code` is mangled
+ * or empty — a code-only match sees nothing. Matching the candidates makes
+ * the action fire either way. A genuine top-row 9 press yields exactly
+ * ['Digit9'], so ordinary keyboards are byte-for-byte unaffected.
+ * (Numpad 9 also maps to Digit9 as a bonus alias — harmless for hold binds.)
+ */
+export function candidateCodes(e: KeyboardEvent): string[] {
+  const out: string[] = [];
+  if (e.code) out.push(e.code);
+  const k = e.key;
+  let alt: string | null = null;
+  if (k.length === 1) {
+    if (k >= '0' && k <= '9') alt = 'Digit' + k;
+    else {
+      const up = k.toUpperCase();
+      if (up >= 'A' && up <= 'Z') alt = 'Key' + up;
+    }
+  } else if (/^F(1[0-2]|[1-9])$/.test(k)) {
+    alt = k;
+  }
+  if (alt && !out.includes(alt)) out.push(alt);
+  return out;
+}
+
 export class Keybinds implements MovementSource {
   private config: KeybindConfig;
   private down = new Set<string>();
@@ -218,11 +249,12 @@ export class Keybinds implements MovementSource {
   }
 
   private onKeyDown = (e: KeyboardEvent): void => {
-    this.down.add(e.code);
+    for (const c of candidateCodes(e)) this.down.add(c);
     // Page-scroll suppression is the input system's job, not the controller's.
     if (e.code === 'Space') e.preventDefault();
+    const codes = candidateCodes(e);
     for (const [action, b] of Object.entries(this.config)) {
-      if (b.mode === 'toggle' && b.keys.includes(e.code) && !e.repeat) {
+      if (b.mode === 'toggle' && !e.repeat && b.keys.some((k) => codes.includes(k))) {
         if (this.toggled.has(action)) this.toggled.delete(action);
         else this.toggled.add(action);
       }
@@ -230,7 +262,7 @@ export class Keybinds implements MovementSource {
   };
 
   private onKeyUp = (e: KeyboardEvent): void => {
-    this.down.delete(e.code);
+    for (const c of candidateCodes(e)) this.down.delete(c);
   };
 
   private onPointerDown = (e: PointerEvent): void => {

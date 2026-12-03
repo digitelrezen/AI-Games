@@ -1,4 +1,4 @@
-import { Color3, Color4, Engine, Scene, Vector3 } from '@babylonjs/core';
+import { Color3, Color4, Engine, Mesh, Scene, TransformNode, Vector3 } from '@babylonjs/core';
 import { DebugOverlay } from '../admin/DebugOverlay';
 import { ActionRegistry } from '../admin/ActionRegistry';
 import { AdminPanel } from '../admin/AdminPanel';
@@ -26,8 +26,10 @@ import { CreationScreen } from '../ui/CreationScreen';
 import { SettingsScreen } from '../ui/SettingsScreen';
 import { InventoryScreen } from '../ui/InventoryScreen';
 import { codeFromFriendly, keyLabel } from '../input/KeyLabels';
+import { inputProbe } from '../input/InputProbe';
 import { PlayerProfile, ProfileStore } from '../systems/PlayerProfile';
 import { HitscanWeapon } from '../weapons/HitscanWeapon';
+import { MeleeWeapon } from '../weapons/MeleeWeapon';
 import { WeaponSlots } from '../weapons/WeaponSlots';
 import type { RoleLoadout } from '../weapons/WeaponTypes';
 import { WEAPONS, defaultLoadout } from './GameConfig';
@@ -65,6 +67,8 @@ export class Game {
   /** Enemy authoring screen (task 10, dev panel) — lazily created. */
   private builderScreen: EnemyBuilderScreen | null = null;
   private weapons!: WeaponSlots;
+  /** Melee (task 15 slice 1): fires from the `melee` keybind, not a slot. */
+  private melee!: MeleeWeapon;
   private hud!: HUD;
   private debug!: DebugOverlay;
   private devConsole!: AdminPanel;
@@ -212,6 +216,33 @@ export class Game {
     // weapons (task 5): the three ROLE slots are filled in beginRun from the
     // profile loadout — no weapon exists before a profile is active.
     this.weapons = new WeaponSlots(this.scene, this.eventBus);
+    // melee (2026-12-03, task 15 slice 1): the action behind the `melee`
+    // keybind (Digit9/KeyV — the user's iCUE sniper side-button remaps to
+    // top-row 9). Not a loadout slot: it fires from the keybind edge only.
+    this.melee = new MeleeWeapon(this.scene, this.eventBus, GameConfig.player.melee);
+    this.melee.attachToCamera(this.player.controller.camera);
+    // The strike rays must pass THROUGH the player's own body AND their own
+    // viewmodels: the visible arms (avatar) and the gun/fist (parented to
+    // the camera) sit inside the punch cone and would stop every ray before
+    // it reaches the enemy behind (self-hits are pipeline no-ops, but the
+    // occlusion still killed the punch — "top-row 9 does nothing").
+    // Player/Actor is NOT an EntityBase (registry only maps entities), so
+    // the self-test walks the parent chain to the avatar root OR the camera
+    // (viewmodels parent there). Everything else still occludes normally.
+    // (the camera is typed FreeCamera — cast for the identity check; at
+    // runtime every Node walks parent the same way)
+    const cam = this.player.controller.camera as unknown as TransformNode;
+    this.melee.excludeMesh = (m) => {
+      let node: (Mesh | TransformNode) | null = m;
+      for (let i = 0; node && i < 16; i++) {
+        if (node === this.player.root || node === cam) return true;
+        node = node.parent as (Mesh | TransformNode) | null;
+      }
+      return false;
+    };
+    this.melee.onStrike = (n) => {
+      if (n > 0) this.player.controller.addRecoil(GameConfig.player.melee.recoil * Math.min(2, n));
+    };
     // viewmodel swap on role switch: old detaches, new attaches to camera
     this.eventBus.on(GameEvents.WeaponSwitched, () => {
       const cam = this.player.controller.camera;
@@ -902,6 +933,20 @@ export class Game {
 
     // ── System ─────────────────────────────────────────────────────────
     reg.registerReadout('System', { name: 'fps', get: () => `${this.engine.getFps().toFixed(0)}` });
+    // Input probe (2026-12-03): what the OS ACTUALLY delivered for the last
+    // key/button — the diagnostic for driver remaps (iCUE side button → 9).
+    reg.registerReadout('System', { name: 'last key', get: () => inputProbe.describeKey(inputProbe.lastKey) });
+    reg.registerReadout('System', { name: 'last button', get: () => inputProbe.describePointer(inputProbe.lastPointer) });
+    reg.registerCommand('System', {
+      name: 'keytest',
+      desc: 'Dump the last raw input events (diagnose remaps)',
+      run: () => {
+        const lines: string[] = [];
+        for (const k of inputProbe.keyLog()) lines.push(`key  code=${k.code || '(empty)'} key=${JSON.stringify(k.key)} ${k.location === 1 ? 'numpad ' : ''}${k.trusted ? '' : 'SYNTH'}`);
+        for (const p of inputProbe.pointerLog()) lines.push(`ptr  button=${p.button} ${p.pointerType} ${p.trusted ? '' : 'SYNTH'}`);
+        return lines.length ? lines.join('\n') : 'no input captured yet — press the button, run keytest again';
+      }
+    });
   }
 
   private onMouseDown = (e: MouseEvent): void => {
@@ -946,6 +991,22 @@ export class Game {
       else if (kb.pressed('weapon2')) this.weapons.switchTo(1);
       else if (kb.pressed('weapon3')) this.weapons.switchTo(2);
     }
+    // melee (2026-12-03, task 15 slice 1): edge-triggered from the `melee`
+    // keybind (default Digit9/KeyV), same screen gates as the weapon swap.
+    // The punch telegraphs for `windup`, then fans short rays across the
+    // arc — every unique enemy mesh struck takes one hit through the normal
+    // WeaponHit pipeline (segment HP / gore / kill credit / stats). Hitting
+    // the player's own avatar is a silent no-op (the pipeline only damages
+    // EnemyBase entities), so no self-damage guard is needed.
+    if (kb && this.profile && !this.hud.mapOpen && !this.inventoryScreen && !this.settingsScreen && !this.consoleOpen && !this.builderScreen) {
+      if (kb.pressed('melee')) {
+        this.melee.tryAttack(
+          this.player,
+          this.player.controller.camera.position.clone(),
+          this.player.controller.forward.clone()
+        );
+      }
+    }
     // settings menu (controls pass): the settings key (default Esc) opens the
     // keybinds page while NOT pointer-locked. While the page is UP, the page
     // owns the close key (capture phase), so this branch only ever OPENS.
@@ -972,6 +1033,7 @@ export class Game {
     if (this.inventoryScreen) this.inventoryScreen.update(dt); // hint label sync
     this.hud.setTeamScore(this.modeManager.active && this.modeManager.mode ? this.modeManager.mode.score() : null);
     this.weapons.update(dt);
+    this.melee.update(dt);
     this.stats.update(dt);
     this.gore.update(dt);
     this.hud.update(dt);
@@ -987,6 +1049,7 @@ export class Game {
     this.inventoryScreen?.dispose();
     this.player.dispose();
     this.weapons.dispose();
+    this.melee.dispose();
     this.assets.dispose(); // cached glTF containers
     this.hud.dispose();
     this.squad.dispose();
