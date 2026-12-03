@@ -131,13 +131,16 @@ export class SettingsScreen {
       { action: 'jump', label: 'Jump' },
       { action: 'crouch', label: 'Crouch / Slide' },
       { action: 'map', label: 'Map' },
+      { action: 'inventory', label: 'Inventory' },
       { action: 'weapon1', label: 'Weapon 1 · Primary' },
       { action: 'weapon2', label: 'Weapon 2 · Special' },
       { action: 'weapon3', label: 'Weapon 3 · Heavy' }
     ];
 
+    // 13 rows: 36px pitch keeps the last row (y 550..582) clear of the
+    // reset button at 596 (panel is 676 tall, status line at 644).
     ROWS.forEach((row, i) => {
-      const y = 118 + i * 38;
+      const y = 118 + i * 36;
 
       const label = new TextBlock(`bindLbl_${row.action}`, row.label);
       label.fontSize = 15;

@@ -1,4 +1,4 @@
-import { ClassId, defaultLoadout } from '../game/GameConfig';
+import { ClassId, defaultLoadout, normalizeLoadout } from '../game/GameConfig';
 import type { Loadout } from '../weapons/WeaponTypes';
 
 /**
@@ -65,9 +65,9 @@ export class ProfileStore {
       if (!raw) return null;
       const p = JSON.parse(raw) as PlayerProfile;
       // Migration (task 5): pre-loadout profiles gain the class default.
-      if (!p.loadout || typeof p.loadout.primary !== 'string') {
-        p.loadout = defaultLoadout(p.classId);
-      }
+      // Migration (2026-12-03 rack rework): pre-rack loadouts (plain weapon
+      // ids per role) gain a 4-slot stash; one migrator handles both.
+      p.loadout = normalizeLoadout(p.loadout, p.classId);
       return p;
     } catch {
       return null;

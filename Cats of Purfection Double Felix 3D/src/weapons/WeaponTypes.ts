@@ -34,9 +34,36 @@ export interface WeaponDef {
   description: string;
 }
 
-/** The player's loadout: which weapon id fills each role slot. */
+/**
+ * One role slot with its weapon rack (2026-12-03, user spec: "each slot has
+ * spaces for more weapons"). `equipped` is the live weapon for the role;
+ * `stash` holds up to 4 extra weapons for that role (null = empty). The
+ * inventory screen (I) edits this; the Game only ever builds weapons from
+ * `equipped`.
+ */
+export interface RoleLoadout {
+  /** weapon id (GameConfig.WEAPONS key) currently equipped in this role */
+  equipped: string;
+  /** up to 4 stashed weapons (null = empty slot) */
+  stash: (string | null)[];
+}
+
+export const STASH_SIZE = 4;
+
+/** Empty rack: the given equipped weapon, no stashes. */
+export function emptyRoleLoadout(equipped: string): RoleLoadout {
+  return { equipped, stash: [null, null, null, null] };
+}
+
+/** The player's loadout: one role rack per slot (primary/special/heavy). */
 export interface Loadout {
-  primary: string;
-  special: string;
-  heavy: string;
+  primary: RoleLoadout;
+  special: RoleLoadout;
+  heavy: RoleLoadout;
+}
+
+/** Deep clone of a loadout (the creation screen hands out copies). */
+export function cloneLoadout(l: Loadout): Loadout {
+  const c = (r: RoleLoadout): RoleLoadout => ({ equipped: r.equipped, stash: [...r.stash] });
+  return { primary: c(l.primary), special: c(l.special), heavy: c(l.heavy) };
 }

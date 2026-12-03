@@ -1,434 +1,599 @@
-import { Scene } from '@babylonjs/core';
-import { AdvancedDynamicTexture, Container, Control, InputText, TextBlock } from '@babylonjs/gui';
-import { ClassId, GameConfig, WEAPONS, defaultLoadout, weaponsByRole } from '../game/GameConfig';
-import { WEAPON_ROLES, type Loadout, type WeaponRole } from '../weapons/WeaponTypes';
+/**
+ * Character select / creation screen — Destiny 2-style layout
+ * (2026-12-03 rework, user reference screenshots).
+ *
+ * LAYOUT
+ * ------
+ *   ┌────────────────────────────────────────────────────────────┐
+ *   │  3D AVATAR STAGE (left ~58%)    │  NAME #TAG        v9.7   │
+ *   │        (orbit camera)           │  CLAN // Felix Corps      │
+ *   │                                 │  ┌─ HUNTER card ───────┐ │
+ *   │                                 │  ├─ TITAN card ────────┤ │
+ *   │                                 │  └─ WARLOCK card ──────┘ │
+ *   │                                 │  ┌─ select panel ────────┐│
+ *   │                                 │  │ name / skin / loadout ││
+ *   │                                 │  │ keybinds / START      ││
+ *   │                                 │  └────────────────────────┘│
+ *   └────────────────────────────────────────────────────────────┘
+ *
+ * The avatar is framed left of canvas-centre by PlayerController's
+ * `previewFrame = 'select'` orbit target shift (a fixed 328px pixel
+ * offset — the stage-zone centre of this px frame — converted to world
+ * units from the live fov/canvas size, so it holds at 1920×1080 and
+ * 3440×1440 alike).
+ *
+ * v8 LAYOUT RULES (learned 2026-12-03 — read before adding controls):
+ *   * v8's DEFAULT alignment is CENTER and the CENTER/RIGHT alignment
+ *     formulas can read STALE parent measures (e.g. right after a
+ *     hidden-tab resize) → controls fly off-screen with negative
+ *     coordinates. NEVER rely on default alignment.
+ *   * v8 enum values differ from v7: LEFT=0, RIGHT=1, CENTER=2 — always
+ *     set horizontalAlignment/verticalAlignment EXPLICITLY.
+ *   * Deterministic placement = a PX-SIZED frame centered in the ADT
+ *     (the proven SettingsScreen pattern) + inner controls placed with
+ *     leftInPixels/topInPixels/widthInPixels/heightInPixels.
+ *   * v8 Container has NO borderColor/borderWidth — a framed box is a
+ *     Rectangle (frame colour) with an inset Rectangle child (fill).
+ *   * "Right-aligned" text = CENTER alignment inside a fixed-px box
+ *     (there is no .right property).
+ *   * InputText: Enter clears the ADT's focusedControl — re-set
+ *     `texture.focusedControl` after Enter (DevConsole v8 quirk).
+ */
+import type { Scene } from '@babylonjs/core';
+import {
+  AdvancedDynamicTexture, Control, Container, TextBlock, Rectangle, InputText
+} from '@babylonjs/gui';
+import { CLASSES, ClassId, defaultLoadout, weaponsByRole, WEAPONS } from '../game/GameConfig';
+import { Loadout, WeaponRole, WEAPON_ROLES, cloneLoadout } from '../weapons/WeaponTypes';
 
-export interface CreationCallbacks {
-  /** A class card was clicked — the game re-tints the avatar preview. */
-  onClassSelected?: (classId: ClassId) => void;
-  /** A skin was cycled — the game makes the avatar preview wear it live. */
-  onSkinSelected?: (skinId: string | undefined) => void;
-  /** The KEYBINDS button was clicked — the game opens the settings page. */
-  onKeybinds?: () => void;
-  /**
-   * Name + class + loadout + skin confirmed — the game creates the profile
-   * and starts the run (task 5: loadout; task 6: skin pack id or undefined).
-   */
+interface CreationCallbacks {
+  /** Class card clicked — Game tints the preview avatar live. */
+  onClassSelected: (classId: ClassId) => void;
+  /** Skin button cycled — Game applies the pack to the preview avatar. */
+  onSkinSelected: (skinId: string) => void;
+  /** START confirmed (name validated) — Game creates the profile + run. */
   onLaunch: (name: string, classId: ClassId, loadout: Loadout, skin?: string) => void;
+  /** KEYBINDS button — Game opens the settings page on top. */
+  onKeybinds: () => void;
 }
 
-/**
- * Player creation screen (task 3).
- *
- * Shown on boot when no profile exists: name entry + class picker
- * (Titan / Warlock / Hunter — the roster is data in GameConfig) over the
- * live arena, with the player's avatar standing as the 3D preview.
- *
- * Babylon GUI v8: keyboard for the focused control routes through
- * `scene.onPreKeyboardObservable` → `adt.focusedControl.processKeyboard()`;
- * we simply call `nameInput.focus()` on open. Player input is gated by the
- * game (controller.inputEnabled = false) while this screen is up.
- */
+/** Skin picker entry (from AssetRegistry.pickerList). */
+interface SkinEntry { id: string; label: string }
+
+const CLASS_COLORS: Record<ClassId, string> = {
+  titan: '#9aa7b8',
+  warlock: '#8b5cf6',
+  hunter: '#4ade80'
+};
+const CLASS_ACCENT: Record<ClassId, string> = {
+  titan: '#38bdf8',
+  warlock: '#f0abfc',
+  hunter: '#facc15'
+};
+
+/** True when the loadout is exactly the given class' default rack. */
+function isDefaultLoadout(l: Loadout, classId: ClassId): boolean {
+  const preset = CLASSES[classId];
+  const check = (role: WeaponRole, id: string, stash: (string | null)[]) =>
+    id === preset.loadout[role] && stash.every((s) => s === null);
+  return (
+    check('primary', l.primary.equipped, l.primary.stash) &&
+    check('special', l.special.equipped, l.special.stash) &&
+    check('heavy', l.heavy.equipped, l.heavy.stash)
+  );
+}
+
 export class CreationScreen {
-  private texture: AdvancedDynamicTexture;
-  private panel: Container;
-  private nameInput: InputText;
-  private desc: TextBlock;
-  private descStats: TextBlock;
-  private descKit: TextBlock;
-  private startBg: Container;
-  private startLabel: TextBlock;
-  private cards = new Map<ClassId, Container>();
-  private selected: ClassId = 'hunter';
-  /** The loadout being picked (task 5) — reset to class defaults on class change. */
-  private loadout: Loadout;
-  /** loadout label per role button */
-  private loadoutLabels = new Map<WeaponRole, TextBlock>();
-  /** The skin pack being picked (task 6) — cycles the registry's pack list. */
-  private skinId = 'none';
-  private skinOptions: { id: string; label: string }[];
-  private skinBtn: Container;
-  private skinLabel: TextBlock;
-  private callbacks: CreationCallbacks;
+  private scene: Scene;
   private canvas: HTMLCanvasElement;
+  private callbacks: CreationCallbacks;
+
+  /** Own fullscreen ADT (one per screen; settings parks it when it opens). */
+  private texture: AdvancedDynamicTexture;
+
+  private veil: Rectangle;
+  private layout: Container;
+
+  private title!: TextBlock;
+  private stageHairL!: Container;
+  private stageHairR!: Container;
+  private stageBanner!: Container;
+  private stageBannerText!: TextBlock;
+  private stageHint!: TextBlock;
+
+  private nameDisplay!: TextBlock;
+  private nameTag!: Rectangle;
+  private nameTagText!: TextBlock;
+  private clanText!: TextBlock;
+  private classLabel!: TextBlock;
+  private cards = new Map<ClassId, Container>();
+  private outlines = new Map<ClassId, Container>();
+  private cardLabels = new Map<ClassId, TextBlock>();
+  private cardSubs = new Map<ClassId, TextBlock>();
+  private cardSel = new Map<ClassId, TextBlock>();
+  private cardAccents = new Map<ClassId, Rectangle>();
+
+  private select!: Container;
+  private selectTitle!: TextBlock;
+  private nameInput!: InputText;
+  private nameError!: TextBlock;
+  private skinBtn!: Container;
+  private skinLabel!: TextBlock;
+  private loadoutBtns = new Map<WeaponRole, Container>();
+  private loadoutLabels = new Map<WeaponRole, TextBlock>();
+  private keybindsBtn!: Container;
+  private keybindsLabel!: TextBlock;
+  private start!: Container;
+  private startLabel!: TextBlock;
+  private version!: TextBlock;
+
+  // ---- state ----
+  private classId: ClassId;
+  private loadout: Loadout;
+  private skin: string;
+  private skinList: SkinEntry[];
+  private skinIndex = 0;
+  private tag?: string;
 
   constructor(
     scene: Scene,
     canvas: HTMLCanvasElement,
     callbacks: CreationCallbacks,
-    initialLoadout?: Loadout,
-    initialSkin?: string,
-    skinOptions?: { id: string; label: string }[]
+    existingLoadout?: Loadout,
+    existingSkin?: string,
+    skinPicker: SkinEntry[] = [],
+    existingTag?: string
   ) {
+    this.scene = scene;
     this.canvas = canvas;
     this.callbacks = callbacks;
-    this.loadout = initialLoadout ? { ...initialLoadout } : defaultLoadout(this.selected);
-    this.skinId = initialSkin && initialSkin !== 'none' ? initialSkin : 'none';
-    this.skinOptions = skinOptions && skinOptions.length > 0 ? skinOptions : [{ id: 'none', label: 'SKIN · None (base cat)' }];
-    this.texture = AdvancedDynamicTexture.CreateFullscreenUI('creationScreen', undefined, scene);
+    this.tag = existingTag;
 
-    // dim the arena behind the screen; swallows all pointer input
-    const veil = new Container('creationVeil');
-    veil.width = '100%';
-    veil.height = '100%';
-    veil.background = '#01020499';
-    veil.isPointerBlocker = true;
-    this.texture.addControl(veil);
-
-    this.panel = new Container('creationPanel');
-    this.panel.widthInPixels = 588;
-    this.panel.heightInPixels = 652;
-    this.panel.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
-    this.panel.verticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
-    this.panel.background = '#0a0d15f5';
-    this.texture.addControl(this.panel);
-
-    // v8 layout ground truth (traced in gui 2D/controls/control.js):
-    //  - _preMeasure applies the control's left/top (ValueAndUnit) offset
-    //  - THEN _computeAlignment adds the alignment delta
-    // So: LEFT+TOP alignment + leftInPixels/topInPixels = deterministic
-    // absolute positioning. Default alignment centers. A plain Container
-    // does NOT stack its children (Container._postMeasure is empty).
-    // (left/top/x/y setters DO exist in v8 — they were hidden by an
-    // indentation mistake in an earlier d.ts grep. AND bare numbers are
-    // PERCENTAGE ratios in ValueAndUnit — always use the *InPixels
-    // setters or 'NNNpx' strings for pixel sizes.)
-    const place = (c: Control, x: number, y: number, w: number, h: number) => {
-      c.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
-      c.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
-      c.leftInPixels = x;
-      c.topInPixels = y;
-      c.widthInPixels = w;
-      c.heightInPixels = h;
-    };
-    const hcenter = (c: Control) => {
-      c.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
-      c.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
-    };
-
-    const title = new TextBlock('creationTitle', 'CATS OF PURFECTION');
-    title.fontSize = 40;
-    title.color = '#fbbf24';
-    title.isPointerBlocker = false;
-    place(title, 0, 18, 588, 58);
-    title.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
-    this.panel.addControl(title);
-
-    const subtitle = new TextBlock('creationSubtitle', 'choose your cat');
-    subtitle.fontSize = 16;
-    subtitle.color = '#94a3b8';
-    subtitle.isPointerBlocker = false;
-    place(subtitle, 0, 78, 588, 22);
-    subtitle.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
-    this.panel.addControl(subtitle);
-
-    const nameLabel = new TextBlock('creationNameLabel', 'NAME');
-    nameLabel.fontSize = 13;
-    nameLabel.color = '#64748b';
-    nameLabel.isPointerBlocker = false;
-    place(nameLabel, 24, 110, 540, 16);
-    this.panel.addControl(nameLabel);
-
-    this.nameInput = new InputText('nameInput', '');
-    this.nameInput.fontSize = 20;
-    this.nameInput.color = '#ffffff';
-    this.nameInput.placeholderText = 'Enter a name';
-    this.nameInput.placeholderColor = '#4b5563';
-    this.nameInput.background = '#111827';
-    this.nameInput.onTextChangedObservable.add(() => this.refreshStartState());
-    place(this.nameInput, 24, 130, 540, 42);
-    this.panel.addControl(this.nameInput);
-
-    // --- class cards (180x130, three across) ---
-    let i = 0;
-    for (const preset of Object.values(GameConfig.classes)) {
-      const card = new Container(`classCard_${preset.id}`);
-      card.background = '#151b2b';
-      card.isPointerBlocker = true;
-      card.onPointerClickObservable.add(() => this.select(preset.id));
-      place(card, 24 + i * 186, 190, 180, 130);
-      this.panel.addControl(card);
-      this.cards.set(preset.id, card);
-      if (card.name) this.exemptFocus.add(card.name);
-
-      const label = new TextBlock(`classLabel_${preset.id}`, preset.displayName);
-      label.fontSize = 20;
-      label.color = preset.color;
-      label.isPointerBlocker = false;
-      place(label, 0, 12, 180, 28);
-      hcenter(label);
-      card.addControl(label);
-
-      const tag = new TextBlock(`classTag_${preset.id}`, preset.tagline);
-      tag.fontSize = 11;
-      tag.color = '#94a3b8';
-      tag.textWrapping = true;
-      tag.isPointerBlocker = false;
-      place(tag, 8, 48, 164, 70);
-      hcenter(tag);
-      card.addControl(tag);
-      i++;
-    }
-
-    this.desc = new TextBlock('creationDesc', '');
-    this.desc.fontSize = 13;
-    this.desc.color = '#cbd5e1';
-    this.desc.isPointerBlocker = false;
-    place(this.desc, 24, 348, 540, 22);
-    this.panel.addControl(this.desc);
-
-    this.descStats = new TextBlock('creationDescStats', '');
-    this.descStats.fontSize = 13;
-    this.descStats.color = '#cbd5e1';
-    this.descStats.isPointerBlocker = false;
-    place(this.descStats, 24, 374, 540, 22);
-    this.panel.addControl(this.descStats);
-
-    this.descKit = new TextBlock('creationDescKit', '');
-    this.descKit.fontSize = 13;
-    this.descKit.color = '#cbd5e1';
-    this.descKit.isPointerBlocker = false;
-    place(this.descKit, 24, 400, 540, 22);
-    this.panel.addControl(this.descKit);
-
-    // --- loadout row (task 5): one button per role slot; click cycles the
-    //     roster weapons for that role. The profile persists the result. ---
-    const loadoutLabel = new TextBlock('creationLoadoutLabel', 'LOADOUT  (click to change)');
-    loadoutLabel.fontSize = 13;
-    loadoutLabel.color = '#64748b';
-    loadoutLabel.isPointerBlocker = false;
-    place(loadoutLabel, 24, 428, 540, 16);
-    this.panel.addControl(loadoutLabel);
-
-    let ri = 0;
-    for (const role of WEAPON_ROLES) {
-      const btn = new Container(`loadoutBtn_${role}`);
-      btn.background = '#111827';
-      btn.isPointerBlocker = true;
-      if (btn.name) this.exemptFocus.add(btn.name);
-      btn.onPointerClickObservable.add(() => this.cycleLoadout(role));
-      place(btn, 24 + ri * 186, 448, 176, 42);
-      this.panel.addControl(btn);
-
-      const lbl = new TextBlock(`loadoutLbl_${role}`, '');
-      lbl.fontSize = 13;
-      lbl.color = '#e2e8f0';
-      lbl.isPointerBlocker = false;
-      place(lbl, 0, 0, 176, 42);
-      hcenter(lbl);
-      btn.addControl(lbl);
-      this.loadoutLabels.set(role, lbl);
-      ri++;
-    }
-    this.refreshLoadoutLabels();
-
-    // --- skin row (task 6): one button cycling the asset registry's packs
-    //     (decision 15 — packs are data; the picker reads the generated
-    //     index, so a new pack appears here with zero code). ---
-    const skinLabelRow = new TextBlock('creationSkinLabel', 'SKIN  (click to change)');
-    skinLabelRow.fontSize = 13;
-    skinLabelRow.color = '#64748b';
-    skinLabelRow.isPointerBlocker = false;
-    place(skinLabelRow, 24, 496, 540, 14);
-    this.panel.addControl(skinLabelRow);
-
-    this.skinBtn = new Container('skinBtn');
-    this.skinBtn.background = '#111827';
-    this.skinBtn.isPointerBlocker = true;
-    if (this.skinBtn.name) this.exemptFocus.add(this.skinBtn.name);
-    this.skinBtn.onPointerClickObservable.add(() => this.cycleSkin());
-    place(this.skinBtn, 24, 512, 540, 30);
-    this.panel.addControl(this.skinBtn);
-
-    this.skinLabel = new TextBlock('skinLbl', '');
-    this.skinLabel.fontSize = 13;
-    this.skinLabel.color = '#e2e8f0';
-    this.skinLabel.isPointerBlocker = false;
-    place(this.skinLabel, 0, 0, 540, 30);
-    hcenter(this.skinLabel);
-    this.skinBtn.addControl(this.skinLabel);
-    this.refreshSkinLabel();
-    // if a remembered skin id is not in the current index, fall back
-    if (!this.skinOptions.some((o) => o.id === this.skinId)) this.skinId = 'none';
-    this.refreshSkinLabel();
-
-    // --- keybinds button (controls pass): opens the settings page on top of
-    //     the creation screen (later-created ADT renders above this one). ---
-    const kbBtn = new Container('keybindsBtn');
-    kbBtn.background = '#111827';
-    kbBtn.isPointerBlocker = true;
-    if (kbBtn.name) this.exemptFocus.add(kbBtn.name);
-    kbBtn.onPointerClickObservable.add(() => this.callbacks.onKeybinds?.());
-    place(kbBtn, 24, 550, 540, 26);
-    this.panel.addControl(kbBtn);
-
-    const kbLbl = new TextBlock('keybindsLbl', 'KEYBINDS  (customize your controls)');
-    kbLbl.fontSize = 13;
-    kbLbl.color = '#94a3b8';
-    kbLbl.isPointerBlocker = false;
-    place(kbLbl, 0, 0, 540, 26);
-    hcenter(kbLbl);
-    kbBtn.addControl(kbLbl);
-
-    // --- start button ---
-    this.startBg = new Container('creationStart');
-    this.startBg.background = '#1f2937';
-    this.startBg.isPointerBlocker = true;
-    if (this.startBg.name) this.exemptFocus.add(this.startBg.name);
-    this.startBg.onPointerClickObservable.add(() => {
-      if (this.nameInput.text.trim()) this.callbacks.onLaunch(this.nameInput.text.trim(), this.selected, { ...this.loadout }, this.skinId === 'none' ? undefined : this.skinId);
-    });
-    place(this.startBg, 194, 586, 200, 50);
-    this.panel.addControl(this.startBg);
-
-    this.startLabel = new TextBlock('creationStartLabel', 'START MISSION');
-    this.startLabel.fontSize = 20;
-    this.startLabel.color = '#6b7280';
-    this.startLabel.isPointerBlocker = false;
-    place(this.startLabel, 0, 0, 200, 50);
-    hcenter(this.startLabel);
-    this.startBg.addControl(this.startLabel);
-
-    this.select(this.selected);
-  }
-
-  /** Show the screen and take keyboard focus for the name field. */
-  open(): void {
-    this.nameInput.text = '';
-    this.refreshStartState();
-    this.refreshSkinLabel();
-    this.nameInput.focus();
-    // v8: a pointer-up anywhere on the ADT clears GUI focus. Re-grab it on
-    // canvas pointer-up UNLESS the click intentionally landed on a class
-    // card or the start button — our canvas listener is registered after
-    // the engine's, so the ADT's own clear has already run by the time we
-    // re-focus. Keeps the field typeable after any background click.
-    this.canvas.addEventListener('pointerup', this.onCanvasPointerUp);
-  }
-
-  /** The fullscreen ADT this screen renders on (see SettingsScreen hosting). */
-  get hostTexture(): AdvancedDynamicTexture {
-    return this.texture;
-  }
-
-  /**
-   * Park the panel (keep the ADT, hide the controls). The keybinds page
-   * does this while it is up: two visible interactive ADTs at overlapping
-   * points BOTH process a click (v8 fullscreen ADTs pick independently),
-   * so a stray settings click would otherwise select a class card behind
-   * the veil. Restored by Game.closeSettings via refocus().
-   */
-  setPanelVisible(visible: boolean): void {
-    this.panel.isVisible = visible;
-  }
-
-  /** Re-grab the name field focus (used after the settings page closes). */
-  refocus(): void {
-    this.nameInput.focus();
-  }
-
-  private onCanvasPointerUp = (e: PointerEvent): void => {
-    // map client px -> ADT px (covers high-DPI where the render buffer is
-    // larger than the CSS canvas)
-    const r = this.canvas.getBoundingClientRect();
-    const size = this.texture.getSize();
-    const sx = size.width / Math.max(1, r.width);
-    const sy = size.height / Math.max(1, r.height);
-    if (!this.hitsExempt((e.clientX - r.left) * sx, (e.clientY - r.top) * sy)) {
-      this.nameInput.focus();
-    }
-  };
-
-  /**
-   * Does the point fall inside one of the intentional click targets?
-   * (v8's ADT.pick() is camera-based and returns void — we hit-test the
-   * measured rectangles directly; the fullscreen ADT maps 1:1 to the canvas
-   * client rect.)
-   */
-  private hitsExempt(x: number, y: number): boolean {
-    for (const name of this.exemptFocus) {
-      const ctl = this.texture.getControlByName(name);
-      const m = (ctl as unknown as { _currentMeasure?: { left: number; top: number; width: number; height: number } } | null)?._currentMeasure;
-      if (m && x >= m.left && x <= m.left + m.width && y >= m.top && y <= m.top + m.height) {
-        return true;
+    // state: fresh = hunter defaults; returning player keeps last loadout
+    this.classId = 'hunter';
+    this.loadout = existingLoadout ? cloneLoadout(existingLoadout) : defaultLoadout('hunter');
+    if (existingLoadout) {
+      for (const id of Object.keys(CLASSES) as ClassId[]) {
+        if (isDefaultLoadout(this.loadout, id)) { this.classId = id; break; }
       }
     }
-    return false;
+    this.skin = existingSkin ?? 'none';
+    this.skinList = skinPicker.length > 0 ? skinPicker : [{ id: 'none', label: 'Base Cat' }];
+    this.skinIndex = Math.max(0, this.skinList.findIndex((s) => s.id === this.skin));
+
+    this.texture = AdvancedDynamicTexture.CreateFullscreenUI('creation', undefined, scene);
+
+    // ---------- veil (full-bleed; full-size + LEFT/TOP = stable) ----------
+    this.veil = new Rectangle('creationVeil');
+    this.veil.background = '#05070bd9';
+    this.veil.width = '100%';
+    this.veil.height = '100%';
+    this.veil.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
+    this.veil.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
+    this.texture.addControl(this.veil);
+
+    // ---------- centred px layout frame (1560×860) ----------
+    this.layout = new Container('creationLayout');
+    this.layout.widthInPixels = 1560;
+    this.layout.heightInPixels = 860;
+    this.layout.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+    this.layout.verticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
+    this.layout.isPointerBlocker = true;
+    this.texture.addControl(this.layout);
+
+    this.buildStage();
+    this.buildPanel();
+    this.syncClass();
+    this.syncLoadoutButtons();
+    this.syncSkinLabel();
   }
 
-  /** Controls that should keep the clear (intentional click targets). */
-  private exemptFocus = new Set<string>();
+  get hostTexture(): AdvancedDynamicTexture { return this.texture; }
+
+  /** px placement: explicit LEFT/TOP so the alignment delta is 0. */
+  private pin(c: Control, x: number, y: number, w = 0, h = 0): void {
+    c.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
+    c.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
+    c.leftInPixels = x;
+    c.topInPixels = y;
+    if (w > 0) c.widthInPixels = w;
+    if (h > 0) c.heightInPixels = h;
+  }
+
+  /**
+   * Framed box: outer Rectangle = frame colour, inner Rectangle (2px
+   * inset) = fill. Children go on the INNER rectangle. (v8 Container has
+   * no borderColor/borderWidth.)
+   */
+  private makeBox(name: string, x: number, y: number, w: number, h: number, fill: string, frame?: string): { outer: Rectangle; inner: Rectangle } {
+    const outer = new Rectangle(name);
+    outer.background = frame ?? fill;
+    this.pin(outer, x, y, w, h);
+    const inner = new Rectangle(name + 'Inner');
+    inner.background = fill;
+    // child of `outer` — inset is relative to the OUTER box
+    this.pin(inner, 2, 2, w - 4, h - 4);
+    outer.addControl(inner);
+    return { outer, inner };
+  }
+
+  // ============================== STAGE (left 905px) ==============================
+  private buildStage(): void {
+    const stage = new Container('creationStage');
+    this.pin(stage, 0, 0, 905, 860);
+    this.layout.addControl(stage);
+
+    this.title = new TextBlock('creationTitle', 'CATS OF PURFECTION');
+    this.title.fontSize = 44;
+    this.title.color = '#f2f5fa';
+    this.title.isPointerBlocker = false;
+    this.pin(this.title, 36, 20, 800, 60);
+    stage.addControl(this.title);
+
+    // hair markers flanking the stage centre (452px)
+    this.stageHairL = this.makeHair('stageHairL', 336, 150);
+    this.stageHairR = this.makeHair('stageHairR', 468, 150);
+    stage.addControl(this.stageHairL);
+    stage.addControl(this.stageHairR);
+
+    // class banner over the avatar
+    const b = this.makeBox('stageBanner', 172, 64, 560, 40, '#0a10188c', '#2a3a55');
+    this.stageBanner = b.inner;
+    stage.addControl(b.outer);
+    this.stageBannerText = new TextBlock('stageBannerText', '');
+    this.stageBannerText.fontSize = 15;
+    this.stageBannerText.color = '#e8ecf4';
+    this.stageBannerText.isPointerBlocker = false;
+    this.stageBannerText.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+    this.stageBannerText.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
+    this.stageBannerText.leftInPixels = 0;
+    this.stageBannerText.topInPixels = 10;
+    this.stageBanner.addControl(this.stageBannerText);
+
+    this.stageHint = new TextBlock(
+      'stageHint', 'orbit: drag mouse   ·   zoom: wheel   ·   right-click: pan'
+    );
+    this.stageHint.fontSize = 12;
+    this.stageHint.color = '#4a5568';
+    this.stageHint.isPointerBlocker = false;
+    this.stageHint.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+    this.stageHint.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
+    this.pin(this.stageHint, 152, 822, 600, 24);
+    stage.addControl(this.stageHint);
+  }
+
+  private makeHair(name: string, x: number, y = 150): Container {
+    const b = this.makeBox(name, x, y, 100, 52, '#080e18bf', '#2a3a55');
+    const t = new TextBlock(name + 'T', 'HAIR');
+    t.fontSize = 14;
+    t.color = '#8fb0dd';
+    t.isPointerBlocker = false;
+    t.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+    t.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
+    t.leftInPixels = 0;
+    t.topInPixels = 18;
+    b.inner.addControl(t);
+    return b.outer;
+  }
+
+  // ============================== RIGHT COLUMN (x905, w655) ==============================
+  private buildPanel(): void {
+    const panel = new Container('creationPanel');
+    this.pin(panel, 905, 0, 655, 860);
+    this.layout.addControl(panel);
+
+    // version tag — top-right of the column (centered in a fixed box)
+    this.version = new TextBlock('creationVersion', 'COP · v9.7.0.7 · preview');
+    this.version.fontSize = 11;
+    this.version.color = '#4a5568';
+    this.version.isPointerBlocker = false;
+    this.version.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+    this.version.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
+    this.pin(this.version, 655 - 210, 12, 198, 18);
+    panel.addControl(this.version);
+
+    // name plate: big name (left) + tag badge (right, fixed box, centered)
+    this.nameDisplay = new TextBlock('creationNameDisplay', 'FELIX');
+    this.nameDisplay.fontSize = 34;
+    this.nameDisplay.color = '#f2f5fa';
+    this.nameDisplay.isPointerBlocker = false;
+    this.pin(this.nameDisplay, 30, 110, 420, 44);
+    panel.addControl(this.nameDisplay);
+
+    this.nameTag = new Rectangle('creationNameTag');
+    this.nameTag.background = '#39c2ff';
+    this.pin(this.nameTag, 595 - 130, 116, 110, 28);
+    panel.addControl(this.nameTag);
+    this.nameTagText = new TextBlock('creationNameTagText', '#0001');
+    this.nameTagText.fontSize = 14;
+    this.nameTagText.color = '#06121c';
+    this.nameTagText.isPointerBlocker = false;
+    this.nameTagText.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+    this.nameTagText.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
+    this.nameTagText.leftInPixels = 0;
+    this.nameTagText.topInPixels = 6;
+    this.nameTag.addControl(this.nameTagText);
+
+    this.clanText = new TextBlock('creationClan', 'CLAN // Felix Corps');
+    this.clanText.fontSize = 15;
+    this.clanText.color = '#8b93a5';
+    this.clanText.isPointerBlocker = false;
+    this.pin(this.clanText, 30, 204, 595, 20);
+    panel.addControl(this.clanText);
+
+    this.classLabel = new TextBlock('creationClassLabel', 'CLASS');
+    this.classLabel.fontSize = 13;
+    this.classLabel.color = '#5a6478';
+    this.classLabel.isPointerBlocker = false;
+    this.pin(this.classLabel, 30, 238, 595, 18);
+    panel.addControl(this.classLabel);
+
+    // class cards — Destiny-style stacked cards with a select outline
+    const order: ClassId[] = ['hunter', 'titan', 'warlock'];
+    order.forEach((id, i) => {
+      const x = 30, y = 270 + i * 84, w = 595, h = 76;
+
+      const outline = new Rectangle(`classOutline_${id}`);
+      outline.background = 'rgba(255,255,255,0.08)';
+      this.pin(outline, x, y, w, h);
+      panel.addControl(outline);
+
+      const card = new Rectangle(`classCard_${id}`);
+      card.background = '#101826ee';
+      this.pin(card, 3, 3, w - 6, h - 6);
+      outline.addControl(card);
+
+      const accent = new Rectangle(`classAccent_${id}`);
+      accent.background = CLASS_ACCENT[id];
+      this.pin(accent, 0, 0, 5, h - 6);
+      card.addControl(accent);
+
+      const label = new TextBlock(`classLabel_${id}`, CLASSES[id].displayName);
+      label.fontSize = 24;
+      label.color = '#f2f5fa';
+      label.isPointerBlocker = false;
+      this.pin(label, 30, 10, 300, 32);
+      card.addControl(label);
+
+      const sub = new TextBlock(`classSub_${id}`, CLASSES[id].tagline);
+      sub.fontSize = 12;
+      sub.color = '#8b93a5';
+      sub.isPointerBlocker = false;
+      this.pin(sub, 30, 44, 400, 18);
+      card.addControl(sub);
+
+      const sel = new TextBlock(`classSel_${id}`, '');
+      sel.fontSize = 13;
+      sel.color = CLASS_ACCENT[id];
+      sel.isPointerBlocker = false;
+      sel.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+      sel.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
+      this.pin(sel, w - 150, 28, 120, 18);
+      card.addControl(sel);
+
+      card.onPointerClickObservable.add(() => { this.selectClass(id);
+      });
+
+      this.cards.set(id, card);
+      this.outlines.set(id, outline);
+      this.cardLabels.set(id, label);
+      this.cardSubs.set(id, sub);
+      this.cardSel.set(id, sel);
+      this.cardAccents.set(id, accent);
+    });
+
+    // ---------- select panel ----------
+    const s = this.makeBox('creationSelect', 30, 540, 595, 300, '#0a1018bf', '#2a3a55');
+    this.select = s.inner;
+    panel.addControl(s.outer);
+
+    this.selectTitle = new TextBlock('creationSelectTitle', 'SELECT CHARACTER');
+    this.selectTitle.fontSize = 15;
+    this.selectTitle.color = '#8b93a5';
+    this.selectTitle.isPointerBlocker = false;
+    this.pin(this.selectTitle, 20, 14, 400, 20);
+    this.select.addControl(this.selectTitle);
+
+    // name entry (InputText — canvas focus routes keys to the focused
+    // control; Enter commits)
+    this.nameInput = new InputText('nameInput', '');
+    this.nameInput.fontSize = 20;
+    this.nameInput.color = '#f2f5fa';
+    this.nameInput.background = '#0d1420';
+    this.nameInput.focusedBackground = '#12203a';
+    this.nameInput.placeholderText = 'enter a name…';
+    this.nameInput.placeholderColor = '#3a4557';
+    this.pin(this.nameInput, 20, 44, 430, 36);
+    this.select.addControl(this.nameInput);
+    this.nameInput.onKeyboardEventProcessedObservable.add((evt) => {
+      if (evt.type !== 'keydown' || evt.key !== 'Enter') return;
+      // v8 quirk: processKey(RETURN) clears focusedControl — re-set it
+      // (DevConsole pattern) or the input loses focus after every Enter.
+      this.texture.focusedControl = this.nameInput;
+      this.launch();
+    });
+
+    this.nameError = new TextBlock('nameError', '');
+    this.nameError.fontSize = 11;
+    this.nameError.color = '#ff5a5a';
+    this.nameError.isPointerBlocker = false;
+    this.pin(this.nameError, 20, 82, 430, 16);
+    this.select.addControl(this.nameError);
+
+    // skin cycler (top-right of the name row)
+    const sk = this.makeBox('skinBtn', 458, 44, 117, 36, '#141e30', '#3a5070');
+    this.skinBtn = sk.outer;
+    this.select.addControl(sk.outer);
+    this.skinLabel = new TextBlock('skinLabel', '');
+    this.skinLabel.fontSize = 12;
+    this.skinLabel.color = '#b8c2d4';
+    this.skinLabel.isPointerBlocker = false;
+    this.skinLabel.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+    this.skinLabel.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
+    this.skinLabel.leftInPixels = 0;
+    this.skinLabel.topInPixels = 10;
+    sk.inner.addControl(this.skinLabel);
+    this.skinBtn.onPointerClickObservable.add(() => { this.cycleSkin();
+    });
+
+    // loadout quick-swap row: one button per role (cycles that role's
+    // roster weapons into the equipped slot)
+    WEAPON_ROLES.forEach((role, i) => {
+      const b = this.makeBox(`loadoutBtn_${role}`, 20 + i * 187, 108, 181, 48, '#101826ee', '#2a3a55');
+      this.loadoutBtns.set(role, b.outer);
+      this.select.addControl(b.outer);
+      const lbl = new TextBlock(`loadoutLbl_${role}`, '');
+      lbl.fontSize = 13;
+      lbl.color = '#dfe6f2';
+      lbl.isPointerBlocker = false;
+      lbl.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+      lbl.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
+      lbl.leftInPixels = 0;
+      lbl.topInPixels = 16;
+      b.inner.addControl(lbl);
+      this.loadoutLabels.set(role, lbl);
+      b.outer.onPointerClickObservable.add(() => { this.cycleEquipped(role);
+      });
+    });
+
+    // keybinds + start
+    const kb = this.makeBox('keybindsBtn', 20, 170, 272, 44, '#141e30', '#3a5070');
+    this.keybindsBtn = kb.outer;
+    this.select.addControl(kb.outer);
+    this.keybindsLabel = new TextBlock('keybindsLabel', 'KEYBINDS');
+    this.keybindsLabel.fontSize = 15;
+    this.keybindsLabel.color = '#dfe6f2';
+    this.keybindsLabel.isPointerBlocker = false;
+    this.keybindsLabel.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+    this.keybindsLabel.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
+    this.keybindsLabel.leftInPixels = 0;
+    this.keybindsLabel.topInPixels = 13;
+    kb.inner.addControl(this.keybindsLabel);
+    this.keybindsBtn.onPointerClickObservable.add(() => { this.callbacks.onKeybinds();
+    });
+
+    const st = this.makeBox('creationStart', 20, 228, 555, 46, '#39c2ff', '#39c2ff');
+    this.start = st.outer;
+    this.select.addControl(st.outer);
+    this.startLabel = new TextBlock('creationStartLabel', 'START');
+    this.startLabel.fontSize = 20;
+    this.startLabel.color = '#06121c';
+    this.startLabel.isPointerBlocker = false;
+    this.startLabel.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+    this.startLabel.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
+    this.startLabel.leftInPixels = 0;
+    this.startLabel.topInPixels = 12;
+    st.inner.addControl(this.startLabel);
+    this.start.onPointerClickObservable.add(() => { this.launch();
+    });
+  }
+
+  // ============================== STATE ==============================
+  private selectClass(id: ClassId): void {
+    if (id === this.classId) return;
+    // a DEFAULT loadout follows the class (fresh character); a customized
+    // one is the player's and is kept (the role weapons are the same
+    // roster, so nothing breaks either way)
+    if (isDefaultLoadout(this.loadout, this.classId)) {
+      this.loadout = defaultLoadout(id);
+    }
+    this.classId = id;
+    this.syncClass();
+    this.syncLoadoutButtons(); // reseeded loadout -> refresh the button labels
+    this.callbacks.onClassSelected(id);
+  }
+
+  private syncClass(): void {
+    for (const id of Object.keys(CLASSES) as ClassId[]) {
+      const sel = this.classId === id;
+      const outline = this.outlines.get(id)!;
+      outline.background = sel ? CLASS_ACCENT[id] : 'rgba(255,255,255,0.08)';
+      const label = this.cardLabels.get(id)!;
+      label.color = sel ? CLASS_ACCENT[id] : '#f2f5fa';
+      this.cardSel.get(id)!.text = sel ? '✓ SELECTED' : '';
+      this.cardAccents.get(id)!.background = sel ? CLASS_ACCENT[id] : '#2a3a55';
+    }
+    const cls = CLASSES[this.classId];
+    this.stageBannerText.text =
+      `${cls.displayName.toUpperCase()}  ◆  ${cls.stats.maxHp} HP  ·  ${cls.stats.sprintSpeed.toFixed(1)} m/s sprint`;
+    this.stageHairL.background = CLASS_ACCENT[this.classId];
+    this.stageHairR.background = CLASS_ACCENT[this.classId];
+    this.nameDisplay.text = this.nameInput.text || 'FELIX';
+    this.nameTagText.text = this.tag ?? '#0001';
+    this.nameTag.isVisible = this.tag !== undefined || this.nameInput.text !== '';
+  }
+
+  private syncLoadoutButtons(): void {
+    for (const role of WEAPON_ROLES) {
+      const w = WEAPONS[this.loadout[role].equipped];
+      this.loadoutLabels.get(role)!.text = w
+        ? `${role.toUpperCase()}  ${w.displayName}`
+        : role.toUpperCase();
+    }
+  }
+
+  /** Cycle the EQUIPPED weapon of a role through its roster. */
+  private cycleEquipped(role: WeaponRole): void {
+    const roster = weaponsByRole(role);
+    if (roster.length < 2) return;
+    const rack = this.loadout[role];
+    let i = roster.findIndex((w) => w.id === rack.equipped);
+    i = (i + 1) % roster.length;
+    rack.equipped = roster[i].id;
+    this.syncLoadoutButtons();
+  }
+
+  private cycleSkin(): void {
+    this.skinIndex = (this.skinIndex + 1) % this.skinList.length;
+    this.skin = this.skinList[this.skinIndex].id;
+    this.syncSkinLabel();
+    this.callbacks.onSkinSelected(this.skin);
+  }
+
+  private syncSkinLabel(): void {
+    const s = this.skinList[this.skinIndex];
+    this.skinLabel.text = s ? s.label : 'SKIN · None (base cat)';
+  }
+
+  /** START button / Enter: validate the name and launch. */
+  private launch(): void {
+    const name = this.nameInput.text.trim();
+    if (!name) {
+      this.nameError.text = 'enter a name first';
+      return;
+    }
+    if (name.length > 16) {
+      this.nameError.text = 'max 16 characters';
+      return;
+    }
+    this.nameError.text = '';
+    this.callbacks.onLaunch(name, this.classId, cloneLoadout(this.loadout), this.skin);
+  }
+
+  // ============================== LIFECYCLE ==============================
+  /** Focus the name field (called on open + when returning from settings). */
+  focusName(): void {
+    this.texture.focusedControl = this.nameInput;
+  }
+
+  /** Re-route canvas focus to the GUI (v8 keyboard routing). */
+  refocus(): void {
+    this.canvas.focus();
+    this.focusName();
+  }
+
+  /** Park/restore the interactive panel (settings page opens on top). */
+  setPanelVisible(v: boolean): void {
+    this.layout.isVisible = v;
+    this.veil.isVisible = v;
+  }
+
+  open(): void {
+    this.setPanelVisible(true);
+    this.refocus();
+  }
 
   dispose(): void {
-    this.canvas.removeEventListener('pointerup', this.onCanvasPointerUp);
     this.texture.dispose();
-  }
-
-  get selectedClass(): ClassId {
-    return this.selected;
-  }
-
-  private select(classId: ClassId): void {
-    this.selected = classId;
-    // Class presets define per-role defaults (decision 16) — a class change
-    // on the creation screen resets the pick to the new class's kit.
-    this.loadout = defaultLoadout(classId);
-    this.refreshLoadoutLabels();
-    const preset = GameConfig.classes[classId];
-    for (const [id, card] of this.cards) {
-      card.background = id === classId ? `${preset.color}55` : '#151b2b';
-    }
-    const s = preset.stats;
-    this.desc.text = preset.description.length > 78 ? preset.description.slice(0, 77) + '…' : preset.description;
-    this.descStats.text = `HP ${s.maxHp}  ·  Walk ${s.walkSpeed}  ·  Sprint ${s.sprintSpeed}  ·  Jump ${s.jumpVelocity}  ·  Dmg x${s.damage}`;
-    const kit = this.loadout;
-    const wname = (id: string) => WEAPONS[id]?.displayName ?? id;
-    this.descKit.text = `Abilities: ${preset.abilities.join(', ')}   ·   Loadout: ${wname(kit.primary)} / ${wname(kit.special)} / ${wname(kit.heavy)}`;
-    this.callbacks.onClassSelected?.(classId);
-  }
-
-  /** Cycle a role slot to the next roster weapon for that role (wraps). */
-  private cycleLoadout(role: WeaponRole): void {
-    const options = weaponsByRole(role);
-    if (options.length < 2) return;
-    const cur = this.loadout[role];
-    const idx = options.findIndex((w) => w.id === cur);
-    const next = options[(idx + 1) % options.length];
-    this.loadout = { ...this.loadout, [role]: next.id };
-    this.refreshLoadoutLabels();
-    const preset = GameConfig.classes[this.selected];
-    const wname = (id: string) => WEAPONS[id]?.displayName ?? id;
-    const kit = this.loadout;
-    this.descKit.text = `Abilities: ${preset.abilities.join(', ')}   ·   Loadout: ${wname(kit.primary)} / ${wname(kit.special)} / ${wname(kit.heavy)}`;
-  }
-
-  /** Cycle the skin button to the next pack (wraps back to None). */
-  private cycleSkin(): void {
-    const n = this.skinOptions.length;
-    if (n < 2) return;
-    const idx = this.skinOptions.findIndex((o) => o.id === this.skinId);
-    this.skinId = this.skinOptions[(idx + 1) % n].id;
-    this.refreshSkinLabel();
-    this.callbacks.onSkinSelected?.(this.skinId === 'none' ? undefined : this.skinId);
-  }
-
-  private refreshSkinLabel(): void {
-    const o = this.skinOptions.find((o) => o.id === this.skinId);
-    this.skinLabel.text = o ? o.label : 'SKIN · None (base cat)';
-    if (!o) this.skinId = 'none';
-  }
-
-  /** Refresh the role buttons: "PRIMARY · Pistol" (role in small caps). */
-  private refreshLoadoutLabels(): void {
-    for (const [role, lbl] of this.loadoutLabels) {
-      const w = WEAPONS[this.loadout[role]];
-      lbl.text = `${role.toUpperCase()} · ${w ? w.displayName : this.loadout[role]}`;
-    }
-  }
-
-  private refreshStartState(): void {
-    const ready = this.nameInput.text.trim().length > 0;
-    this.startBg.background = ready ? '#1d4ed8' : '#1f2937';
-    this.startLabel.color = ready ? '#ffffff' : '#6b7280';
   }
 }

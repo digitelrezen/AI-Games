@@ -1,3 +1,4 @@
+import { STASH_SIZE, WEAPON_ROLES, emptyRoleLoadout } from '../weapons/WeaponTypes';
 import type { Loadout, WeaponDef, WeaponRole } from '../weapons/WeaponTypes';
 
 /**
@@ -154,10 +155,68 @@ export function weaponsByRole(role: WeaponRole): WeaponDef[] {
   return Object.values(WEAPONS).filter((w) => w.role === role);
 }
 
-/** Class-preset default loadout, used to seed a fresh profile. */
+/**
+ * Class-preset default loadout (rack form), used to seed a fresh profile
+ * and to migrate pre-rack profiles (2026-12-03 loadout rework).
+ */
 export function defaultLoadout(classId: ClassId): Loadout {
   const l = CLASSES[classId].loadout;
-  return { primary: l.primary, special: l.special, heavy: l.heavy };
+  return {
+    primary: emptyRoleLoadout(l.primary),
+    special: emptyRoleLoadout(l.special),
+    heavy: emptyRoleLoadout(l.heavy)
+  };
+}
+
+/**
+ * Normalize ANY stored loadout into the rack form (2026-12-03). Accepts the
+ * pre-rack shape `{ primary: 'smg', ... }`, the rack shape, or a mix;
+ * unknown/missing weapon ids fall back per-role to the class default.
+ * ProfileStore.load and the inventory picker share this one migrator.
+ */
+export function normalizeLoadout(raw: unknown, classId: ClassId): Loadout {
+  const defaults = defaultLoadout(classId);
+  const out = {
+    primary: emptyRoleLoadout(defaults.primary.equipped),
+    special: emptyRoleLoadout(defaults.special.equipped),
+    heavy: emptyRoleLoadout(defaults.heavy.equipped)
+  } as Loadout;
+  if (!raw || typeof raw !== 'object') return out;
+  const r = raw as Record<string, unknown>;
+  for (const role of WEAPON_ROLES) {
+    const cell = r[role];
+    if (typeof cell === 'string') {
+      // pre-rack shape: plain equipped id
+      if (WEAPONS[cell] && WEAPONS[cell].role === role) out[role].equipped = cell;
+      continue;
+    }
+    if (cell && typeof cell === 'object') {
+      const c = cell as Record<string, unknown>;
+      if (typeof c.equipped === 'string' && WEAPONS[c.equipped] && WEAPONS[c.equipped].role === role) {
+        out[role].equipped = c.equipped;
+      }
+      if (Array.isArray(c.stash)) {
+        for (let i = 0; i < STASH_SIZE; i++) {
+          const w = c.stash[i];
+          if (typeof w === 'string' && WEAPONS[w] && WEAPONS[w].role === role) out[role].stash[i] = w;
+        }
+      }
+    }
+  }
+  // a weapon may only live in one place: dedupe across the whole loadout
+  // (keep first occurrence), so the picker's "unused" math stays honest.
+  const seen = new Set<string>();
+  for (const role of WEAPON_ROLES) {
+    const rack = out[role];
+    const keep = (id: string): string | null => {
+      if (seen.has(id)) return null;
+      seen.add(id);
+      return id;
+    };
+    rack.equipped = keep(rack.equipped) ?? rack.equipped;
+    rack.stash = rack.stash.map((w) => (w ? keep(w) : null));
+  }
+  return out;
 }
 
 export const GameConfig = {

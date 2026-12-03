@@ -39,6 +39,10 @@ export const DEFAULT_KEYBINDS: KeybindConfig = {
   // Edge-triggered by the Game (pressed() read before the player update);
   // rebindable like everything else (decision 2).
   map: { keys: ['KeyM'], mode: 'hold' },
+  // Inventory (2026-12-03, user spec: "press I should open to something
+  // like [the Destiny character screen]"). Edge-triggered by the Game
+  // (OPEN only; while up, the screen's capture listener owns the key).
+  inventory: { keys: ['KeyI'], mode: 'hold' },
   // Weapon role slots (task 5, decision 16): 1=primary, 2=special,
   // 3=heavy. Edge-triggered by the Game via pressed(); rebindable.
   weapon1: { keys: ['Digit1'], mode: 'hold' },

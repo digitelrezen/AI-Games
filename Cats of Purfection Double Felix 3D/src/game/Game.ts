@@ -18,10 +18,12 @@ import { SEGMENT_NAMES, type SegmentName } from '../effects/gore/SegmentedBody';
 import { HUD, HudMapData } from '../ui/HUD';
 import { CreationScreen } from '../ui/CreationScreen';
 import { SettingsScreen } from '../ui/SettingsScreen';
+import { InventoryScreen } from '../ui/InventoryScreen';
 import { codeFromFriendly, keyLabel } from '../input/KeyLabels';
 import { PlayerProfile, ProfileStore } from '../systems/PlayerProfile';
 import { HitscanWeapon } from '../weapons/HitscanWeapon';
 import { WeaponSlots } from '../weapons/WeaponSlots';
+import type { RoleLoadout } from '../weapons/WeaponTypes';
 import { WEAPONS, defaultLoadout } from './GameConfig';
 import { DamagePipeline } from '../systems/DamagePipeline';
 import { EntityRegistry } from '../systems/EntityRegistry';
@@ -68,6 +70,7 @@ export class Game {
   private creation: CreationScreen | null = null;
   /** Keybinds settings page (controls pass) — lazily created. */
   private settingsScreen: SettingsScreen | null = null;
+  private inventoryScreen: InventoryScreen | null = null;
   private lastTime = 0;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -230,6 +233,7 @@ export class Game {
   private showCreation(existing?: PlayerProfile | null): void {
     this.player.controller.inputEnabled = false;
     this.player.controller.preview = true; // orbit the avatar so the pick is visible
+    this.player.controller.previewFrame = 'select'; // avatar left of centre (select layout)
     if (document.pointerLockElement) document.exitPointerLock();
     // canvas focus routes keyboard to the GUI's focused control (v8)
     this.canvas.focus();
@@ -256,7 +260,8 @@ export class Game {
       },
       existing?.loadout,
       existing?.skin,
-      this.assets.pickerList()
+      this.assets.pickerList(),
+      existing ? `#${existing.id.slice(-4).toUpperCase()}` : undefined
     );
     this.creation.open();
   }
@@ -278,6 +283,7 @@ export class Game {
    * pointer events, leaving a second ADT's controls visible but dead).
    * While the page is up the console root is parked so the page is the
    * sole interactive surface; its pre-open visibility is restored on close.
+   * (The inventory screen shares the same host + parking pattern.)
    */
   openSettings(): void {
     if (this.settingsScreen) return;
@@ -319,6 +325,57 @@ export class Game {
     this.canvas.focus();
   }
 
+  /**
+   * Open the inventory screen (2026-12-03, user spec: "press I should open to
+   * something like [Destiny character screen]"). Hosted on the dev console's
+   * ADT (same parking pattern as the settings page — one interactive
+   * fullscreen ADT at a time, §14.19). The player's own avatar is shown
+   * centre-frame via the creation-style orbit (previewFrame 'center') and
+   * the viewmodels are parked so the full body reads clean. While it is up
+   * the screen owns the keyboard (capture phase) and the player controller
+   * is gated; the world (squad, enemies, PvP teams) keeps simulating behind
+   * it — the inventory edits the LIVE profile.loadout, and a changed
+   * EQUIPPED weapon rebuilds that role's weapon instance in place.
+   */
+  openInventory(): void {
+    if (this.inventoryScreen || !this.profile) return;
+    if (this.creation || this.settingsScreen) return;
+    if (document.pointerLockElement) document.exitPointerLock();
+    this.player.controller.inputEnabled = false;
+    // park the console root (remember state) + drop ADT focus, like settings
+    this.consoleWasOpen = this.devConsole.isVisible;
+    if (this.consoleWasOpen) this.devConsole.setRootVisible(false);
+    this.devConsole.hostTexture.focusedControl = null;
+    this.canvas.blur();
+    // park viewmodels, then orbit the player's own avatar centre-frame
+    for (const w of this.weapons.allEquipped()) w.detachFromCamera();
+    this.player.controller.preview = true;
+    this.player.controller.previewFrame = 'center';
+    const prof = this.profile;
+    const kb = this.player.controller.keybinds;
+    if (!kb) return;
+    this.inventoryScreen = new InventoryScreen(this.devConsole.hostTexture, prof, kb, {
+      onClose: () => this.closeInventory(),
+      onChange: (equippedChanged) => {
+        ProfileStore.save(prof);
+        if (equippedChanged) this.loadLoadout(prof);
+      }
+    });
+    this.inventoryScreen.open();
+  }
+
+  /** Tear the inventory down and restore the first-person view. */
+  closeInventory(): void {
+    if (!this.inventoryScreen) return;
+    this.inventoryScreen.dispose();
+    this.inventoryScreen = null;
+    this.player.controller.preview = false; // normal update re-pins the camera to the eye
+    this.weapons.currentWeapon?.attachToCamera(this.player.controller.camera);
+    if (this.consoleWasOpen) this.devConsole.setRootVisible(true);
+    this.consoleWasOpen = false;
+    this.canvas.focus();
+  }
+
   /** Activate a profile and go live: class stats + tint applied, run begins. */
   private beginRun(profile: PlayerProfile): void {
     this.profile = profile;
@@ -340,19 +397,22 @@ export class Game {
    */
   private loadLoadout(profile: PlayerProfile): void {
     const cam = this.player.controller.camera;
+    const keep = this.weapons.currentIndexSlot; // active role — restored below
     this.weapons.dispose();
     const defaults = defaultLoadout(profile.classId);
     const kit = profile.loadout ?? defaults;
     const built: (HitscanWeapon | null)[] = [];
     this.weapons.roles.forEach((role, i) => {
-      const id = kit[role] ?? defaults[role] ?? 'pistol';
+      const rack = kit[role] ?? defaults[role];
+      const id = rack?.equipped ?? defaults[role].equipped ?? 'pistol';
       const def = WEAPONS[id] ?? WEAPONS['pistol'];
       const w = new HitscanWeapon(this.scene, this.eventBus, def);
       w.attachOwner(this.player); // kill credit on hits (task 5)
       w.buildViewModel();
       built[i] = w;
     });
-    this.weapons.equipAll(built);
+    this.weapons.equipAll(built); // equipAll resets the active slot to primary...
+    if (built[keep]) this.weapons.equip(keep, built[keep]); // ...restore the role that was active
     this.weapons.currentWeapon?.attachToCamera(cam);
   }
 
@@ -408,14 +468,24 @@ export class Game {
 
   private registerConsoleCommands(): void {
     this.devConsole.registerCommand('help', () =>
-      'commands: help | map | respawn | kill | dummy [n] | dclear | killbot | squad | loadout | pos | clear | lan | mode <tdm|ctf|tpc|pve> | gore <on|off> | chop <segment> | binds | bind <action> <key> | bindmode <action> <hold|toggle> | bindreset'
+      'commands: help | map | inv | respawn | kill | dummy [n] | dclear | killbot | squad | loadout | pos | clear | lan | mode <tdm|ctf|tpc|pve> | gore <on|off> | chop <segment> | binds | bind <action> <key> | bindmode <action> <hold|toggle> | bindreset'
     );
     this.devConsole.registerCommand('loadout', () => {
       if (!this.profile) return 'no active profile';
       const kit = this.profile.loadout ?? defaultLoadout(this.profile.classId);
-      const nm = (id: string) => WEAPONS[id]?.displayName ?? id;
+      const nm = (id: string | null) => (id ? WEAPONS[id]?.displayName ?? id : '—');
+      const rack = (r: RoleLoadout) =>
+        `${nm(r.equipped)} [${r.stash.map(nm).join(' | ') || 'no stashes'}]`;
       const active = this.weapons.currentWeapon;
-      return `loadout: ${nm(kit.primary)} / ${nm(kit.special)} / ${nm(kit.heavy)} | active: ${active ? active.name : '—'} (${this.weapons.roleAt(this.weapons.currentIndexSlot)})`;
+      return `loadout: P ${rack(kit.primary)} · S ${rack(kit.special)} · H ${rack(kit.heavy)} | active: ${active ? active.name : '—'} (${this.weapons.roleAt(this.weapons.currentIndexSlot)})`;
+    });
+    this.devConsole.registerCommand('inv', () => {
+      if (this.inventoryScreen) {
+        this.closeInventory();
+        return 'inventory closed';
+      }
+      this.openInventory();
+      return 'inventory opened (I / Esc closes it · click a weapon slot for details)';
     });
     this.devConsole.registerCommand('map', () => {
       this.hud.toggleMap();
@@ -553,8 +623,9 @@ export class Game {
     // the console is open, or the creation screen is showing
     const kb = this.player.controller.keybinds;
     if (kb && kb.pressed('map') && !this.creation) this.hud.toggleMap();
-    // weapon role swap (task 5): 1=primary 2=special 3=heavy (rebindable)
-    if (kb && this.profile) {
+    // weapon role swap (task 5): 1=primary 2=special 3=heavy (rebindable) —
+    // suppressed while a panel owns the screen (inventory/settings/console)
+    if (kb && this.profile && !this.inventoryScreen && !this.settingsScreen && !this.consoleOpen) {
       if (kb.pressed('weapon1')) this.weapons.switchTo(0);
       else if (kb.pressed('weapon2')) this.weapons.switchTo(1);
       else if (kb.pressed('weapon3')) this.weapons.switchTo(2);
@@ -565,12 +636,21 @@ export class Game {
     if (kb && this.profile && !this.settingsScreen && !this.consoleOpen) {
       if (kb.pressed('settings') && !this.player.controller.isLocked) this.openSettings();
     }
-    this.player.controller.inputEnabled = !(this.hud.mapOpen || this.consoleOpen || this.creation !== null || this.settingsScreen !== null);
+    // inventory (2026-12-03): I toggles. OPEN is edge-triggered here from the
+    // normal keybinds path (only while the inventory is CLOSED — while it is
+    // UP the screen's capture-phase listener eats the key and closes it via
+    // its own callback, so no double-handling). Works from pointer-locked:
+    // openInventory exits the lock first.
+    if (kb && this.profile && this.creation === null && !this.settingsScreen && !this.inventoryScreen && !this.consoleOpen) {
+      if (kb.pressed('inventory')) this.openInventory();
+    }
+    this.player.controller.inputEnabled = !(this.hud.mapOpen || this.consoleOpen || this.creation !== null || this.settingsScreen !== null || this.inventoryScreen !== null);
 
     this.player.update(dt);
     this.squad.update(dt);
     this.pvpTeam.update(dt); // no-op while parked; runs the bot team in PvP
     this.modeManager.update(dt);
+    if (this.inventoryScreen) this.inventoryScreen.update(dt); // hint label sync
     this.hud.setTeamScore(this.modeManager.active && this.modeManager.mode ? this.modeManager.mode.score() : null);
     this.weapons.update(dt);
     this.stats.update(dt);
@@ -584,6 +664,7 @@ export class Game {
     this.damagePipeline.dispose();
     this.creation?.dispose();
     this.settingsScreen?.dispose();
+    this.inventoryScreen?.dispose();
     this.player.dispose();
     this.weapons.dispose();
     this.assets.dispose(); // cached glTF containers

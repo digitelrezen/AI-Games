@@ -90,6 +90,12 @@ export class PlayerController {
    * its last heading.
    */
   preview = false;
+  /**
+   * Preview framing (2026-12-03 select/inventory rework): 'select' puts the
+   * avatar ~30% from the LEFT edge (character-select stage); 'center' puts
+   * it dead centre (inventory screen). Both orbit the player position.
+   */
+  previewFrame: 'select' | 'center' = 'center';
   private previewYaw = 0;
 
   constructor(
@@ -216,9 +222,33 @@ export class PlayerController {
         this.position.y + 0.4,
         this.position.z + Math.cos(a) * r
       );
-      this.camera.setTarget(new Vector3(this.position.x, this.position.y - 0.9, this.position.z));
-      const side = 1.8; // flip sign if the cat lands RIGHT of the panel
-      this.previewSide.set(Math.cos(a) * side, 0, -Math.sin(a) * side);
+      const avatar = new Vector3(this.position.x, this.position.y - 0.9, this.position.z);
+      this.camera.setTarget(avatar); // establish orientation first...
+      if (this.previewFrame === 'select') {
+        // ...then look PAST the avatar (to its right) so the avatar lands
+        // LEFT of frame centre — the character select layout keeps its
+        // right column clear. The CreationScreen px frame (1560 wide,
+        // centred) puts the stage-zone centre 328px left of the canvas
+        // centre at ANY resolution, so the shift is a fixed pixel offset
+        // converted to world units (reads live fov + canvas size so user
+        // settings scale the framing correctly).
+        // Screen-right = Cross(Up, forward) in Babylon's left-handed system
+        // (the same convention as rightFlat() — field-proven when the
+        // 2026-12-03 A/D fix made D steer screen-right again).
+        const forward = avatar.subtract(this.camera.position).normalize();
+        const right = Vector3.Cross(Vector3.Up(), forward).normalize();
+        const halfW = r * Math.tan(this.camera.fov / 2);
+        const aspect =
+          this.canvas.clientWidth / Math.max(1, this.canvas.clientHeight);
+        const shiftPx = 328; // canvas centre -> stage-zone centre
+        const shift =
+          shiftPx * (2 * halfW * aspect) / Math.max(1, this.canvas.clientWidth);
+        this.camera.setTarget(avatar.add(right.scale(shift)));
+      }
+      // No avatar re-pin: the target shift (select) or the centre framing
+      // does the work. (Legacy: the centered creation panel needed the cat
+      // nudged aside; the panel now lives in the right column.)
+      this.previewSide.set(0, 0, 0);
       this.input.endFrame();
       return;
     }
