@@ -10,7 +10,7 @@ import {
   Texture,
   Vector3
 } from '@babylonjs/core';
-import { GameConfig } from '../game/GameConfig';
+import { GameConfig, TeamId } from '../game/GameConfig';
 import { MapBase } from './MapBase';
 
 /**
@@ -21,6 +21,17 @@ import { MapBase } from './MapBase';
 export class TestArena extends MapBase {
   constructor(scene: Scene) {
     super(scene, 'TestArena');
+  }
+
+  /** Team spawn pads (task 8 PvP) — opposite corners of the arena. */
+  private teamSpawns: Record<TeamId, Vector3> = {
+    red: new Vector3(),
+    blue: new Vector3()
+  };
+
+  /** Team spawn points (the mode manager teleports actors onto these). */
+  getTeamSpawns(): Record<TeamId, Vector3> {
+    return this.teamSpawns;
   }
 
   build(): void {
@@ -68,6 +79,21 @@ export class TestArena extends MapBase {
 
   private buildGround(): void {
     const size = GameConfig.arena.size;
+    // Team spawn pads (task 8 PvP): visible discs on opposite corners —
+    // red (player's squad) near the PvE spawn side, blue (bot team) far.
+    this.teamSpawns = {
+      red: new Vector3(-size / 2 + 6, 0, size / 2 - 6),
+      blue: new Vector3(size / 2 - 6, 0, -size / 2 + 6)
+    };
+    for (const [team, p] of Object.entries(this.teamSpawns) as [TeamId, Vector3][]) {
+      const disc = MeshBuilder.CreateDisc(`teamSpawn_${team}`, { radius: 4, tessellation: 48 }, this.scene);
+      disc.position.set(p.x, 0.02, p.z);
+      const m = new StandardMaterial(`teamSpawnMat_${team}`, this.scene);
+      m.diffuseColor = team === 'red' ? new Color3(0.7, 0.15, 0.12) : new Color3(0.12, 0.3, 0.75);
+      m.emissiveColor = team === 'red' ? new Color3(0.25, 0.05, 0.04) : new Color3(0.04, 0.1, 0.25);
+      m.alpha = 0.9;
+      disc.material = m;
+    }
     const ground = MeshBuilder.CreateGround('ground', { width: size, height: size }, this.scene);
     const mat = new StandardMaterial('groundMat', this.scene);
     const tex = this.makeGridTexture();

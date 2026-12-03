@@ -1,16 +1,17 @@
 import { Mesh, Scene, Vector3 } from '@babylonjs/core';
 import { EntityBase } from '../EntityBase';
 import { EventBus, GameEvents } from '../../events/EventBus';
-import type { Actor } from '../actors/Actor';
+import { Actor } from '../actors/Actor';
 import type { SegmentedBody } from '../../effects/gore/SegmentedBody';
 import type { DestructibleBody } from '../../effects/gore/DestructibleBody';
+import type { Combatant } from '../Combatant';
 
 /**
  * Modular enemy base class.
  * Concrete enemies (step 2+) extend this and implement die().
  * Health, position and a simple damage pipeline are provided here.
  */
-export abstract class EnemyBase extends EntityBase {
+export abstract class EnemyBase extends EntityBase implements Combatant {
   abstract readonly name: string;
   health: number;
   maxHealth: number;
@@ -51,10 +52,11 @@ export abstract class EnemyBase extends EntityBase {
   /** Last hit point (world) — set by takeDamage, used by death events (task 7). */
   protected lastHitPoint: Vector3 | null = null;
 
-  takeDamage(amount: number, point?: Vector3, attacker?: Actor, mesh?: Mesh | null): void {
+  takeDamage(amount: number, point?: Vector3, attacker?: Combatant, mesh?: Mesh | null): void {
     if (this.isDead) return;
     if (point) this.lastHitPoint = point.clone();
-    if (attacker) this.lastAttacker = attacker;
+    // Kill credit is actor-only (same rule as Actor.lastAttacker).
+    if (attacker instanceof Actor) this.lastAttacker = attacker;
     this.health -= amount;
     // task 7: per-segment HP + gore, resolved by the hit mesh
     if (this.destructible && point && this.segmentBody) {

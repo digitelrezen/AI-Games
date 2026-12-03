@@ -2,8 +2,9 @@ import { DynamicTexture, Mesh, MeshBuilder, Scene, StandardMaterial, TransformNo
 import { EventBus, GameEvents } from '../../events/EventBus';
 import { ColliderBox } from '../../maps/MapBase';
 import { resolveCollision } from '../../maps/collision';
-import { ClassId, GameConfig } from '../../game/GameConfig';
+import { ClassId, GameConfig, TeamId } from '../../game/GameConfig';
 import { PlayerStats } from '../../systems/PlayerStats';
+import type { Combatant } from '../Combatant';
 import { CatAvatar } from '../player/CatAvatar';
 import { PlayerController } from '../player/PlayerController';
 import { SegmentedBody, type SegmentName } from '../../effects/gore/SegmentedBody';
@@ -22,6 +23,8 @@ export interface ActorOptions {
   /** Capability flags — e.g. ['revive'] for the "certain bots"
    *  (user 2026-12-02: only certain ones can revive). Data, not code. */
   capabilities?: string[];
+  /** Team tag (task 8 PvP). Default 'red' (the player's squad). */
+  team?: TeamId;
   /** Gore system (task 7) — this actor's segment damage / gore effects. */
   gore: GoreSystem;
 }
@@ -52,6 +55,12 @@ export class Actor {
   /** e.g. ['revive'] */
   capabilities: string[];
   /** Placeholder "certain ones" rule — data-driven (GameConfig.coop). */
+  /** Combatant root (task 8) — the avatar's render node, i.e. this
+   *  actor's world position for targeting / brain distance checks. */
+  get root(): TransformNode {
+    return this.avatar.root;
+  }
+
   get canRevive(): boolean {
     return this.capabilities.includes('revive');
   }
@@ -69,6 +78,12 @@ export class Actor {
   kills = 0;
   deaths = 0;
   lastAttacker: Actor | null = null;
+  /** Team tag (task 8 PvP) — 'red' = the player's squad default. */
+  team: TeamId;
+  /** True while a PvP mode is running (death = respawn, never "down"). */
+  pvp = false;
+  /** Where this actor respawns while pvp (their team's spawn pad). */
+  teamSpawn: Vector3 | null = null;
 
   /** Safe spot for timer respawn — run spawn for now; zones/checkpoints
    *  (task 13) set it per progress. */
@@ -118,6 +133,7 @@ export class Actor {
     this.isPlayer = opts.isPlayer;
     this.capabilities = opts.capabilities ?? [];
     this.formation = opts.formationOffset ?? { x: 0, z: 0 };
+    this.team = opts.team ?? 'red';
 
     const preset = GameConfig.classes[opts.classId];
     this.stats = new PlayerStats({
@@ -214,7 +230,10 @@ export class Actor {
     }
     if (this.isDead) {
       this.botRespawnTimer -= dt;
-      if (this.botRespawnTimer <= 0) this.respawnNearAnchor();
+      if (this.botRespawnTimer <= 0) {
+        if (this.pvp) this.respawnAtTeamSpawn();
+        else this.respawnNearAnchor();
+      }
       return;
     }
 
@@ -240,9 +259,11 @@ export class Actor {
 
   /** Damage an actor. During grace or while out of action it is ignored.
    *  `point`/`mesh` (task 7) feed per-segment damage + gore. */
-  takeDamage(amount: number, attacker?: Actor, point?: Vector3, mesh?: Mesh | null): void {
+  takeDamage(amount: number, point?: Vector3, attacker?: Combatant, mesh?: Mesh | null): void {
     if (this.isOutOfAction || this.graceTimer > 0) return;
-    if (attacker) this.lastAttacker = attacker;
+    // lastAttacker stays Actor-typed — only actors credit kills (revive,
+    // PvP scoring); instanceof narrows and rejects non-actors.
+    if (attacker instanceof Actor) this.lastAttacker = attacker;
     if (point) this.lastHitPoint = point.clone();
     this.hp -= amount;
     this.eventBus.emit(GameEvents.HpChanged, { actor: this, hp: this.hp, maxHp: this.maxHp });
@@ -264,6 +285,22 @@ export class Actor {
     if (this.lastHitPoint) {
       const delta = this.lastHitPoint.subtract(base);
       if (delta.lengthSquared() > 0.0001) dir.copyFrom(delta.normalize());
+    }
+    if (this.pvp) {
+      // PvP (task 8): death is death — ragdoll, then respawn at the team
+      // spawn. The down/revive model is PvE-only.
+      this.isDead = true;
+      this.deaths++;
+      this.botRespawnTimer = GameConfig.pvp.respawnDelay;
+      if (this.isPlayer) {
+        this.controller.inputEnabled = false;
+        if (document.pointerLockElement) document.exitPointerLock();
+      }
+      this.destructible.onDeath(this.lastHitPoint, base, dir);
+      this.avatar.root.setEnabled(false);
+      if (this.nameTagMesh) this.nameTagMesh.setEnabled(false);
+      this.eventBus.emit(GameEvents.ActorDied, { actor: this, downed: false, respawnIn: this.botRespawnTimer });
+      return;
     }
     if (this.isPlayer) {
       // Down — wait for a revive or the timer to the safe spot.
@@ -341,6 +378,60 @@ export class Actor {
     this.avatar.root.setEnabled(true);
     if (this.nameTagMesh) this.nameTagMesh.setEnabled(true);
     this.eventBus.emit(GameEvents.ActorRespawned, { actor: this, revived: false, by: null });
+  }
+
+  /** PvP return (task 8): respawn at the team's spawn pad with a jitter. */
+  respawnAtTeamSpawn(): void {
+    if (!this.isDead) return;
+    this.isDead = false;
+    this.botRespawnTimer = 0;
+    this.hp = this.maxHp;
+    this.graceTimer = GameConfig.coop.respawnGrace;
+    const p = (this.teamSpawn ?? this.respawnPoint).clone();
+    p.x += (Math.random() * 2 - 1) * 1.5;
+    p.z += (Math.random() * 2 - 1) * 1.5;
+    this.controller.teleport(p);
+    this.destructible.reattach();
+    this.standUp();
+    this.setVisible(true);
+    this.controller.inputEnabled = true;
+    this.eventBus.emit(GameEvents.HpChanged, { actor: this, hp: this.hp, maxHp: this.maxHp });
+    this.eventBus.emit(GameEvents.ActorRespawned, { actor: this, revived: false, by: null });
+  }
+
+  /** Show/hide the rendered body + name tag (the enemy team parks in PvE). */
+  setVisible(v: boolean): void {
+    this.avatar.root.setEnabled(v);
+    if (this.nameTagMesh) this.nameTagMesh.setEnabled(v);
+  }
+
+  /**
+   * Mode switch (task 8): enter/leave PvP. Entering resets the actor to
+   * full health with a whole body and teleports them to their team's
+   * spawn pad; leaving just clears the flag (PvE down/revive returns).
+   */
+  setPvp(on: boolean, team: TeamId = this.team, spawn?: Vector3): void {
+    this.team = team;
+    if (!on) {
+      this.pvp = false;
+      return;
+    }
+    if (spawn) this.teamSpawn = spawn.clone();
+    this.pvp = true;
+    this.isDead = false;
+    this.isDowned = false;
+    this.downTimer = 0;
+    this.botRespawnTimer = 0;
+    this.hp = this.maxHp;
+    this.destructible.reattach();
+    this.standUp();
+    this.setVisible(true);
+    this.controller.inputEnabled = true;
+    const p = (this.teamSpawn ?? this.respawnPoint).clone();
+    p.x += (Math.random() * 2 - 1) * 2;
+    p.z += (Math.random() * 2 - 1) * 2;
+    this.controller.teleport(p);
+    this.eventBus.emit(GameEvents.HpChanged, { actor: this, hp: this.hp, maxHp: this.maxHp });
   }
 
   /** Instant return (dev console): collapse whichever timer is running. */

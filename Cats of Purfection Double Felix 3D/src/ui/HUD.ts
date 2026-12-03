@@ -37,6 +37,7 @@ export class HUD {
   private squadText: TextBlock;
   private hpText: TextBlock;
   private weaponText: TextBlock;
+  private teamScore: TextBlock;
   private getWeaponName: () => string;
 
   // map panel (top-left)
@@ -103,6 +104,9 @@ export class HUD {
     this.downSub.topInPixels = this.sx(58);
     this.downRevive.fontSize = this.sx(17);
     this.downRevive.topInPixels = this.sx(88);
+    this.teamScore.fontSize = this.sx(24);
+    this.teamScore.heightInPixels = this.sx(28);
+    this.teamScore.topInPixels = this.sx(8);
     this.weaponText.fontSize = this.sx(20);
     this.weaponText.widthInPixels = this.sx(320);
     this.weaponText.heightInPixels = this.sx(28);
@@ -244,6 +248,61 @@ export class HUD {
       const p = payload as { actor: Actor };
       if (p.actor === this.player) this.hideDown();
     });
+    // PvP modes (task 8): banner on start/end (reuses the down overlay).
+    eventBus.on(GameEvents.ModeStarted, (payload) => {
+      const p = payload as { mode: string };
+      this.setTeamScore(null);
+      this.showBanner(p.mode.toUpperCase() === 'TDM' ? 'TEAM DEATHMATCH' : p.mode.toUpperCase(), 'first team to the score wins');
+    });
+    eventBus.on(GameEvents.ModeEnded, (payload) => {
+      const p = payload as { mode: string; winner?: string; abandoned?: boolean };
+      if (p.abandoned) this.showBanner(p.mode.toUpperCase(), 'mode stopped');
+      else if (p.winner === 'draw') this.showBanner(p.mode.toUpperCase(), 'draw');
+      else this.showBanner(`${(p.winner ?? '?').toUpperCase()} WINS`, p.mode);
+    });
+
+    // Team scoreboard (task 8) — top center, visible while a PvP mode runs.
+    // v8 quirk (verified 2026-12-03): CENTER alignment re-anchors the pixel
+    // offsets from the texture CENTER, so a top row must anchor LEFT+TOP.
+    // A bare leftInPixels midpoint + textHorizontalAlignment didn't center
+    // the text reliably either — so the box spans the FULL texture width
+    // (normalized width=1, the proven mapPanel pattern) and the text is
+    // centered inside it. Top anchor stays topInPixels from the top edge.
+    this.teamScore = new TextBlock('teamScore', '');
+    this.teamScore.fontSize = 24;
+    this.teamScore.color = '#ffd166';
+    this.teamScore.width = 1; // full texture width (normalized)
+    // A constrained height matters: with only width set, v8 measures the
+    // box to the FULL texture height and centers the text in it (the
+    // mid-screen bug). Box 780x28 + topInPixels => text on the top row.
+    this.teamScore.heightInPixels = 28;
+    this.teamScore.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
+    this.teamScore.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
+    this.teamScore.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+    this.teamScore.leftInPixels = 0;
+    this.teamScore.topInPixels = 8;
+    this.teamScore.isVisible = false;
+    this.teamScore.isPointerBlocker = false;
+    this.texture.addControl(this.teamScore);
+  }
+
+  /** PvP scoreboard line (task 8) — null hides it (PvE). */
+  setTeamScore(s: { label: string; red: number; blue: number } | null): void {
+    if (!s) {
+      this.teamScore.isVisible = false;
+      return;
+    }
+    this.teamScore.isVisible = true;
+    this.teamScore.text = `${s.label}   RED ${s.red} : ${s.blue} BLUE`;
+  }
+
+  /** Mode banner (reuses the down overlay's text blocks). */
+  private showBanner(title: string, sub: string): void {
+    this.downTitle.text = title;
+    this.downSub.text = sub;
+    this.downTitle.isVisible = true;
+    this.downSub.isVisible = true;
+    this.downRevive.isVisible = false;
   }
 
   // ---------------------------------------------------------------- helpers

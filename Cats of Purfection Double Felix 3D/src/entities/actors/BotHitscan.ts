@@ -2,7 +2,7 @@ import { AbstractMesh, Color3, Mesh, MeshBuilder, Quaternion, Ray, Scene, Standa
 import { EventBus, GameEvents } from '../../events/EventBus';
 import { GameConfig } from '../../game/GameConfig';
 import { WeaponBase } from '../../weapons/WeaponBase';
-import type { EnemyBase } from '../enemies/EnemyBase';
+import type { Combatant } from '../Combatant';
 import type { Actor } from './Actor';
 
 interface Fx {
@@ -44,7 +44,7 @@ export class BotHitscan extends WeaponBase {
   buildViewModel(): void {}
 
   /** Fire from `origin` at `target` (direction is re-aimed with spread). */
-  fire(origin: Vector3, direction: Vector3, target?: EnemyBase): boolean {
+  fire(origin: Vector3, direction: Vector3, target?: Combatant): boolean {
     if (!this.canFire || this.shooter.isOutOfAction) return false;
     this.cooldown = 1 / this.fireRate;
 

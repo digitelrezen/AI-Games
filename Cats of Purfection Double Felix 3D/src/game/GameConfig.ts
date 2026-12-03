@@ -16,6 +16,9 @@ import type { Loadout, WeaponDef, WeaponRole } from '../weapons/WeaponTypes';
  * `as const` blob) so presets stay structurally typed.
  */
 export type ClassId = 'titan' | 'warlock' | 'hunter';
+/** PvP team tags (task 8) — every actor carries one; 'red' is the
+ *  player's squad default, 'blue' is the bot team. */
+export type TeamId = 'red' | 'blue';
 
 export interface ClassPreset {
   id: ClassId;
@@ -217,6 +220,31 @@ export const GameConfig = {
     reviveClass: 'titan' as ClassId,
     /** Brief invulnerability after any return so nobody instakilles back. */
     respawnGrace: 3.0
+  },
+  /** PvP modes (task 8): team sizes, respawn and per-mode win targets.
+   *  Tuning only — the rules live in src/modes/. */
+  pvp: {
+    /** Actors per team (the player's team auto-fills from coop.squadSize). */
+    teamSize: 3,
+    /** Seconds a dead actor stays out before respawning at the team spawn. */
+    respawnDelay: 5.0,
+    /** Team Deathmatch: first to N kills, else most kills at the limit. */
+    tdm: { targetKills: 20, timeLimit: 300 },
+    /** Capture the Flag (task 8 step 3): first to N returns wins. */
+    ctf: {
+      targetCaptures: 5,
+      timeLimit: 480,
+      /** An uncarried flag returns home after this idle. */
+      flagReturnDelay: 20
+    },
+    /** Team Point Control (task 8 step 4): hold points to accrue. */
+    tpc: {
+      targetPoints: 100,
+      /** Seconds a team must hold a point before it is captured. */
+      holdTime: 2.0,
+      heldPointsPerSecond: 2,
+      contestedPointsPerSecond: 1
+    }
   },
 
   player: {

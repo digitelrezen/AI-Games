@@ -71,5 +71,9 @@ export const GameEvents = {
   SquadFormed: 'squad:formed',
   ActorSpawned: 'actor:spawned',
   ActorDied: 'actor:died',
-  ActorRespawned: 'actor:respawned'
+  ActorRespawned: 'actor:respawned',
+  // --- pvp modes (task 8: modes are separate rules modules) ---
+  ModeStarted: 'mode:started',
+  ScoreUpdated: 'score:updated',
+  ModeEnded: 'mode:ended'
 } as const;

@@ -2,7 +2,7 @@ import { Vector3 } from '@babylonjs/core';
 import { EventBus, GameEvents } from '../../events/EventBus';
 import { GameConfig } from '../../game/GameConfig';
 import type { MovementSource } from '../../input/MovementSource';
-import type { EnemyBase } from '../enemies/EnemyBase';
+import type { Combatant } from '../Combatant';
 import type { Actor } from './Actor';
 
 /**
@@ -13,7 +13,9 @@ import type { Actor } from './Actor';
  */
 export interface BotContext {
   player: () => Actor | null;
-  enemies: () => EnemyBase[];
+  /** Live targets (task 8): the mode decides what counts as an enemy —
+   *  PvE = the dummy pool, PvP = the enemy team's actors. */
+  enemies: () => Combatant[];
   allies: () => Actor[];
   rejoinPoint: (downedPos: Vector3) => Vector3;
 }
@@ -116,7 +118,7 @@ export class BotBrain implements MovementSource {
     }
 
     // --- 2. ENGAGE nearest living enemy ------------------------------
-    let target: EnemyBase | null = null;
+    let target: Combatant | null = null;
     let best: number = cfg.aggroRange;
     for (const e of this.ctx.enemies()) {
       if (e.isDead) continue;
@@ -142,24 +144,45 @@ export class BotBrain implements MovementSource {
       return;
     }
 
-    // --- 3. FOLLOW the player to the formation slot ------------------
+    // --- 3. FOLLOW / ADVANCE -----------------------------------------
+    // PvE: follow the player (or the team anchor) to the formation slot.
+    // PvP (task 8): advance on the enemy team's centroid instead — TDM
+    // bots must push toward the fight, not idle at their follow anchor.
+    let goal: Vector3 | null = null;
+    let lookDir: Vector3 | null = null;
+    if (me.pvp) {
+      let cx = 0, cz = 0, n = 0;
+      for (const e of this.ctx.enemies()) {
+        if (e.isDead) continue;
+        cx += e.root.position.x;
+        cz += e.root.position.z;
+        n++;
+      }
+      if (n > 0) {
+        const c = new Vector3(cx / n, 0, cz / n);
+        goal = c.clone().add(new Vector3(this.formation.x, 0, this.formation.z));
+        lookDir = c.clone().subtract(myPos);
+      }
+    }
     const player = this.ctx.player();
-    if (player) {
-      const goal = player.controller.position.clone();
+    if (!goal && player) {
+      goal = player.controller.position.clone();
       goal.x += this.formation.x;
       goal.z += this.formation.z;
+      lookDir = player.controller.position.clone().subtract(myPos);
+    }
+    if (goal) {
       const to = goal.subtract(myPos);
       const d = Math.sqrt(to.x * to.x + to.z * to.z);
       if (d > cfg.followStopDistance) {
         to.y = 0;
         this.desired.copyFrom(to).normalize();
-        me.controller.setLookDir(to);
+        if (lookDir) me.controller.setLookDir(lookDir);
         if (d > cfg.followSprintDistance) this.held.add('sprint');
         else this.held.delete('sprint');
       } else {
         this.held.delete('sprint');
-        const toPlayer = player.controller.position.clone().subtract(myPos);
-        if (toPlayer.lengthSquared() > 1e-4) me.controller.setLookDir(toPlayer);
+        if (lookDir && lookDir.lengthSquared() > 1e-4) me.controller.setLookDir(lookDir);
       }
     }
     this.updateStuck(dt);

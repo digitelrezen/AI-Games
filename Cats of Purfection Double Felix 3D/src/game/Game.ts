@@ -1,9 +1,11 @@
 import { Color3, Color4, Engine, Scene, Vector3 } from '@babylonjs/core';
 import { DebugOverlay } from '../admin/DebugOverlay';
 import { DevConsole } from '../admin/DevConsole';
+import { ModeManager } from '../modes/ModeManager';
+import type { Actor } from '../entities/actors/Actor';
 import { AssetRegistry } from '../assets/AssetRegistry';
 import { LanHooks } from '../admin/LanHooks';
-import { GameConfig } from './GameConfig';
+import { GameConfig, TeamId } from './GameConfig';
 import { EventBus, GameEvents } from '../events/EventBus';
 import { GoreSystem } from '../effects/gore/GoreSystem';
 import { TestArena } from '../maps/TestArena';
@@ -41,12 +43,16 @@ export class Game {
   private map!: TestArena;
   private player!: Player;
   private squad!: Squad;
+  /** PvP team (task 8): bots-only squad, parked while PvE. */
+  private pvpTeam!: Squad;
   /** Live enemies (test dummies now; the spawner lands in task 11). */
   private enemies: EnemyBase[] = [];
   private weapons!: WeaponSlots;
   private hud!: HUD;
   private debug!: DebugOverlay;
   private devConsole!: DevConsole;
+  /** PvP mode lifecycle (task 8): tdm / ctf / tpc / pve. */
+  private modeManager!: ModeManager;
   /** Asset registry (task 6) — skin packs are data in public/assets. */
   private assets!: AssetRegistry;
   private gore!: GoreSystem;
@@ -153,7 +159,24 @@ export class Game {
     // with cat bots — solo-playable, any class combo (decision 14).
     this.squad = new Squad(this.scene, this.eventBus, this.canvas, this.map.getColliders(), this.gore);
     this.squad.setPlayer(this.player);
-    this.squad.setEnemiesProvider(() => this.enemies);
+    // Target list is mode-aware (task 8): PvE = the dummy pool, PvP = the
+    // enemy team's actors. Both satisfy Combatant, so the brain never cares.
+    this.squad.setEnemiesProvider(() => (this.modeManager.active ? this.actorsOf('blue') : this.enemies));
+
+    // PvP team (task 8): a bots-only squad parked at the blue spawn pad,
+    // hidden while PvE — the mode manager wakes it for the modes.
+    const teamSpawns = this.map.getTeamSpawns();
+    this.pvpTeam = new Squad(this.scene, this.eventBus, this.canvas, this.map.getColliders(), this.gore, {
+      team: 'blue',
+      withPlayer: false,
+      size: GameConfig.pvp.teamSize
+    });
+    this.pvpTeam.setAnchor(() => this.pvpTeam.leadActor()?.controller.position ?? teamSpawns.blue);
+    this.pvpTeam.setEnemiesProvider(() => this.actorsOf('red'));
+    this.pvpTeam.fill();
+    this.pvpTeam.setActive(false); // parked until a mode starts
+
+    this.modeManager = new ModeManager(this.eventBus, () => this.actorsOf('red'), () => this.pvpTeam.actors(), teamSpawns, (on) => this.pvpTeam.setActive(on));
 
     // weapons (task 5): the three ROLE slots are filled in beginRun from the
     // profile loadout — no weapon exists before a profile is active.
@@ -303,15 +326,24 @@ export class Game {
     }
   }
 
+  /** All actors of a team (task 8): red = player + squad bots,
+   *  blue = the bot squad. The mode manager and the brains both query this. */
+  private actorsOf(team: TeamId): Actor[] {
+    if (team === 'red') {
+      return [this.player, ...this.squad.slots.filter((a): a is Actor => a !== null && !a.isPlayer)];
+    }
+    return this.pvpTeam.actors();
+  }
+
   /** Drop the first squad bot for the death/revive test. */
   killFirstBot(): void {
     const bot = this.squad.slots.find((a) => a && !a.isPlayer);
-    if (bot) bot.takeDamage(9999, this.player);
+    if (bot) bot.takeDamage(9999, undefined, this.player);
   }
 
   private registerConsoleCommands(): void {
     this.devConsole.registerCommand('help', () =>
-      'commands: help | map | respawn | kill | dummy [n] | dclear | killbot | squad | loadout | pos | clear | lan | gore <on|off> | chop <head|torso|legFL|legFR|legBL|legBR|tail>'
+      'commands: help | map | respawn | kill | dummy [n] | dclear | killbot | squad | loadout | pos | clear | lan | mode <tdm|ctf|tpc|pve> | gore <on|off> | chop <segment>'
     );
     this.devConsole.registerCommand('loadout', () => {
       if (!this.profile) return 'no active profile';
@@ -367,6 +399,7 @@ export class Game {
       return '';
     });
     this.devConsole.registerCommand('lan', () => `LAN: ${this.lan.status} (max ${this.lan.maxPlayers} players, relay in step 4)`);
+    this.devConsole.registerCommand('mode', (args) => this.modeManager.setMode(args[0] ?? 'tdm'));
     this.devConsole.registerCommand('gore', (args) => {
       const on = (args[0] ?? 'on').toLowerCase() === 'on';
       this.settings.set('gore', on);
@@ -436,6 +469,9 @@ export class Game {
 
     this.player.update(dt);
     this.squad.update(dt);
+    this.pvpTeam.update(dt); // no-op while parked; runs the bot team in PvP
+    this.modeManager.update(dt);
+    this.hud.setTeamScore(this.modeManager.active && this.modeManager.mode ? this.modeManager.mode.score() : null);
     this.weapons.update(dt);
     this.stats.update(dt);
     this.gore.update(dt);
@@ -451,7 +487,8 @@ export class Game {
     this.weapons.dispose();
     this.assets.dispose(); // cached glTF containers
     this.hud.dispose();
-    this.squad.dispose(); // bots only — the player belongs to the Game
+    this.squad.dispose();
+    this.pvpTeam.dispose(); // bots only — the player belongs to the Game
     this.debug.dispose();
     this.devConsole.dispose();
     this.eventBus.clear();
