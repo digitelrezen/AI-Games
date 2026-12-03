@@ -265,7 +265,7 @@ on earlier items, so later shape is always known.
 | 3 | ~~**Player profile & creation screen.**~~ **DONE 2026-12-02.** `PlayerProfile` (name, class, level/XP placeholders, lifetime history, vault/mail refs — localStorage `cop_profile_v1`; same interfaces move to the host in task 17) + `CreationScreen` GUI: name input, **class picker with live avatar preview** (pick re-tints the cat), start-run flow gated on a non-empty name; boot auto-resumes an existing profile (no creation on reload). Classes are data — starter roster **Titan, Warlock, Hunter** (more later) as stat/tint presets in `GameConfig.CLASSES`. Verified headless: full flow (type → select Warlock → start) + reload persistence. **v8 GUI layout lessons** (§14): `leftInPixels`/`topInPixels` + `LEFT`/`TOP` alignment = absolute positioning; bare numbers are percentage ratios (`ValueAndUnit`) — use `*InPixels` setters; plain `Container` does NOT stack children. | Everything after this (actors, PvP, server) needs player identity first |
 | 4 | ~~**Actor model + co-op squad.**~~ **DONE 2026-12-02.** `MovementSource` input abstraction (Keybinds ≡ BotBrain → one grounded controller, decision 3); `Actor` (controller + CatAvatar + PlayerStats + name tag + down/dead states); `Squad` (3 slots, `fill()` auto-fills bots, smoothed travel direction + rejoin point — decision 18); `BotBrain` (revive → engage → follow; `reviveClass` = titan placeholder; bots die and respawn, never down); `BotHitscan` (no viewmodel); `SegmentedBody` (7 segments, task 7 groundwork); Player extends Actor — **nine lives removed**: down → titan revive on the spot OR 12 s safe-spot respawn + grace. HUD: top-left squad/HP + **radar panel, M = full map** (input gated); DOWN overlay with live revive line. Verified headless: auto-fill 3/3, bot respawn, titan run+channel revive, down timer, radar/full map placement. | PvE co-op is the main game's session shape — everything after builds on it |
 | 5 | ~~**Weapon roles + loadout pick.**~~ **DONE 2026-12-02.** `WeaponSlots` = 3 roles (primary/special/heavy); roster data in `GameConfig.weapons` (4 defs); `HitscanWeapon` (data-driven, 4 procedural viewmodels) replaces `TestPistol`; 1/2/3 rebindable swap with viewmodel re-parent; creation-screen loadout row (cycle per role); `PlayerProfile.loadout` remembers the last kit, class presets seed defaults, old profiles auto-migrate. **Plus the combat-loop wiring it exposed as broken** (pipeline never constructed, dummy box unparented, kill-blow stats — §14.8–14.9): `Game` now owns `EntityRegistry`+`StatsSystem`+`DamagePipeline`, `EnemyBase` emits damage/death events, kill credit via weapon owner. The inventory-based re-pick screen still lands at home in task 13 (pitfalls §14.8–14.11). | User-requested (v4); small — rides on existing `WeaponSlots` + `Keybinds` |
-| 6 | **Asset import pipeline (user self-serve).** The easy way to import **skins (armor), models, textures**: glTF + folder conventions → **auto-registered data manifest** (decision 15 — zero code per asset); skin parts on `CatAvatar` (head/torso/arms/legs swaps); open-source asset sources (CC0/CC-BY, license recorded in the manifest) as starter content; validation + versioning. **The user authors most of the content** ("i think i can do a lot of it"). | Unblocks the user's parallel content work; every later task wants real skins |
+| 6 | ~~**Asset import pipeline (user self-serve).**~~ **DONE 2026-12-03.** `AssetRegistry` (glTF via core `SceneLoader` + loaders `GLTFFileLoader`, per-URL container cache, clone per actor, `fitInto` auto-scale/center onto the slot box; procedural parts generated per material spec); `public/assets/models/<pack>/manifest.json` → `scripts/assets-sync.mjs` validates (license + slot refs) → generates `src/assets/assetIndex.ts` (runs in `npm run build`); `CatAvatar` part registry + slots mirroring SegmentedBody segments (hide/show via `setEnabled`); `Actor.applySkinPack` parents skins under the SEGMENT (task 7 `detach()` safe); creation-screen SKIN row with live preview; `PlayerProfile.skin` persists; dev console `assets` / `skin <id>` / `skin none`. Sample packs: `shadow-cat` (procedural dark cat + red eyes), `duck-test` (CC0 glb — pipeline test asset). **Preview framing**: camera sways at fixed radius while the avatar is shifted sideways (`controller.previewOffset()` applied in the actor's re-pin) — the centered panel covers anything at screen center, and the look target IS the player position (engine-matrix verified: cat at screen x 0.187, panel edge 0.347). **Fresh-matrix rule** (§14.13): cached world matrices went stale and sent the first glTF head 12m off. Verified headless 1080p: full cycle base→duck→shadow→none, glb head seated on the neck (world 0,1.05,12.6), start-run with skin, zero `__errs`. | Unblocks the user's parallel content work; every later task wants real skins |
 | 7 | **Destructible bodies + gore.** Segmented bodies: heavy hits **detach arms/legs/heads** (segments fly off as free bodies), death → ragdoll + organ chunks + blood spray + growing blood pools (§7). Shared by enemies, actors and later bosses. Physics approach (Babylon built-in vs homebrew impulse chunks) decided at task start. | The user's favorite spectacle — PvP deaths must look right before the modes task |
 | 8 | **PvP modes.** Mode manager + **TDM → CTF → Team Point Control** as separate rules modules with scoreboards; bots fill teams (each bot = an actor with a class profile); kills use the destructible body. | User-requested test vehicle for movement/gore "in action" |
 | 9 | **Robust dev admin panel.** Replaces `DevConsole`: action registry (systems self-register commands), sections, live readouts, headless `__cop.run()` bridge. | Dev tool for everything above and below |
@@ -316,7 +316,13 @@ respawn death model (nine lives removed), top-left radar + M full map,
 rejoin rule (decision 18), v8 GUI renames (§14.7), index.html __errs
 hook. 2026-12-02 (8): 3440×1440 ultrawide verified + HUD UI scale
 (1080p baseline × render-height ratio, clamped 1–1.5; re-applied on
-window resize — (12)).
+window resize — (12)). 2026-12-02 (9): task 5 done — weapon roles
+(primary/special/heavy) + creation-screen loadout pick + the combat-loop
+wiring fixes it exposed (§14.8–14.11). 2026-12-03 (10): task 6 done —
+asset import pipeline (manifest → assetIndex → AssetRegistry), glTF +
+procedural skin packs on the creation screen with live preview,
+shadow-cat + duck-test sample packs, fresh-matrix rule (§14.13), v8
+loader/GUI renames (§14.12/14.14–14.16).
 
 ## 14. Babylon v8 Pitfalls (learned the hard way — 2026-12-02 headless audit)
 
@@ -423,6 +429,37 @@ window resize — (12)).
    1920×1080 first (`Emulation.setDeviceMetricsOverride` + `resize`
    event) for any click test on 1080p-baselined panels. Not a game bug —
    at real resolutions (≥1080p, the game's support floor) the panel fits.
+12. **`SceneLoader` plugin keys are DOT-prefixed (task 6).** Passing a
+   bare `pluginExtension: 'glb'` matches no registered plugin (keys are
+   `'.gltf'`/`'.glb'`) and silently falls back to the default `.babylon`
+   plugin → "importScene has failed JSON parse" on binary bytes. Pass NO
+   pluginExtension — `SceneLoader` derives the dotted extension from the
+   URL and finds the glTF 2.0 loader.
+13. **Cached world matrices can be stale relative to moved ancestors
+   (task 6 — the expensive one).** `getWorldMatrix()`/
+   `computeWorldMatrix(true)` returned a segment matrix with world z -12
+   while the real position was z +12 (parent moved after the cache was
+   built); every matrix math downstream doubled the offset (a glTF head
+   spawned 12m behind the player, "working" per all API readbacks).
+   For any measurement that must be correct (slot fitting, picking
+   validation, skin placement), build the world matrix FRESH by walking
+   the parent chain (`src/math/MatrixUtil.freshWorldMatrix`). The scene
+   re-derives correctly on its own render pass — this only bites
+   read-before-render code.
+14. **GUI Button lost `getBoundingClientRect()` and `.click()` (task 6).**
+   v8 buttons must be driven by measured layout (walk `x`/`y` up the
+   parent chain for absolute coords, then synthetic pointer events at
+   those coords) or by the keyboard path. Also: `Control.width`/`height`
+   can READ back as `'540px'` strings — parse, don't divide.
+15. **`Vector3` instance math pruned (task 6):** no
+   `crossFromVectors`/`distanceTo` — use static `Vector3.Cross(a, b)` +
+   `a.subtract(b).length()`. (Statics keep the `Name` casing.)
+16. **Headless: a BACKGROUND tab rAF-throttles to ~1–4 render calls/s
+   (task 6).** Measured-rect clicks then land on stale frames — the first
+   click hit the START button instead of the skin button because the
+   panel had not re-laid-out on the throttled frame. Call
+   `cdp('Page.bringToFront')` before any measure/click sequence
+   (alongside the §14.11 viewport override).
 
 ## 15. Design Goals & Structural Decisions (agreed 2026-12-02)
 
