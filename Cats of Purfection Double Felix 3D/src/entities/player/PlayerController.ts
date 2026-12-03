@@ -216,7 +216,30 @@ export class PlayerController {
     if (this.preview) {
       this.previewYaw += dt; // clock
       const a = Math.sin(this.previewYaw * 0.35) * 0.25;
-      const r = 3.0;
+      // FOV-adaptive framing: solve the horizontal radius so the model's
+      // vertical span fills a fixed 80% of the half-FOV. The cat then frames
+      // identically at any user FOV (settings 0.6–1.6 rad) and any resolution
+      // — the select shift below is a pixel computation, so wide displays stay
+      // correct. (Legacy fixed r=3.0 made the cat look huge/cropped at
+      // narrow FOVs.) All heights are relative to the floor (root origin).
+      const RISE = 0.4; // camera above the eye (matches the set below)
+      const AIM = 0.9; // target below the eye (matches the avatar target below)
+      const TOP = 1.35; // ear tips above the floor
+      const MARGIN = 0.25; // breathing room beyond the model extremes
+      const Hc = this.position.y + RISE; // camera height above the floor
+      const goal = 0.8 * (this.camera.fov / 2);
+      const spread = (r: number): number =>
+        Math.max(
+          Math.atan((RISE + AIM) / r) - Math.atan((Hc - TOP - MARGIN) / r),
+          Math.atan((Hc + MARGIN) / r) - Math.atan((RISE + AIM) / r)
+        );
+      let lo = 0.5, hi = 12;
+      for (let i = 0; i < 8; i++) {
+        const mid = (lo + hi) / 2;
+        if (spread(mid) > goal) lo = mid;
+        else hi = mid;
+      }
+      const r = (lo + hi) / 2;
       this.camera.position.set(
         this.position.x + Math.sin(a) * r,
         this.position.y + 0.4,

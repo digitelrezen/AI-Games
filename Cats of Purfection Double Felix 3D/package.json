@@ -11,10 +11,10 @@
     "validate": "node scripts/assets-sync.mjs && tsc --noEmit && vite build"
   },
   "devDependencies": {
-    "@babylonjs/core": "^8.0.0",
-    "@babylonjs/gui": "^8.0.0",
-    "@babylonjs/loaders": "^8.0.0",
-    "@babylonjs/materials": "^8.0.0",
+    "@babylonjs/core": "^9.38.1",
+    "@babylonjs/gui": "^9.38.1",
+    "@babylonjs/loaders": "^9.38.1",
+    "@babylonjs/materials": "^9.38.1",
     "typescript": "^7.0.2",
     "vite": "^8.3.1"
   }
