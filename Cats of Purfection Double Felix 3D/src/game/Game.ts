@@ -526,6 +526,12 @@ export class Game {
     }
     if (this.consoleWasOpen) this.devConsole.setRootVisible(true);
     this.consoleWasOpen = false;
+    // Re-enable player input ONLY when settings was opened from gameplay
+    // (dev-console `binds` / the settings key while un-locked): openSettings
+    // gated the controller, and no other path re-opens it. When it was
+    // opened over the creation screen the input was already gated by the
+    // creation flow (showCreation) and must STAY gated until launch.
+    if (!this.creationWasOpen) this.player.controller.inputEnabled = true;
     if (this.creationWasOpen && this.creation) {
       this.creation.setPanelVisible(true);
       this.creation.refocus();

@@ -86,7 +86,7 @@ export class TestDummy extends EnemyBase {
     // the segmented body groups the avatar's parts: 7 coarse segments
     // (skin layer) + 12 fine sub-parts (per-joint sever)
     this.body = new SegmentedBody(scene, this.root.name);
-    this.body.attachTo(this.avatar.root);
+    this.body.attachTo(this.avatar.root, this.avatar.spine);
     this.segmentBody = this.body;
 
     this.destructible = new DestructibleBody(this.body, gore, this.maxHealth);

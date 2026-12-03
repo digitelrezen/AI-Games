@@ -118,8 +118,8 @@ export class Actor {
   skinPackId?: string;
   /** Loaded skin replacement nodes + applied pack id (shared helper). */
   private skinSink = makeSkinSink();
-  /** Head culled for first-person view (see applyViewMode). */
-  private headHidden = false;
+  /** Whole body culled for first-person view (see applyViewMode). */
+  private bodyHidden = false;
 
   constructor(
     scene: Scene,
@@ -177,7 +177,7 @@ export class Actor {
     this.avatar.setTint(preset.color, preset.darkColor, preset.emissive);
 
     this.body = new SegmentedBody(scene, this.avatar.root.name);
-    this.body.attachTo(this.avatar.root);
+    this.body.attachTo(this.avatar.root, this.avatar.spine);
 
     this.maxHp = this.stats.stat('maxHp');
     this.hp = this.maxHp;
@@ -224,23 +224,37 @@ export class Actor {
   }
 
   /**
-   * First-person head cull (2026-12-03, user: "my head is in front of the
-   * camera.. so i cannot see my gun"): in FPS the camera sits at the eye
-   * point, and the biped's head spans y ≈ 1.3–2.0 around it — so the head
-   * segment (original parts AND any skin replacement, both live under the
-   * segment node) is hidden. The preview (creation / inventory / admin
-   * camera) shows the full head; bots always render fully.
+   * First-person full-body cull (2026-12-03, user: "i am seeing the inside
+   * of my body when i slide" — the old head-only cull left the torso and
+   * arms around the dropped crouch/slide eye, rendering as giant slabs on
+   * both sides of the view, annotated WRONG in his screenshot). In FPS the
+   * camera IS the body: EVERY segment node (coarse + fine — original parts
+   * AND any skin replacement, both live under them) is hidden. The visible
+   * "hands" are the camera-parented viewmodels (gun + melee hand), exactly
+   * like D2 shows the weapon + gauntlets and nothing else. The preview
+   * (creation / inventory / admin camera) shows the full body; bots always
+   * render fully.
    */
   private applyViewMode(): void {
     if (!this.isPlayer) return;
     const hidden = !this.controller.preview;
-    if (hidden === this.headHidden) return;
-    this.headHidden = hidden;
-    this.body.segments.get('head')?.setEnabled(!hidden);
+    if (hidden === this.bodyHidden) return;
+    this.bodyHidden = hidden;
+    for (const n of this.body.segments.values()) n.setEnabled(!hidden);
+    for (const n of this.body.subSegments.values()) n.setEnabled(!hidden);
   }
 
   update(dt: number): void {
     this.applyViewMode();
+    // Midsection bend (2026-12-03, user: "make our mid section flexible so
+    // we can bend"): the player's crouch/slide states lean the upper body
+    // forward about the hip pivot (legs stay planted) — the old look was a
+    // static body with only the camera dropping, so the torso/arms ended up
+    // floating around the eye. Bots never crouch → their bend stays 0.
+    if (this.isPlayer) {
+      const c = this.controller;
+      this.avatar.setBendTarget(c.isSliding ? 1.15 : c.isCrouched ? 0.55 : 0);
+    }
     if (this.graceTimer > 0) this.graceTimer -= dt;
 
     if (this.isDowned) {

@@ -794,9 +794,49 @@ additions land here the moment they're stated):
     smoothed travel direction and have to run to them (user 2026-12-02:
     "they just spawn back a ways and have to run to you"). The squad
     tracks a smoothed travel vector from the player's movement so the
-    "behind" axis follows the way the run is going; standing still
+    the "behind" axis follows the way the run is going; standing still
     falls back to a small offset. Revive is then a timed channel within
     `reviveRange`.
+19. **Second-row keybinds: KEY + ALT (2026-12-03).** Every control has a
+    primary KEY and an optional ALT — a second, DIFFERENT, non-overlapping
+    input (user: "i have to use C to crouch so i can take screenshots..
+    but i like to use ctrl to crouch when playing" / "for all controls..
+    it is nice to have a 2nd row" / "they still cannot overlap.. just a
+    2nd different input"). The engine needs no change: `isDown` already
+    ORs every bound key (`keys.some`), so either input triggers the
+    action. The row is exactly two slots (a 3+-key legacy binding shows
+    the first two plus "…"). Defaults trimmed to pairs: crouch
+    `L-Ctrl` + `C`, sprint `L-Shift` + `Mouse4`; melee was already
+    `9` + `V`. A one-shot migration normalizes any saved binding whose
+    keys all sit inside the LEGACY union (old 3-key defaults or the
+    intermediate states shipped between releases) to the new pair; a
+    genuinely customized binding keeps the user's keys. Settings screen:
+    each action row has a KEY cell + ALT cell (each capture-able;
+    pressing the cell's own bound key or the mode key clears/conflicts
+    per the existing `findOwner` rules); the HUD hint line now reads
+    "Ctrl/C crouch/slide". While the settings page is up the page owns
+    the keyboard (capture-phase stop-propagation), so rebind presses
+    never leak to the input system. `closeSettings()` re-enables player
+    input only when it was opened from gameplay (not from the creation
+    screen, whose input gate belongs to the launch flow).
+20. **Bendable midsection + first-person full-body cull (2026-12-03).**
+    The player's avatar gained a `spine` TransformNode at hip height
+    (`CatAvatar.spine`); every upper-body part mesh (torso/head/arms +
+    the tail root) reparents under it (`rig()`), legs stay on the root —
+    so crouch (0.55 rad) / slide (1.15 rad) lean the upper body forward
+    about the hips while the legs stay planted (user: "can we make our
+    mid section flexible so we can bend over?"). `SegmentedBody.attachTo`
+    takes the optional spine and parents the upper COARSE segment nodes
+    under it (fine nodes follow their coarse limb), remembering each
+    node's parent so `resetSegments()` (reattach on respawn/revive)
+    RESTORES the spine hierarchy instead of flattening it to the root.
+    The first-person cull went from head-ONLY to the WHOLE body
+    (every coarse + fine segment node disabled for the player in FPS;
+    preview/bots render fully): the dropped crouch/slide eye used to
+    sit inside the torso/arms, which rendered as the two giant "WRONG"
+    slabs in the user's annotated screenshot. What IS visible in FPS is
+    exactly the camera-parented viewmodels (gun + melee hand) — the D2
+    look (weapon + gauntlets, nothing else).
 
 **Safe to placeholder for now:** per-segment animation polish (the
 destruction itself is the show), real cat animation rig (GLTF later),

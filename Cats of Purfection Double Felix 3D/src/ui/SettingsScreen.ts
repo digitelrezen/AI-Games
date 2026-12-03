@@ -40,12 +40,16 @@ export class SettingsScreen {
   private callbacks: SettingsCallbacks;
   private keyLabels = new Map<string, TextBlock>();
   private keyCells = new Map<string, Container>();
+  private altLabels = new Map<string, TextBlock>();
+  private altCells = new Map<string, Container>();
   private modeLabels = new Map<string, TextBlock>();
   /** Display names for the action ids (conflict messages). */
   private actionNames = new Map<string, string>();
   private status: TextBlock;
   /** Action currently capturing a new key (null = idle). */
   private captureAction: string | null = null;
+  /** Which slot of that action is capturing (0 = KEY, 1 = ALT). */
+  private captureSlot: 0 | 1 = 0;
   private active = false;
 
   constructor(host: AdvancedDynamicTexture, keybinds: Keybinds, callbacks: SettingsCallbacks) {
@@ -66,7 +70,7 @@ export class SettingsScreen {
     this.host.addControl(this.root);
 
     this.panel = new Container('settingsPanel');
-    this.panel.widthInPixels = 700;
+    this.panel.widthInPixels = 860;
     this.panel.heightInPixels = 700;
     this.panel.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
     this.panel.verticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
@@ -97,22 +101,24 @@ export class SettingsScreen {
     title.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
     this.panel.addControl(title);
 
-    const subtitle = new TextBlock('settingsSubtitle', 'KEYBINDS — click a key, then press the new one or click a mouse button (Esc cancels a capture)');
+    const subtitle = new TextBlock('settingsSubtitle', 'KEYBINDS — every control has a KEY and an optional ALT key; EITHER one triggers it. Click a cell, press the new key or a mouse button (Esc cancels; pressing the key already in that cell clears it)');
     subtitle.fontSize = 14;
     subtitle.color = '#94a3b8';
     subtitle.isPointerBlocker = false;
-    place(subtitle, 0, 72, 700, 20);
+    place(subtitle, 0, 72, 860, 20);
     subtitle.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
     this.panel.addControl(subtitle);
 
-    // column headers
+    // column headers (2nd row, 2026-12-03: ALT column added)
     const hAction = new TextBlock('settingsHAction', 'ACTION');
     const hKey = new TextBlock('settingsHKey', 'KEY');
+    const hAlt = new TextBlock('settingsHAlt', 'ALT (2ND)');
     const hMode = new TextBlock('settingsHMode', 'MODE');
     for (const [h, x, w] of [
-      [hAction, 24, 230],
-      [hKey, 268, 240],
-      [hMode, 520, 150]
+      [hAction, 24, 200],
+      [hKey, 236, 190],
+      [hAlt, 438, 190],
+      [hMode, 640, 150]
     ] as [TextBlock, number, number][]) {
       h.fontSize = 11;
       h.color = '#64748b';
@@ -143,7 +149,7 @@ export class SettingsScreen {
 
     // 15 rows (Melee added 2026-12-03): 33px pitch from y 114 keeps the last
     // row (y 576..608) clear of the reset button at 618 (panel 700 tall,
-    // status line at 626).
+    // status line at 626). Each row: label + KEY cell + ALT cell + MODE.
     ROWS.forEach((row, i) => {
       const y = 114 + i * 33;
 
@@ -151,14 +157,14 @@ export class SettingsScreen {
       label.fontSize = 15;
       label.color = '#e2e8f0';
       label.isPointerBlocker = false;
-      place(label, 24, y, 230, 32);
+      place(label, 24, y, 200, 32);
       this.panel.addControl(label);
 
       const cell = new Container(`bindKey_${row.action}`);
       cell.background = '#111827';
       cell.isPointerBlocker = true;
-      cell.onPointerClickObservable.add(() => this.startCapture(row.action));
-      place(cell, 268, y, 240, 32);
+      cell.onPointerClickObservable.add(() => this.startCapture(row.action, 0));
+      place(cell, 236, y, 190, 32);
       this.panel.addControl(cell);
       this.keyCells.set(row.action, cell);
 
@@ -166,10 +172,28 @@ export class SettingsScreen {
       keyLbl.fontSize = 14;
       keyLbl.color = '#e2e8f0';
       keyLbl.isPointerBlocker = false;
-      place(keyLbl, 0, 0, 240, 32);
+      place(keyLbl, 0, 0, 190, 32);
       hcenter(keyLbl);
       cell.addControl(keyLbl);
       this.keyLabels.set(row.action, keyLbl);
+
+      // ALT (2nd row) cell — optional; either key triggers the action
+      const altCell = new Container(`bindAlt_${row.action}`);
+      altCell.background = '#111827';
+      altCell.isPointerBlocker = true;
+      altCell.onPointerClickObservable.add(() => this.startCapture(row.action, 1));
+      place(altCell, 438, y, 190, 32);
+      this.panel.addControl(altCell);
+      this.altCells.set(row.action, altCell);
+
+      const altLbl = new TextBlock(`bindAltLbl_${row.action}`, '');
+      altLbl.fontSize = 14;
+      altLbl.color = '#e2e8f0';
+      altLbl.isPointerBlocker = false;
+      place(altLbl, 0, 0, 190, 32);
+      hcenter(altLbl);
+      altCell.addControl(altLbl);
+      this.altLabels.set(row.action, altLbl);
 
       const modeBtn = new Container(`bindMode_${row.action}`);
       modeBtn.background = '#111827';
@@ -181,7 +205,7 @@ export class SettingsScreen {
         this.refreshRow(row.action);
         this.setStatus(`${row.label}: mode ${this.keybinds.getBinding(row.action)?.mode}`);
       });
-      place(modeBtn, 520, y, 150, 32);
+      place(modeBtn, 640, y, 150, 32);
       this.panel.addControl(modeBtn);
 
       const modeLbl = new TextBlock(`bindModeLbl_${row.action}`, '');
@@ -220,7 +244,7 @@ export class SettingsScreen {
     this.status.fontSize = 13;
     this.status.color = '#64748b';
     this.status.isPointerBlocker = false;
-    place(this.status, 268, 626, 402, 24);
+    place(this.status, 236, 626, 554, 24);
     this.panel.addControl(this.status);
   }
 
@@ -233,6 +257,7 @@ export class SettingsScreen {
   open(): void {
     this.active = true;
     this.captureAction = null;
+    this.captureSlot = 0;
     this.show(true);
     this.setStatus('bindings save automatically');
     window.addEventListener('keydown', this.onKeyDownCapture, true);
@@ -246,6 +271,7 @@ export class SettingsScreen {
   dispose(): void {
     this.active = false;
     this.captureAction = null;
+    this.captureSlot = 0;
     window.removeEventListener('keydown', this.onKeyDownCapture, true);
     window.removeEventListener('pointerdown', this.onPointerDownCapture, true);
     // remove the container tree from the host ADT; never dispose the ADT
@@ -254,17 +280,19 @@ export class SettingsScreen {
     this.root.dispose();
   }
 
-  /** Begin capturing a replacement key for the action. */
-  private startCapture(action: string): void {
+  /** Begin capturing a key for the action's slot (0 = primary, 1 = alt). */
+  private startCapture(action: string, slot: 0 | 1): void {
     this.captureAction = action;
-    this.setCaptureText(action, 'PRESS A KEY / CLICK A MOUSE BUTTON…  (Esc cancels)');
-    this.setStatus(`waiting for a new key or mouse button for ${action}`);
+    this.captureSlot = slot;
+    this.setCaptureText(action, slot, 'PRESS A KEY / CLICK A MOUSE BUTTON…  (Esc cancels)');
+    this.setStatus(`waiting for a new ${slot === 0 ? 'key' : 'alt key'} or mouse button for ${action}`);
   }
 
   private cancelCapture(): void {
     if (!this.captureAction) return;
     const a = this.captureAction;
     this.captureAction = null;
+    this.captureSlot = 0;
     this.refreshRow(a);
     this.setStatus('capture cancelled');
   }
@@ -284,18 +312,30 @@ export class SettingsScreen {
         return;
       }
       if (e.repeat) return;
+      const a = this.captureAction;
+      const slot = this.captureSlot;
+      // pressing the key ALREADY in that slot clears the slot
+      const cur = this.keybinds.getBinding(a)?.keys[slot];
+      if (cur === e.code) {
+        this.keybinds.setKeySlot(a, slot, null);
+        this.captureAction = null;
+        this.captureSlot = 0;
+        this.refreshRow(a);
+        this.setStatus(`${a} ${slot === 0 ? 'key' : 'alt'} cleared`);
+        return;
+      }
       const owner = this.keybinds.findOwner(e.code, this.captureAction);
       if (owner) {
         const ownerName = this.actionNames.get(owner) ?? owner;
-        this.setCaptureText(this.captureAction, `${ownerName.toUpperCase()} USES ${keyLabel(e.code)} — ESC TO CANCEL`, '#f87171');
+        this.setCaptureText(this.captureAction, slot, `${ownerName.toUpperCase()} USES ${keyLabel(e.code)} — ESC TO CANCEL`, '#f87171');
         this.setStatus(`key is in use by ${ownerName}`);
         return;
       }
-      const a = this.captureAction;
-      this.keybinds.setKeys(a, [e.code]);
+      this.keybinds.setKeySlot(a, slot, e.code);
       this.captureAction = null;
+      this.captureSlot = 0;
       this.refreshRow(a);
-      this.setStatus(`${a} → ${keyLabel(e.code)}`);
+      this.setStatus(`${a} ${slot === 0 ? 'key' : 'alt'} → ${keyLabel(e.code)}`);
       return;
     }
     // not capturing: the settings menu key (currently bound) closes the page
@@ -321,38 +361,61 @@ export class SettingsScreen {
     if (!code) return; // unmappable button — keep waiting
     e.preventDefault();
     e.stopPropagation();
+    const a = this.captureAction;
+    const slot = this.captureSlot;
+    // clicking the button ALREADY in that slot clears the slot
+    const cur = this.keybinds.getBinding(a)?.keys[slot];
+    if (cur === code) {
+      this.keybinds.setKeySlot(a, slot, null);
+      this.captureAction = null;
+      this.captureSlot = 0;
+      this.refreshRow(a);
+      this.setStatus(`${a} ${slot === 0 ? 'key' : 'alt'} cleared`);
+      return;
+    }
     const owner = this.keybinds.findOwner(code, this.captureAction);
     if (owner) {
       const ownerName = this.actionNames.get(owner) ?? owner;
-      this.setCaptureText(this.captureAction, `${ownerName.toUpperCase()} USES ${keyLabel(code)} — ESC TO CANCEL`, '#f87171');
+      this.setCaptureText(this.captureAction, slot, `${ownerName.toUpperCase()} USES ${keyLabel(code)} — ESC TO CANCEL`, '#f87171');
       this.setStatus(`mouse button is in use by ${ownerName}`);
       return;
     }
-    const a = this.captureAction;
-    this.keybinds.setKeys(a, [code]);
+    this.keybinds.setKeySlot(a, slot, code);
     this.captureAction = null;
+    this.captureSlot = 0;
     this.refreshRow(a);
-    this.setStatus(`${a} → ${keyLabel(code)}`);
+    this.setStatus(`${a} ${slot === 0 ? 'key' : 'alt'} → ${keyLabel(code)}`);
   };
 
-  /** Refresh one row's key + mode labels from the shared Keybinds config. */
+  /** Refresh one row's key + alt + mode labels from the shared config. */
   refreshRow(action: string): void {
     const b = this.keybinds.getBinding(action);
     const keyLbl = this.keyLabels.get(action);
+    const altLbl = this.altLabels.get(action);
     const modeLbl = this.modeLabels.get(action);
     const cell = this.keyCells.get(action);
+    const altCell = this.altCells.get(action);
     if (!b || !keyLbl || !modeLbl) return;
-    keyLbl.text = b.keys.map(keyLabel).join(' + ');
+    // the row shows KEY + ALT; a 3+-key legacy binding shows the first two
+    // plus an ellipsis so the user knows the extra lives outside the row
+    keyLbl.text = b.keys[0] ? keyLabel(b.keys[0]) : '—';
+    keyLbl.color = b.keys[0] ? '#e2e8f0' : '#64748b';
+    if (altLbl) {
+      const alt = b.keys[1] ? keyLabel(b.keys[1]) : '—';
+      altLbl.text = b.keys.length > 2 ? alt + ' …' : alt;
+      altLbl.color = b.keys[1] ? '#e2e8f0' : '#64748b';
+    }
     modeLbl.text = b.mode.toUpperCase();
     if (cell && this.captureAction !== action) cell.background = '#111827';
+    if (altCell && this.captureAction !== action) altCell.background = '#111827';
   }
 
-  private setCaptureText(action: string, text: string, color?: string): void {
-    const keyLbl = this.keyLabels.get(action);
-    const cell = this.keyCells.get(action);
-    if (keyLbl) {
-      keyLbl.text = text;
-      keyLbl.color = color ?? '#fbbf24';
+  private setCaptureText(action: string, slot: 0 | 1, text: string, color?: string): void {
+    const lbl = slot === 0 ? this.keyLabels.get(action) : this.altLabels.get(action);
+    const cell = slot === 0 ? this.keyCells.get(action) : this.altCells.get(action);
+    if (lbl) {
+      lbl.text = text;
+      lbl.color = color ?? '#fbbf24';
     }
     if (cell) cell.background = '#1d4ed8';
   }

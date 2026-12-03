@@ -53,7 +53,9 @@ export const DEFAULT_KEYBINDS: KeybindConfig = {
   // TOGGLE (user: "sprint should be a toggle i should just tap it and it is
   // on.. and then tap it or stop moving to turn if off"): tap to latch, tap
   // again to release, or simply stop moving (auto-release: PlayerController).
-  sprint: { keys: ['ShiftLeft', 'ShiftRight', 'Mouse4'], mode: 'toggle' },
+  // Second-row layout (2026-12-03): a binding shows KEY + ALT — exactly
+  // TWO keys; R-Shift dropped (L-Shift covers "shift", Mouse4 is the alt).
+  sprint: { keys: ['ShiftLeft', 'Mouse4'], mode: 'toggle' },
   // Melee (user 2026-12-03: "make sure a mele key is bound", then "i have it
   // bound to 9 in the icue software.. so bind mele to 9" — his sniper
   // side-button remaps to keyboard 9 in iCUE, so pressing it fires melee).
@@ -68,7 +70,12 @@ export const DEFAULT_KEYBINDS: KeybindConfig = {
   jump: { keys: ['Space'], mode: 'hold' },
   // Contextual (user spec): press while running fast -> slide, otherwise
   // crouch. Hold: crouch/slide ends on release. Toggle: press again to end.
-  crouch: { keys: ['ControlLeft', 'ControlRight'], mode: 'hold' },
+  // SECOND ROW (user 2026-12-03: "i have to use C to crouch so i can take
+  // screenshots.. but i like to use ctrl to crouch when playing"): the row
+  // is KEY + ALT — L-Ctrl (play) + C (screenshots). The engine ORs them
+  // (isDown = keys.some(...)), so either one crouches. R-Ctrl dropped: it
+  // was slot 2 of the old 3-key list and never fit the 2-slot row.
+  crouch: { keys: ['ControlLeft', 'KeyC'], mode: 'hold' },
   // UI: M toggles the mini-map radar (top-left) open to the full map.
   // Edge-triggered by the Game (pressed() read before the player update);
   // rebindable like everything else (decision 2).
@@ -153,6 +160,24 @@ export class Keybinds implements MovementSource {
       mb.keys = [...DEFAULT_KEYBINDS.melee.keys];
       this.persist();
     }
+    // 2026-12-03 (second row): the settings UI shows exactly KEY + ALT, so
+    // the defaults were trimmed to two keys each. A saved binding whose
+    // keys are all inside the LEGACY union for that action (old 3-key
+    // defaults, or the intermediate states shipped between releases) gets
+    // the new pair; a genuinely customized binding (any key outside the
+    // legacy set) keeps the user's keys.
+    const legacy: Record<string, string[]> = {
+      sprint: ['ShiftLeft', 'ShiftRight', 'Mouse4'],
+      crouch: ['ControlLeft', 'ControlRight', 'KeyC']
+    };
+    for (const action of ['sprint', 'crouch'] as string[]) {
+      const nb = this.config[action];
+      const nd = DEFAULT_KEYBINDS[action];
+      if (nb && nb.keys.length > 0 && nb.keys.every((k) => legacy[action].includes(k))) {
+        nb.keys = [...nd.keys];
+        this.persist();
+      }
+    }
     for (const a of Object.keys(this.config)) this.prevDown[a] = false;
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
@@ -205,6 +230,27 @@ export class Keybinds implements MovementSource {
     const b = this.config[action];
     if (!b) return;
     b.keys = keys;
+    this.persist();
+  }
+
+  /**
+   * Set ONE slot of an action's key row (settings second row, 2026-12-03):
+   * slot 0 = primary, slot 1 = alt. The other slot keeps its current key;
+   * `code = null` clears the slot. Duplicate keys are dropped (a key can't
+   * be both primary and alt of the same action). Persists.
+   */
+  setKeySlot(action: string, slot: 0 | 1, code: string | null): void {
+    const b = this.config[action];
+    if (!b) return;
+    const keys: (string | undefined)[] = [...b.keys];
+    if (slot === 0) {
+      keys[0] = code ?? undefined;
+      if (code && keys[1] === code) keys[1] = undefined;
+    } else {
+      keys[1] = code ?? undefined;
+      if (code && keys[0] === code) keys[0] = code; // same key: keep it once, as primary
+    }
+    b.keys = keys.filter((k): k is string => Boolean(k));
     this.persist();
   }
 

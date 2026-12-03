@@ -97,6 +97,14 @@ export class SegmentedBody {
    *  parts parent under these, so skin-slot manifests keep working). */
   segments = new Map<SegmentName, TransformNode>();
 
+  /** The parent each part node was attached under (attachTo) — upper
+   *  coarse nodes live under the avatar's SPINE so the midsection can
+   *  bend; resetSegments() must restore THAT parent, not the root, or
+   *  every respawn/reattach un-bends the hierarchy (found 2026-12-03:
+   *  reattaching on beginRun dragged the head/torso/arm segs back to the
+   *  root, and the whole upper body rendered un-bent at root height). */
+  private nodeParent = new Map<TransformNode, TransformNode>();
+
   /** Fine sub-part nodes (the 12 damage sub-parts) — children of their
    *  coarse segment node at its origin. */
   subSegments = new Map<PartName, TransformNode>();
@@ -118,10 +126,23 @@ export class SegmentedBody {
     this.key = key;
   }
 
-  /** Build the 7 coarse segment nodes + the 12 fine sub-part nodes under
-   *  the entity root, then assign every root child to its part node.
-   *  Idempotent: re-calling clears previous nodes first. */
-  attachTo(root: TransformNode): void {
+  /** Build the 7 coarse segment nodes + the 12 fine sub-part nodes, then
+   *  assign every body part to its part node.
+   *  Idempotent: re-calling clears previous nodes first.
+   *
+   *  `spine` (optional, CatAvatar bodies): a midsection pivot the upper
+   *  segments hang from so crouch/slide can BEND the torso/head/arms
+   *  (2026-12-03, user: "make our mid section flexible"). When given:
+   *    - coarse {head, torso, tail, armL, armR} parent under the spine
+   *      at its origin (spine-local 0,0,0 = the hip pivot), so their
+   *      meshes (already spine-parented by CatAvatar.rig()) keep their
+   *      world positions at bend 0;
+   *    - coarse {legL, legR} stay under the root (legs never bend);
+   *    - the spine node itself is never routed as a body part;
+   *    - parts are snapshotted from BOTH root and spine children.
+   *  Bodies without a spine (enemies, old models) behave exactly as
+   *  before. */
+  attachTo(root: TransformNode, spine?: TransformNode): void {
     this.root = root;
 
     // fresh pass: dispose any prior part nodes
@@ -129,11 +150,16 @@ export class SegmentedBody {
     this.segments.clear();
     this.subSegments.clear();
 
+    // the upper coarse segments bend with the spine; the leg pair stays
+    // root-anchored (the hip/knee/foot fine chain hangs off them)
+    const UPPER = new Set<string>(['head', 'torso', 'tail', 'armL', 'armR']);
+
     // SNAPSHOT the body's parts FIRST (getChildren() returns the live
     // array — creating the part nodes below would grow it, and routing a
     // part node to itself creates a parent cycle → _syncParentEnabledState
     // infinite recursion)
-    const bodyParts = (root.getChildren() as TransformNode[]).slice();
+    const sources = spine ? [root, spine] : [root];
+    const bodyParts = sources.flatMap((r) => (r.getChildren() as TransformNode[]).slice());
 
     // coarse segments — the node name carries the ENTITY prefix
     // ('dummy_1_seg_armL'): EnemyInstance.buildJoints looks the joints up
@@ -141,18 +167,24 @@ export class SegmentedBody {
     // finds them via indexOf('_seg_')
     for (const name of SEGMENT_NAMES) {
       const node = new TransformNode(`${root.name}${SEG_PREFIX}${name}`, this.scene);
-      node.parent = root;
+      if (spine && UPPER.has(name)) node.parent = spine;
+      else node.parent = root;
+      this.nodeParent.set(node, node.parent as TransformNode);
       this.segments.set(name, node);
     }
     // fine sub-parts — children of their coarse limb, at its origin
     for (const limb of LIMB_PARTS) {
       const node = new TransformNode(`${root.name}${SEG_PREFIX}${limb}`, this.scene);
       node.parent = this.segments.get(LIMB_PARENT[limb])!;
+      this.nodeParent.set(node, node.parent as TransformNode);
       this.subSegments.set(limb, node);
     }
 
     // assign every body part (the pre-created snapshot) to a part node
-    for (const child of bodyParts) this.route(child);
+    for (const child of bodyParts) {
+      if (child === spine) continue; // the pivot is not a body part
+      this.route(child);
+    }
   }
 
   /** Dispose the part nodes from the last attach pass. */
@@ -359,7 +391,7 @@ export class SegmentedBody {
     for (const name of SEGMENT_NAMES) {
       const node = this.segments.get(name);
       if (node) {
-        node.parent = this.root;
+        node.parent = this.nodeParent.get(node) ?? this.root;
         node.position.set(0, 0, 0);
         node.rotation.set(0, 0, 0);
         node.scaling.set(1, 1, 1);
@@ -368,7 +400,7 @@ export class SegmentedBody {
     for (const limb of LIMB_PARTS) {
       const node = this.subSegments.get(limb);
       if (node) {
-        node.parent = this.segments.get(LIMB_PARENT[limb])!;
+        node.parent = this.nodeParent.get(node) ?? this.segments.get(LIMB_PARENT[limb])!;
         node.position.set(0, 0, 0);
         node.rotation.set(0, 0, 0);
         node.scaling.set(1, 1, 1);
@@ -379,6 +411,7 @@ export class SegmentedBody {
   /** Dispose all part nodes (meshes are owned by the entity). */
   dispose(): void {
     this.segsToDispose().forEach((n) => n.dispose(false));
+    this.nodeParent.clear();
     this.segments.clear();
     this.subSegments.clear();
     this.segHp.clear();

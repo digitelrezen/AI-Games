@@ -159,6 +159,12 @@ export class PlayerController {
     return this.slideTime > 0;
   }
 
+  /** Crouch only (NOT counting a slide) — the avatar's midsection bend
+   *  picks different depths for the two low states. */
+  get isCrouched(): boolean {
+    return this.crouching && !this.isSliding;
+  }
+
   get isCrouching(): boolean {
     return this.crouching || this.isSliding;
   }

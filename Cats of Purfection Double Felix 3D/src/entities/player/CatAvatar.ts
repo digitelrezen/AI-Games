@@ -26,12 +26,33 @@ import { freshWorldMatrix } from '../../math/MatrixUtil';
  * hides a slot's originals and parents its replacement under that segment,
  * so task 7's detach() keeps working on a skinned body.
  */
+/** Hip pivot height (root-local; root origin sits on the floor). The
+ *  spine rotates about this point for the crouch/slide bend. */
+export const HIP_Y = 1.05;
+
+/** Lower-body part names that stay ROOT-anchored (never bend): the
+ *  pelvis + the leg chains. Everything else in `partMeshes` (and the
+ *  tail) is moved under the spine by rig() so the midsection bends. */
+export const LOWER_PARTS: ReadonlySet<string> = new Set([
+  'hip', 'hipJointL', 'hipJointR',
+  'thighL', 'kneeL', 'shinL', 'footL',
+  'thighR', 'kneeR', 'shinR', 'footR'
+]);
+
 export class CatAvatar {
   readonly root: TransformNode;
+  /** Midsection pivot: the hip. The upper body (everything rig() moves
+   *  here) rotates about this node's origin for the crouch/slide bend
+   *  (2026-12-03, user: "make our mid section flexible so we can bend"). */
+  readonly spine: TransformNode;
   private scene: Scene;
   private tailRoot: TransformNode;
   private body: Mesh;
   private time = 0;
+  /** Bend target (radians about the hip) — the Actor feeds crouch/slide. */
+  private bendTarget = 0;
+  /** Smoothed bend actually applied to the spine this frame. */
+  private bendNow = 0;
   /** shared materials — the first three are re-tintable (class selection) */
   private armorMat!: StandardMaterial;
   private darkMat!: StandardMaterial;
@@ -46,9 +67,40 @@ export class CatAvatar {
     this.root = new TransformNode(name, scene);
     this.root.position = position;
     this.root.scaling.setAll(scale);
+    // spine BEFORE build(): rig() moves the upper body under it (build
+    // leaves every part parented to the root; rig() is the reparent pass)
+    this.spine = new TransformNode(`${name}_spine`, scene);
+    this.spine.position.set(0, HIP_Y, 0);
+    this.spine.parent = this.root;
     this.tailRoot = new TransformNode(`${name}_tailRoot`, scene);
     this.body = MeshBuilder.CreateBox(`${name}_body`, { width: 0.48, height: 0.4, depth: 0.28 }, scene);
     this.build();
+    this.rig();
+  }
+
+  /**
+   * Move the upper body under the spine so the midsection bends.
+   * Pure translation: the spine has no rotation/scale yet, so
+   * `y -= HIP_Y` keeps every mesh's world position identical at bend 0
+   * (standing poses, dummies and the preview are byte-identical to the
+   * old hierarchy). The leg chains + pelvis (LOWER_PARTS) stay at the
+   * root, and the tail segments follow tailRoot (moved as a whole).
+   */
+  private rig(): void {
+    for (const [name, m] of this.partMeshes) {
+      if (LOWER_PARTS.has(name)) continue;
+      if (name.startsWith('tail')) continue; // follows tailRoot
+      m.parent = this.spine;
+      m.position.y -= HIP_Y;
+    }
+    this.tailRoot.parent = this.spine;
+    this.tailRoot.position.y -= HIP_Y;
+  }
+
+  /** Bend target for the midsection (radians about the hip pivot).
+   *  0 = upright; the Actor feeds crouch/slide states. */
+  setBendTarget(rad: number): void {
+    this.bendTarget = rad;
   }
 
   private mat(name: string, color: string, emissive?: string, specular = 0.12): StandardMaterial {
@@ -381,6 +433,14 @@ export class CatAvatar {
     // breathing
     const s = 1 + Math.sin(this.time * 2) * 0.012;
     this.body.scaling.set(s, 1, s);
+    // midsection bend (crouch/slide): Babylon is left-handed — a POSITIVE
+    // X rotation tips +Y toward +Z (verified 2026-12-03 with the project's
+    // own Matrix.RotationX: +0.9 rad sends (0,1,0) to z +0.78). The face
+    // points +Z, so positive bend = lean forward over the feet.
+    const k = Math.min(1, dt * 9);
+    this.bendNow += (this.bendTarget - this.bendNow) * k;
+    if (Math.abs(this.bendNow) < 1e-4) this.bendNow = 0;
+    this.spine.rotation.x = this.bendNow;
   }
 
   /** Re-tint the avatar (class selection on the creation screen). */
