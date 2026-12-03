@@ -36,23 +36,24 @@ export interface WeaponDef {
 
 /**
  * One role slot with its weapon rack (2026-12-03, user spec: "each slot has
- * spaces for more weapons"). `equipped` is the live weapon for the role;
- * `stash` holds up to 4 extra weapons for that role (null = empty). The
+ * spaces for more weapons"; 2026-12-03 rework: each rack box holds 9 —
+ * equipped + 8 stashed). `equipped` is the live weapon for the role;
+ * `stash` holds up to 8 extra weapons for that role (null = empty). The
  * inventory screen (I) edits this; the Game only ever builds weapons from
  * `equipped`.
  */
 export interface RoleLoadout {
   /** weapon id (GameConfig.WEAPONS key) currently equipped in this role */
   equipped: string;
-  /** up to 4 stashed weapons (null = empty slot) */
+  /** up to 8 stashed weapons (null = empty slot) */
   stash: (string | null)[];
 }
 
-export const STASH_SIZE = 4;
+export const STASH_SIZE = 8;
 
 /** Empty rack: the given equipped weapon, no stashes. */
 export function emptyRoleLoadout(equipped: string): RoleLoadout {
-  return { equipped, stash: [null, null, null, null] };
+  return { equipped, stash: Array.from({ length: STASH_SIZE }, () => null) };
 }
 
 /** The player's loadout: one role rack per slot (primary/special/heavy). */

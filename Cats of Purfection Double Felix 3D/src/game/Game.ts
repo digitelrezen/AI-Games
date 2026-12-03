@@ -565,7 +565,7 @@ export class Game {
         ProfileStore.save(prof);
         if (equippedChanged) this.loadLoadout(prof);
       }
-    });
+    }, this.inventory);
     this.inventoryScreen.open();
   }
 
