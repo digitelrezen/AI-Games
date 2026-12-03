@@ -1,0 +1,161 @@
+{
+  "definitions": [
+    {
+      "id": "scrapper",
+      "name": "Scrap Cat",
+      "tier": "trash",
+      "model": "biped",
+      "scale": 1.0,
+      "stats": {
+        "maxHp": 70,
+        "speed": 2.6,
+        "aggroRange": 12,
+        "deaggroRange": 20,
+        "wanderRadius": 8
+      },
+      "attacks": [
+        {
+          "kind": "melee",
+          "range": 1.6,
+          "windup": 0.35,
+          "cooldown": 0.9,
+          "damage": 14
+        }
+      ],
+      "description": "Cheap scavenger cat \u2014 fast claws, paper armor. Spawns in packs."
+    },
+    {
+      "id": "blitzhound",
+      "name": "Blitz Hound",
+      "tier": "champion",
+      "model": "biped",
+      "scale": 1.15,
+      "stats": {
+        "maxHp": 200,
+        "speed": 3.6,
+        "aggroRange": 16,
+        "deaggroRange": 28,
+        "wanderRadius": 10
+      },
+      "attacks": [
+        {
+          "kind": "melee",
+          "range": 1.7,
+          "windup": 0.3,
+          "cooldown": 0.8,
+          "damage": 24
+        },
+        {
+          "kind": "charge",
+          "range": 14,
+          "windup": 0.8,
+          "cooldown": 3.0,
+          "damage": 40
+        }
+      ],
+      "description": "Elite runner \u2014 claws up close, then charges across the arena."
+    },
+    {
+      "id": "furnace_warden",
+      "name": "Furnace Warden",
+      "tier": "miniboss",
+      "model": "biped",
+      "scale": 1.6,
+      "stats": {
+        "maxHp": 550,
+        "speed": 2.8,
+        "aggroRange": 20,
+        "deaggroRange": 34,
+        "wanderRadius": 12
+      },
+      "attacks": [
+        {
+          "kind": "ranged",
+          "range": 18,
+          "windup": 0.6,
+          "cooldown": 1.4,
+          "damage": 30
+        },
+        {
+          "kind": "explosive",
+          "range": 16,
+          "windup": 1.0,
+          "cooldown": 4.0,
+          "damage": 55
+        }
+      ],
+      "description": "Heavy enforcer \u2014 keeps distance and throws furnace fire."
+    },
+    {
+      "id": "the_overclock",
+      "name": "The Overclock",
+      "tier": "boss",
+      "model": "biped",
+      "scale": 2.4,
+      "stats": {
+        "maxHp": 1600,
+        "speed": 2.4,
+        "aggroRange": 24,
+        "deaggroRange": 999,
+        "wanderRadius": 16
+      },
+      "attacks": [
+        {
+          "kind": "melee",
+          "range": 1.9,
+          "windup": 0.4,
+          "cooldown": 1.0,
+          "damage": 30
+        },
+        {
+          "kind": "ranged",
+          "range": 20,
+          "windup": 0.7,
+          "cooldown": 1.6,
+          "damage": 40
+        },
+        {
+          "kind": "explosive",
+          "range": 18,
+          "windup": 1.1,
+          "cooldown": 5.0,
+          "damage": 70
+        }
+      ],
+      "description": "The map climax \u2014 a giant overclocked machine cat that never deaggros."
+    }
+  ],
+  "sets": [
+    {
+      "mapId": "TestArena",
+      "name": "TestArena default set",
+      "anchor": [
+        0,
+        0,
+        -25
+      ],
+      "entries": [
+        {
+          "defId": "scrapper",
+          "count": 4,
+          "spread": 12
+        },
+        {
+          "defId": "blitzhound",
+          "count": 2,
+          "spread": 14
+        },
+        {
+          "defId": "furnace_warden",
+          "count": 1,
+          "spread": 0
+        },
+        {
+          "defId": "the_overclock",
+          "count": 1,
+          "spread": 0
+        }
+      ]
+    }
+  ]
+}

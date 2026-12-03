@@ -14,6 +14,11 @@ import { Player } from '../entities/player/Player';
 import { Squad } from '../entities/actors/Squad';
 import { TestDummy } from '../entities/enemies/TestDummy';
 import { EnemyBase } from '../entities/enemies/EnemyBase';
+import { EnemyBuilder } from '../entities/enemies/EnemyBuilder';
+import { EnemyBuilderScreen } from '../ui/EnemyBuilderScreen';
+import { PathGrid, type IPathfinder } from '../pathfinding/PathGrid';
+import type { EnemyDefinition, EnemySpawnEntry } from '../data/EnemyTypes';
+import type { Combatant } from '../entities/Combatant';
 import { SettingsSystem } from '../systems/SettingsSystem';
 import { SEGMENT_NAMES, type SegmentName } from '../effects/gore/SegmentedBody';
 import { HUD, HudMapData } from '../ui/HUD';
@@ -50,8 +55,15 @@ export class Game {
   private squad!: Squad;
   /** PvP team (task 8): bots-only squad, parked while PvE. */
   private pvpTeam!: Squad;
-  /** Live enemies (test dummies now; the spawner lands in task 11). */
+  /** Live enemies (test dummies + built enemies; the spawner lands in task 11). */
   private enemies: EnemyBase[] = [];
+  /** Pathfinding (task 10): A* grid built from the map's colliders.
+   *  IPathfinder is the seam a real navmesh will plug into later. */
+  private pathfinder!: IPathfinder;
+  /** Enemy builder (task 10): data store + live instances + spawner. */
+  private enemyBuilder!: EnemyBuilder;
+  /** Enemy authoring screen (task 10, dev panel) — lazily created. */
+  private builderScreen: EnemyBuilderScreen | null = null;
   private weapons!: WeaponSlots;
   private hud!: HUD;
   private debug!: DebugOverlay;
@@ -159,6 +171,13 @@ export class Game {
     // map
     this.map = new TestArena(this.scene);
     this.map.build();
+
+    // pathfinding (task 10): 1 m A* grid from the arena's collider boxes —
+    // same colliders the player pushes against, so paths stay honest
+    this.pathfinder = new PathGrid(GameConfig.arena.size, 1.0, this.map.getColliders());
+    // enemy builder (task 10): store + spawner + authoring screen
+    this.enemyBuilder = new EnemyBuilder(this.scene, this.gore, this.pathfinder, this.eventBus, () => this.getCombatants(), () => this.player, (inst) => this.enemies.push(inst));
+    void this.enemyBuilder.loadFromDataFile(); // merges public/assets/enemies/enemies.json (defaults are the fallback)
 
     // test dummies (placeholder until the enemy spawner, task 11)
     this.spawnDummy(2);
@@ -347,6 +366,68 @@ export class Game {
   }
 
   /**
+   * Open the enemy builder screen (task 10 — the roadmap's "authoring tool,
+   * dev panel section"). Same one-ADT hosting + console/creation parking as
+   * the settings page (§14.19): while it is up it is the sole interactive
+   * surface, the player controller is gated, and the world keeps running
+   * behind the veil (test spawns are live in the world).
+   */
+  openBuilderScreen(): void {
+    if (this.builderScreen || this.settingsScreen || this.inventoryScreen) return;
+    if (document.pointerLockElement) document.exitPointerLock();
+    this.player.controller.inputEnabled = false;
+    this.consoleWasOpen = this.devConsole.isVisible;
+    if (this.consoleWasOpen) this.devConsole.setRootVisible(false);
+    this.devConsole.hostTexture.focusedControl = null;
+    this.creationWasOpen = this.creation !== null;
+    if (this.creationWasOpen && this.creation) {
+      this.creation.setPanelVisible(false);
+      this.creation.hostTexture.focusedControl = null;
+    }
+    this.canvas.blur();
+    this.builderScreen = new EnemyBuilderScreen(this.devConsole.hostTexture, {
+      onClose: () => this.closeBuilderScreen(),
+      onTestSpawn: (def, atPlayer) => {
+        const pos = atPlayer
+          ? this.player.controller.position.clone().add(new Vector3(6, 0, 0))
+          : new Vector3(Math.random() * 60 - 30, 0, Math.random() * 60 - 30);
+        const inst = this.enemyBuilder.spawnDefinition(def, pos);
+        return inst
+          ? `${def.name} [${def.tier}] spawned ${atPlayer ? '6 m ahead of you' : 'in the arena'} — aggro ${def.stats.aggroRange} m, watch it path and attack`
+          : 'spawn failed (unknown definition)';
+      },
+      onSave: (def, entry, mapId) => {
+        this.enemyBuilder.store.addDefinition(def);
+        const set = this.enemyBuilder.store.getSet(mapId)
+          ?? { mapId, name: `${mapId} set`, entries: [] };
+        set.entries = set.entries.filter((e) => e.defId !== def.id);
+        set.entries.push(entry);
+        this.enemyBuilder.store.upsertSet(set);
+        return {
+          message: `saved "${def.id}" live — ${this.enemyBuilder.store.definitions.size} defs, ${this.enemyBuilder.store.sets.size} set(s) now loaded. Try:  enemy ${def.id}`,
+          fileJson: JSON.stringify(this.enemyBuilder.store.toFile(), null, 2)
+        };
+      }
+    });
+    this.builderScreen.open();
+  }
+
+  /** Close the builder screen and restore console/creation state. */
+  closeBuilderScreen(): void {
+    if (!this.builderScreen) return;
+    this.builderScreen.dispose();
+    this.builderScreen = null;
+    if (this.consoleWasOpen) this.devConsole.setRootVisible(true);
+    this.consoleWasOpen = false;
+    if (this.creationWasOpen && this.creation) {
+      this.creation.setPanelVisible(true);
+      this.creation.refocus();
+    }
+    this.creationWasOpen = false;
+    this.canvas.focus();
+  }
+
+  /**
    * Open the inventory screen (2026-12-03, user spec: "press I should open to
    * something like [Destiny character screen]"). Hosted on the dev console's
    * ADT (same parking pattern as the settings page — one interactive
@@ -470,6 +551,14 @@ export class Game {
       this.registry.register(d);
       this.enemies.push(d);
     }
+  }
+
+  /** Living squad members (player + bots) — the enemy brains' target list
+   *  (task 10). Both Actor and EnemyInstance satisfy Combatant. */
+  getCombatants(): Combatant[] {
+    const list: Combatant[] = [this.player];
+    for (const a of this.squad.slots) if (a) list.push(a);
+    return list;
   }
 
   /** All actors of a team (task 8): red = player + squad bots,
@@ -662,13 +751,59 @@ export class Game {
     });
     reg.registerCommand('Enemies', {
       name: 'dclear',
-      desc: 'destroy all dummies (pools wiped)',
+      desc: 'destroy all dummies (pools wiped) — built enemies: eclear',
       run: () => {
-        const n = this.enemies.length;
-        for (const e of this.enemies) e.root.dispose(true);
-        this.enemies.length = 0;
+        let n = 0;
+        for (const e of this.enemies) {
+          if (!e.name.startsWith('dummy_')) continue;
+          e.root.dispose(true);
+          n++;
+        }
+        for (let i = this.enemies.length - 1; i >= 0; i--) {
+          if (this.enemies[i].name.startsWith('dummy_')) this.enemies.splice(i, 1);
+        }
         this.gore.clearAll();
         return `cleared ${n} dummies (pools wiped)`;
+      }
+    });
+    reg.registerCommand('Enemies', {
+      name: 'enemy',
+      usage: 'enemy <id> [n]',
+      desc: 'spawn n (1-10) built enemies from a definition around you',
+      run: (args) => {
+        if (args.length === 0) return 'usage: enemy <id> [n]   (list defs: enemies)   e.g. enemy scrapper 3';
+        const id = args[0].toLowerCase();
+        const n = Math.max(1, Math.min(10, args.length > 1 ? parseInt(args[1], 10) || 1 : 1));
+        let spawned = 0;
+        for (let i = 0; i < n; i++) {
+          const ang = (i / Math.max(1, n)) * Math.PI * 2;
+          const pos = this.player.controller.position.add(new Vector3(Math.cos(ang) * 6, 0, Math.sin(ang) * 6));
+          if (this.enemyBuilder.spawn(id, pos)) spawned++;
+        }
+        if (spawned === 0) return `no definition "${id}" — list them with: enemies`;
+        return `${spawned}x ${id} spawned around you — they aggro in ${this.enemyBuilder.store.getDefinition(id)?.stats.aggroRange} m`;
+      }
+    });
+    reg.registerCommand('Enemies', {
+      name: 'enemies',
+      desc: 'list all loaded enemy definitions (defaults + data files)',
+      run: () => this.enemyBuilder.store.listSummary()
+    });
+    reg.registerCommand('Enemies', {
+      name: 'eclear',
+      desc: 'kill + clear all built enemies (dummies untouched)',
+      run: () => {
+        const n = this.enemyBuilder.clear();
+        const p = this.enemyBuilder.purgeDead();
+        return `${n > 0 ? `removed ${n} built enem(ies)` : 'no live built enemies'}${p > 0 ? `, purged ${p} dead` : ''}`.trim();
+      }
+    });
+    reg.registerCommand('Enemies', {
+      name: 'enemybuilder',
+      desc: 'open the enemy authoring screen (tier, stats, attacks, map set -> data file)',
+      run: () => {
+        this.openBuilderScreen();
+        return 'enemy builder opened — Esc or CLOSE when done';
       }
     });
     reg.registerCommand('Enemies', {
@@ -760,6 +895,10 @@ export class Game {
       run: () => `LAN: ${this.lan.status} (max ${this.lan.maxPlayers} players, relay in step 4)`
     });
     reg.registerReadout('Network', { name: 'lan', get: () => `${this.lan.status} (max ${this.lan.maxPlayers})` });
+    reg.registerReadout('Enemies', {
+      name: 'enemies',
+      get: () => `${this.enemyBuilder.alive.length} alive · ${this.enemyBuilder.store.definitions.size} defs · grid ${this.pathfinder.dimensions}`
+    });
 
     // ── System ─────────────────────────────────────────────────────────
     reg.registerReadout('System', { name: 'fps', get: () => `${this.engine.getFps().toFixed(0)}` });
@@ -802,7 +941,7 @@ export class Game {
     if (kb && kb.pressed('map') && !this.creation) this.hud.toggleMap();
     // weapon role swap (task 5): 1=primary 2=special 3=heavy (rebindable) —
     // suppressed while a panel owns the screen (inventory/settings/console)
-    if (kb && this.profile && !this.inventoryScreen && !this.settingsScreen && !this.consoleOpen) {
+    if (kb && this.profile && !this.inventoryScreen && !this.settingsScreen && !this.consoleOpen && !this.builderScreen) {
       if (kb.pressed('weapon1')) this.weapons.switchTo(0);
       else if (kb.pressed('weapon2')) this.weapons.switchTo(1);
       else if (kb.pressed('weapon3')) this.weapons.switchTo(2);
@@ -810,7 +949,7 @@ export class Game {
     // settings menu (controls pass): the settings key (default Esc) opens the
     // keybinds page while NOT pointer-locked. While the page is UP, the page
     // owns the close key (capture phase), so this branch only ever OPENS.
-    if (kb && this.profile && !this.settingsScreen && !this.consoleOpen) {
+    if (kb && this.profile && !this.settingsScreen && !this.consoleOpen && !this.builderScreen) {
       if (kb.pressed('settings') && !this.player.controller.isLocked) this.openSettings();
     }
     // inventory (2026-12-03): I toggles. OPEN is edge-triggered here from the
@@ -818,15 +957,18 @@ export class Game {
     // UP the screen's capture-phase listener eats the key and closes it via
     // its own callback, so no double-handling). Works from pointer-locked:
     // openInventory exits the lock first.
-    if (kb && this.profile && this.creation === null && !this.settingsScreen && !this.inventoryScreen && !this.consoleOpen) {
+    if (kb && this.profile && this.creation === null && !this.settingsScreen && !this.inventoryScreen && !this.consoleOpen && !this.builderScreen) {
       if (kb.pressed('inventory')) this.openInventory();
     }
-    this.player.controller.inputEnabled = !(this.hud.mapOpen || this.consoleOpen || this.creation !== null || this.settingsScreen !== null || this.inventoryScreen !== null);
+    this.player.controller.inputEnabled = !(this.hud.mapOpen || this.consoleOpen || this.creation !== null || this.settingsScreen !== null || this.inventoryScreen !== null || this.builderScreen !== null);
 
     this.player.update(dt);
     this.squad.update(dt);
     this.pvpTeam.update(dt); // no-op while parked; runs the bot team in PvP
     this.modeManager.update(dt);
+    // enemies (task 10): dummies are static no-ops; built enemies run their
+    // brains (wander/chase/attack over the pathfinder)
+    for (const e of this.enemies) e.update(dt);
     if (this.inventoryScreen) this.inventoryScreen.update(dt); // hint label sync
     this.hud.setTeamScore(this.modeManager.active && this.modeManager.mode ? this.modeManager.mode.score() : null);
     this.weapons.update(dt);
@@ -850,6 +992,8 @@ export class Game {
     this.squad.dispose();
     this.pvpTeam.dispose(); // bots only — the player belongs to the Game
     this.debug.dispose();
+    this.builderScreen?.dispose();
+    this.enemyBuilder.dispose();
     this.devConsole.dispose();
     this.eventBus.clear();
     this.scene.dispose();
