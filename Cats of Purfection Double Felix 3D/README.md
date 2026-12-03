@@ -25,7 +25,10 @@ npm run preview    # serve the packaged build → http://localhost:4173
 | W A S D | Move |
 | Shift | Sprint |
 | Space | Jump |
-| Left mouse | Fire (test pistol) |
+| Ctrl | Slide (sprinting) / crouch |
+| Left mouse | Fire (active role weapon) |
+| 1 / 2 / 3 | Weapon roles: primary / special / heavy |
+| M | Full map |
 | `` ` `` | Dev console (`help` for commands) |
 | Esc | Release mouse |
 
@@ -38,7 +41,7 @@ npm run preview    # serve the packaged build → http://localhost:4173
 > upgrade): headless validation may use browser screenshots for visual
 > checks, alongside console output + `window.__game` JS evaluation.
 
-## Current state (backbone — tasks 1–4 done)
+## Current state (backbone — tasks 1–5 done)
 
 - **Displays:** any resolution — 1080p, 1440p, **3440×1440 ultrawide**
   (21:9) all render edge-to-edge undistorted (camera derives aspect from
@@ -64,6 +67,13 @@ npm run preview    # serve the packaged build → http://localhost:4173
 - **HUD map:** top-left SQUAD/HP rows + **radar panel** (player centered,
   squad + enemy blips); **M toggles the full map** (70% centered, input
   gated while open); DOWN overlay with live revive line
+- **Weapons:** 3 ROLES (primary/special/heavy) swapped on 1/2/3 (rebindable);
+  the creation screen picks the loadout per role (click cycles); the profile
+  remembers the last kit across runs (old profiles auto-migrate to class
+  defaults); weapons are data (`GameConfig.weapons` — pistol/smg/staff/
+  launcher, `HitscanWeapon` viewmodels); the full combat loop is wired —
+  hits resolve through the `EntityRegistry` into the `DamagePipeline`,
+  kills are credited, stats roll up (dev console: `loadout`)
 - Test dummies in the arena; dev console: `map | kill | dummy [n] | dclear |
   killbot | squad | respawn`; `index.html` carries a `window.__errs`
   boot-error hook

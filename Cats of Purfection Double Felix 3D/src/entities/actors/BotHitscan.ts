@@ -21,14 +21,18 @@ interface Fx {
  * shoot their own squad through a grunt.
  */
 export class BotHitscan extends WeaponBase {
-  private owner: Actor;
+  // A bot gun ALWAYS has an owner (constructor-guaranteed). The base's
+  // `owner` is Actor|null (a loadout weapon's owner is optional); keep a
+  // non-null mirror for the bot's own damage/name lookups.
+  private readonly shooter: Actor;
   private tracerMat: StandardMaterial;
   private tracers: Fx[] = [];
 
   constructor(scene: Scene, eventBus: EventBus, owner: Actor) {
     const cfg = GameConfig.coop;
-    super(scene, eventBus, `botgun_${owner.name.toLowerCase()}`, 1 / cfg.fireCooldown, GameConfig.weapon.pistol.damage);
-    this.owner = owner;
+    super(scene, eventBus, `botgun_${owner.name.toLowerCase()}`, 1 / cfg.fireCooldown, GameConfig.weapons['pistol'].damage);
+    this.shooter = owner;
+    this.attachOwner(owner);
 
     this.tracerMat = new StandardMaterial(`bottracer_${owner.name.toLowerCase()}`, scene);
     this.tracerMat.emissiveColor = new Color3(1, 0.85, 0.45);
@@ -41,7 +45,7 @@ export class BotHitscan extends WeaponBase {
 
   /** Fire from `origin` at `target` (direction is re-aimed with spread). */
   fire(origin: Vector3, direction: Vector3, target?: EnemyBase): boolean {
-    if (!this.canFire || this.owner.isOutOfAction) return false;
+    if (!this.canFire || this.shooter.isOutOfAction) return false;
     this.cooldown = 1 / this.fireRate;
 
     const dir = direction.clone();
@@ -51,18 +55,18 @@ export class BotHitscan extends WeaponBase {
     dir.z += (Math.random() * 2 - 1) * s;
     dir.normalize();
 
-    const range = GameConfig.weapon.pistol.range;
+    const range = GameConfig.weapons['pistol'].range;
     let hitPoint: Vector3 | null = null;
     if (target && !target.isDead) {
       const hit = this.scene.pickWithRay(new Ray(origin, dir, range), (m: AbstractMesh) => m.name === target.root.name);
       if (hit && hit.pickedPoint) {
         const pt = hit.pickedPoint.clone();
         hitPoint = pt;
-        target.takeDamage(this.damage * this.owner.stats.stat('damage'), pt, this.owner);
+        target.takeDamage(this.damage * this.shooter.stats.stat('damage'), pt, this.shooter);
       }
     }
     this.spawnTracer(origin, hitPoint ?? origin.add(dir.scale(range)));
-    this.eventBus.emit(GameEvents.WeaponFired, { weapon: this.name, actor: this.owner.name });
+    this.eventBus.emit(GameEvents.WeaponFired, { weapon: this.name, actor: this.shooter.name });
     return true;
   }
 

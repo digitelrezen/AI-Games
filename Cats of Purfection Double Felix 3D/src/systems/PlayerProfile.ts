@@ -1,4 +1,5 @@
-import { ClassId } from '../game/GameConfig';
+import { ClassId, defaultLoadout } from '../game/GameConfig';
+import type { Loadout } from '../weapons/WeaponTypes';
 
 /**
  * Player profile — the persistent record of a player's character (task 3).
@@ -39,6 +40,13 @@ export interface PlayerProfile {
   vault: string[];
   /** unread mail ids — filled by task 11 (mail) */
   mail: string[];
+  /**
+   * The player's loadout (task 5, decision 16): which weapon id fills each
+   * role slot. Owned by the profile — the LAST loadout is remembered across
+   * runs. Seeded from the class preset for fresh profiles; the creation
+   * screen lets the player tune it before launch.
+   */
+  loadout: Loadout;
 }
 
 const STORAGE_KEY = 'cop_profile_v1';
@@ -48,7 +56,13 @@ export class ProfileStore {
   static load(): PlayerProfile | null {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      return raw ? (JSON.parse(raw) as PlayerProfile) : null;
+      if (!raw) return null;
+      const p = JSON.parse(raw) as PlayerProfile;
+      // Migration (task 5): pre-loadout profiles gain the class default.
+      if (!p.loadout || typeof p.loadout.primary !== 'string') {
+        p.loadout = defaultLoadout(p.classId);
+      }
+      return p;
     } catch {
       return null;
     }
@@ -74,7 +88,7 @@ export class ProfileStore {
   }
 
   /** Fresh level-1 profile with zeroed history. */
-  static newProfile(name: string, classId: ClassId): PlayerProfile {
+  static newProfile(name: string, classId: ClassId, loadout?: Loadout): PlayerProfile {
     return {
       id: `p_${Date.now().toString(36)}`,
       name: name.trim(),
@@ -94,7 +108,8 @@ export class ProfileStore {
         bestRun: 0
       },
       vault: [],
-      mail: []
+      mail: [],
+      loadout: loadout ? { ...loadout } : defaultLoadout(classId)
     };
   }
 }

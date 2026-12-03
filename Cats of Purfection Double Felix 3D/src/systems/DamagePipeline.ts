@@ -3,13 +3,16 @@ import { EventBus, GameEvents } from '../events/EventBus';
 import { EntityRegistry } from './EntityRegistry';
 import { StatsSystem } from './StatsSystem';
 import { EnemyBase } from '../entities/enemies/EnemyBase';
+import type { Actor } from '../entities/actors/Actor';
 import type { GoreSystem } from '../effects/gore/GoreSystem';
 
-/** Payload emitted by weapons on WeaponHit (see src/weapons/TestPistol.ts). */
+/** Payload emitted by weapons on WeaponHit (see src/weapons/HitscanWeapon.ts). */
 interface WeaponHitPayload {
   point: Vector3;
   mesh: Mesh | null;
   damage: number;
+  /** kill credit (task 5) — the actor owning the weapon */
+  attacker?: Actor | null;
 }
 
 /**
@@ -50,7 +53,7 @@ export class DamagePipeline {
         const entity = this.registry.resolve(p.mesh);
         if (!entity) return;
         const enemy = entity instanceof EnemyBase ? entity : null;
-        if (enemy && enemy.enabled) enemy.takeDamage(p.damage, p.point);
+        if (enemy && enemy.enabled) enemy.takeDamage(p.damage, p.point, p.attacker ?? undefined);
       })
     );
     this.disposers.push(
@@ -62,10 +65,10 @@ export class DamagePipeline {
     );
     this.disposers.push(
       this.bus.on(GameEvents.EntityDied, (e) => {
-        const p = e as { entity: EnemyBase; point: Vector3 };
+        const p = e as { entity: EnemyBase; point: unknown };
         this.stats.kills++;
-        this.gore.burst(p.point);
-        this.hooks.onEntityDied(p.entity, p.point);
+        if (p.point) this.gore.burst(p.point as Vector3);
+        this.hooks.onEntityDied(p.entity, p.point as Vector3);
       })
     );
   }

@@ -1,5 +1,6 @@
 import { Camera, Scene, TransformNode, Vector3 } from '@babylonjs/core';
 import { EventBus } from '../events/EventBus';
+import type { Actor } from '../entities/actors/Actor';
 
 /**
  * Weapon base class: viewmodel root + fire-rate/cooldown + firing hook.
@@ -14,6 +15,13 @@ export abstract class WeaponBase {
   protected cooldown = 0;
   protected fireRate: number; // shots per second
   protected damage: number;
+  /** Owner (kill credit on hits) — the player for loadout weapons. */
+  protected owner: Actor | null = null;
+
+  /** Set the damage owner (kill credit). */
+  attachOwner(actor: Actor): void {
+    this.owner = actor;
+  }
 
   constructor(scene: Scene, eventBus: EventBus, name: string, fireRate: number, damage: number) {
     this.scene = scene;
@@ -30,6 +38,11 @@ export abstract class WeaponBase {
   /** Parent the viewmodel to the player camera. */
   attachToCamera(camera: Camera): void {
     this.root.parent = camera;
+  }
+
+  /** Unparent the viewmodel (weapon switch / dispose path). */
+  detachFromCamera(): void {
+    this.root.parent = null;
   }
 
   get canFire(): boolean {

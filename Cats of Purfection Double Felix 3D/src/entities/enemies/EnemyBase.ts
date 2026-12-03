@@ -1,5 +1,6 @@
 import { Scene, Vector3 } from '@babylonjs/core';
 import { EntityBase } from '../EntityBase';
+import { EventBus, GameEvents } from '../../events/EventBus';
 import type { Actor } from '../actors/Actor';
 
 /**
@@ -14,6 +15,17 @@ export abstract class EnemyBase extends EntityBase {
   protected onDeath?: (enemy: EnemyBase) => void;
   /** Last actor to deal damage — kill credit (task 4). */
   lastAttacker: Actor | null = null;
+  /**
+   * Optional bus (task 5 wiring): when attached, damage/death emit the
+   * pipeline events so StatsSystem/DamagePipeline/GoreSystem see them.
+   * The Game attaches it at spawn; bots/dummies without a bus still work
+   * via the setOnDeath callback path.
+   */
+  protected bus: EventBus | null = null;
+
+  attachBus(bus: EventBus): void {
+    this.bus = bus;
+  }
 
   constructor(scene: Scene, name: string, health: number) {
     super(scene, name);
@@ -37,6 +49,12 @@ export abstract class EnemyBase extends EntityBase {
     if (point) this.lastHitPoint = point.clone();
     if (attacker) this.lastAttacker = attacker;
     this.health -= amount;
+    // every landed hit tallies — including the killing blow (task 5 fix)
+    this.bus?.emit(GameEvents.EntityDamaged, {
+      entity: this,
+      damage: amount,
+      point: this.lastHitPoint
+    });
     if (this.health <= 0) {
       this.health = 0;
       this.die();
@@ -52,5 +70,11 @@ export abstract class EnemyBase extends EntityBase {
 
   protected notifyDeath(): void {
     this.onDeath?.(this);
+    // pipeline feed: stats.kills + gore burst + loot hook (task 5 wiring)
+    this.bus?.emit(GameEvents.EntityDied, {
+      entity: this,
+      point: this.lastHitPoint,
+      killer: this.lastAttacker
+    });
   }
 }

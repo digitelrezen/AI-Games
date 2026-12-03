@@ -1,3 +1,5 @@
+import type { Loadout, WeaponDef, WeaponRole } from '../weapons/WeaponTypes';
+
 /**
  * Central tuning constants for Cats of Purfection Double Felix 3D.
  * All gameplay-feel numbers live here so maps/entities/weapons stay in sync.
@@ -37,8 +39,12 @@ export interface ClassPreset {
   };
   /** ability ids — placeholders until task 12 (abilities pass) */
   abilities: string[];
-  /** starting loadout weapon ids — placeholders until task 12 (weapons are data) */
-  loadout: string[];
+  /**
+   * starting loadout (task 5, decision 16): which weapon id fills each
+   * ROLE slot. The profile owns this; the class preset is the default
+   * for fresh profiles. Weapon ids must exist in `GameConfig.weapons`.
+   */
+  loadout: { primary: string; special: string; heavy: string };
 }
 
 export const CLASSES: Record<ClassId, ClassPreset> = {
@@ -54,7 +60,7 @@ export const CLASSES: Record<ClassId, ClassPreset> = {
     emissive: '#38bdf8',
     stats: { maxHp: 150, walkSpeed: 4.8, sprintSpeed: 7.5, jumpVelocity: 6.8, damage: 0.9 },
     abilities: ['ironGuard', 'seismicSlam'],
-    loadout: ['pistol', 'hammer']
+    loadout: { primary: 'pistol', special: 'staff', heavy: 'launcher' }
   },
   warlock: {
     id: 'warlock',
@@ -68,7 +74,7 @@ export const CLASSES: Record<ClassId, ClassPreset> = {
     emissive: '#f0abfc',
     stats: { maxHp: 80, walkSpeed: 5.0, sprintSpeed: 8.0, jumpVelocity: 7.5, damage: 1.3 },
     abilities: ['hexBolt', 'soulDrain'],
-    loadout: ['pistol', 'staff']
+    loadout: { primary: 'pistol', special: 'staff', heavy: 'launcher' }
   },
   hunter: {
     id: 'hunter',
@@ -82,9 +88,74 @@ export const CLASSES: Record<ClassId, ClassPreset> = {
     emissive: '#facc15',
     stats: { maxHp: 100, walkSpeed: 5.5, sprintSpeed: 9.0, jumpVelocity: 7.5, damage: 1.1 },
     abilities: ['quickShot', 'trapLine'],
-    loadout: ['pistol', 'bow']
+    loadout: { primary: 'smg', special: 'staff', heavy: 'launcher' }
   }
 };
+
+/**
+ * Weapon roster (task 5, decisions 12/16) — weapons are DATA.
+ * Kept as its own typed const (like CLASSES) so the roster stays
+ * structurally typed. Every class-preset loadout id must resolve here.
+ */
+export const WEAPONS: Record<string, WeaponDef> = {
+  pistol: {
+    id: 'pistol',
+    role: 'primary',
+    displayName: 'Pistol',
+    fireRate: 6,
+    damage: 25,
+    range: 200,
+    tracer: '#fbbf24',
+    model: 'pistol',
+    description: 'The reliable sidearm. Steady fire, honest range.'
+  },
+  smg: {
+    id: 'smg',
+    role: 'primary',
+    displayName: 'SMG',
+    fireRate: 11,
+    damage: 13,
+    range: 150,
+    spread: 0.01,
+    tracer: '#67e8f9',
+    model: 'smg',
+    description: 'Spray-and-purfect. Shreds up close, fades at range.'
+  },
+  staff: {
+    id: 'staff',
+    role: 'special',
+    displayName: 'Hex Staff',
+    fireRate: 2.5,
+    damage: 45,
+    range: 180,
+    tracer: '#c084fc',
+    model: 'staff',
+    description: 'Bends the dark between purflections. Slow, hits like a truck.'
+  },
+  launcher: {
+    id: 'launcher',
+    role: 'heavy',
+    displayName: 'Launcher',
+    fireRate: 0.8,
+    damage: 90,
+    range: 250,
+    spread: 0.004,
+    tracer: '#fb923c',
+    model: 'launcher',
+    description: 'One shot ends arguments. Take the shot, then make it count.'
+  }
+};
+
+/** Roster weapons filtered to one role — for the loadout pickers. */
+export function weaponsByRole(role: WeaponRole): WeaponDef[] {
+  return Object.values(WEAPONS).filter((w) => w.role === role);
+}
+
+/** Class-preset default loadout, used to seed a fresh profile. */
+export function defaultLoadout(classId: ClassId): Loadout {
+  const l = CLASSES[classId].loadout;
+  return { primary: l.primary, special: l.special, heavy: l.heavy };
+}
 
 export const GameConfig = {
   version: '0.2.0',
@@ -196,13 +267,8 @@ export const GameConfig = {
     wallHeight: 6,
     wallThickness: 1
   },
-  weapon: {
-    pistol: {
-      fireRate: 6, // shots per second
-      damage: 25,
-      range: 200
-    }
-  },
+  /** weapon roster (task 5, decisions 12/16) — weapons are data */
+  weapons: WEAPONS,
   enemy: {
     grunt: {
       hp: 100,

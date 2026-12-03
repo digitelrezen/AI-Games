@@ -34,7 +34,12 @@ export const DEFAULT_KEYBINDS: KeybindConfig = {
   // UI: M toggles the mini-map radar (top-left) open to the full map.
   // Edge-triggered by the Game (pressed() read before the player update);
   // rebindable like everything else (decision 2).
-  map: { keys: ['KeyM'], mode: 'hold' }
+  map: { keys: ['KeyM'], mode: 'hold' },
+  // Weapon role slots (task 5, decision 16): 1=primary, 2=special,
+  // 3=heavy. Edge-triggered by the Game via pressed(); rebindable.
+  weapon1: { keys: ['Digit1'], mode: 'hold' },
+  weapon2: { keys: ['Digit2'], mode: 'hold' },
+  weapon3: { keys: ['Digit3'], mode: 'hold' }
   // task 9: ability1/ability2/ability3, interact, reload, ...
 };
 

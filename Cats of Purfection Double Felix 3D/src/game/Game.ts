@@ -13,8 +13,12 @@ import { EnemyBase } from '../entities/enemies/EnemyBase';
 import { HUD, HudMapData } from '../ui/HUD';
 import { CreationScreen } from '../ui/CreationScreen';
 import { PlayerProfile, ProfileStore } from '../systems/PlayerProfile';
-import { TestPistol } from '../weapons/TestPistol';
+import { HitscanWeapon } from '../weapons/HitscanWeapon';
 import { WeaponSlots } from '../weapons/WeaponSlots';
+import { WEAPONS, defaultLoadout } from './GameConfig';
+import { DamagePipeline } from '../systems/DamagePipeline';
+import { EntityRegistry } from '../systems/EntityRegistry';
+import { StatsSystem } from '../systems/StatsSystem';
 
 /**
  * Game orchestrator: owns the engine, scene, map, player, weapons, HUD
@@ -41,6 +45,10 @@ export class Game {
   private debug!: DebugOverlay;
   private devConsole!: DevConsole;
   private gore!: GoreSystem;
+  /** Combat glue (task 5 wiring): weapon:hit → entity → damage → death. */
+  private registry!: EntityRegistry;
+  private stats!: StatsSystem;
+  private damagePipeline!: DamagePipeline;
   private consoleOpen = false;
   private profile: PlayerProfile | null = null;
   private creation: CreationScreen | null = null;
@@ -63,6 +71,39 @@ export class Game {
     this.scene.fogMode = Scene.FOGMODE_EXP2;
     this.scene.fogDensity = 0.006;
     this.scene.fogColor = new Color3(0.05, 0.06, 0.09);
+
+    // gore (scaffold) — must exist before buildWorld: the combat glue
+    // below is what buildWorld's dummies register into, and the world
+    // spawns during construction (constructor order matters here).
+    this.gore = new GoreSystem(this.scene);
+
+    // combat glue (task 5): the damage pipeline was defined but never
+    // constructed — weapon hits never reached enemies. Now: hit mesh →
+    // registry → takeDamage; death → stats + gore + loot hook (task 11).
+    this.registry = new EntityRegistry();
+    this.stats = new StatsSystem();
+    this.damagePipeline = new DamagePipeline(
+      this.eventBus,
+      this.registry,
+      this.stats,
+      {
+        onEntityDied: (entity, point) => {
+          // loot drop arrives with task 11 — placeholder keeps the hook hot
+          void entity;
+          void point;
+        }
+      },
+      this.gore
+    );
+    // death cleanup for the Game's enemy list (enemies array + registry)
+    this.eventBus.on(GameEvents.EntityDied, (e) => {
+      const p = e as { entity: EnemyBase };
+      if (p.entity instanceof EnemyBase) {
+        const idx = this.enemies.indexOf(p.entity);
+        if (idx >= 0) this.enemies.splice(idx, 1);
+        this.registry.unregister(p.entity);
+      }
+    });
 
     // Fullscreen / ultrawide scaling hook
     window.addEventListener('resize', () => {
@@ -103,15 +144,16 @@ export class Game {
     this.squad.setPlayer(this.player);
     this.squad.setEnemiesProvider(() => this.enemies);
 
-    // weapons
+    // weapons (task 5): the three ROLE slots are filled in beginRun from the
+    // profile loadout — no weapon exists before a profile is active.
     this.weapons = new WeaponSlots(this.scene, this.eventBus);
-    const pistol = new TestPistol(this.scene, this.eventBus);
-    pistol.buildViewModel();
-    pistol.attachToCamera(this.player.controller.camera);
-    this.weapons.equip(0, pistol);
-
-    // gore (scaffold)
-    this.gore = new GoreSystem(this.scene);
+    // viewmodel swap on role switch: old detaches, new attaches to camera
+    this.eventBus.on(GameEvents.WeaponSwitched, () => {
+      const cam = this.player.controller.camera;
+      for (const w of this.weapons.allEquipped()) w.detachFromCamera();
+      const active = this.weapons.currentWeapon;
+      if (active) active.attachToCamera(cam);
+    });
 
     // ui + admin
     this.hud = new HUD(
@@ -157,10 +199,10 @@ export class Game {
         const preset = GameConfig.classes[classId];
         this.player.avatar.setTint(preset.color, preset.darkColor, preset.emissive);
       },
-      onLaunch: (name, classId) => {
+      onLaunch: (name, classId, loadout) => {
         this.creation?.dispose();
         this.creation = null;
-        this.beginRun(ProfileStore.newProfile(name, classId));
+        this.beginRun(ProfileStore.newProfile(name, classId, loadout));
       }
     });
     this.creation.open();
@@ -170,11 +212,35 @@ export class Game {
   private beginRun(profile: PlayerProfile): void {
     this.profile = profile;
     profile.history.runs += 1;
+    this.loadLoadout(profile); // task 5: build the three role weapons
     ProfileStore.save(profile);
     this.player.applyProfile(profile); // also emits PlayerProfileLoaded (task 4)
     this.player.controller.inputEnabled = true;
     this.squad.fill(); // co-op crew: auto-fill empty slots with bots (task 4)
     this.eventBus.emit(GameEvents.GameStarted);
+  }
+
+  /**
+   * Build the three role weapons from the profile loadout (task 5,
+   * decision 16). Unknown ids fall back to the class default for that
+   * role, then to the pistol — a loadout never boots an empty slot.
+   */
+  private loadLoadout(profile: PlayerProfile): void {
+    const cam = this.player.controller.camera;
+    this.weapons.dispose();
+    const defaults = defaultLoadout(profile.classId);
+    const kit = profile.loadout ?? defaults;
+    const built: (HitscanWeapon | null)[] = [];
+    this.weapons.roles.forEach((role, i) => {
+      const id = kit[role] ?? defaults[role] ?? 'pistol';
+      const def = WEAPONS[id] ?? WEAPONS['pistol'];
+      const w = new HitscanWeapon(this.scene, this.eventBus, def);
+      w.attachOwner(this.player); // kill credit on hits (task 5)
+      w.buildViewModel();
+      built[i] = w;
+    });
+    this.weapons.equipAll(built);
+    this.weapons.currentWeapon?.attachToCamera(cam);
   }
 
   private debugInfo(): string {
@@ -204,11 +270,10 @@ export class Game {
   spawnDummy(n = 1): void {
     for (let i = 0; i < n; i++) {
       const d = new TestDummy(this.scene, new Vector3(-4 + i * 8, 0, -18));
-      d.setOnDeath((killer) => {
-        const idx = this.enemies.indexOf(d);
-        if (idx >= 0) this.enemies.splice(idx, 1);
-        this.eventBus.emit(GameEvents.EntityDied, { entity: d, killer });
-      });
+      // bus feed: damage/death events reach the pipeline (task 5 wiring);
+      // the EntityDied subscription above handles list/registry cleanup.
+      d.attachBus(this.eventBus);
+      this.registry.register(d);
       this.enemies.push(d);
     }
   }
@@ -221,8 +286,15 @@ export class Game {
 
   private registerConsoleCommands(): void {
     this.devConsole.registerCommand('help', () =>
-      'commands: help | map | respawn | kill | dummy [n] | dclear | killbot | squad | pos | clear | lan | gore'
+      'commands: help | map | respawn | kill | dummy [n] | dclear | killbot | squad | loadout | pos | clear | lan | gore'
     );
+    this.devConsole.registerCommand('loadout', () => {
+      if (!this.profile) return 'no active profile';
+      const kit = this.profile.loadout ?? defaultLoadout(this.profile.classId);
+      const nm = (id: string) => WEAPONS[id]?.displayName ?? id;
+      const active = this.weapons.currentWeapon;
+      return `loadout: ${nm(kit.primary)} / ${nm(kit.special)} / ${nm(kit.heavy)} | active: ${active ? active.name : '—'} (${this.weapons.roleAt(this.weapons.currentIndexSlot)})`;
+    });
     this.devConsole.registerCommand('map', () => {
       this.hud.toggleMap();
       return `map mode: ${this.hud.mapMode}`;
@@ -297,11 +369,18 @@ export class Game {
     // the console is open, or the creation screen is showing
     const kb = this.player.controller.keybinds;
     if (kb && kb.pressed('map') && !this.creation) this.hud.toggleMap();
+    // weapon role swap (task 5): 1=primary 2=special 3=heavy (rebindable)
+    if (kb && this.profile) {
+      if (kb.pressed('weapon1')) this.weapons.switchTo(0);
+      else if (kb.pressed('weapon2')) this.weapons.switchTo(1);
+      else if (kb.pressed('weapon3')) this.weapons.switchTo(2);
+    }
     this.player.controller.inputEnabled = !(this.hud.mapOpen || this.consoleOpen || this.creation !== null);
 
     this.player.update(dt);
     this.squad.update(dt);
     this.weapons.update(dt);
+    this.stats.update(dt);
     this.gore.update(dt);
     this.hud.update(dt);
     this.debug.update(dt);
@@ -309,6 +388,7 @@ export class Game {
 
   dispose(): void {
     this.canvas.removeEventListener('mousedown', this.onMouseDown);
+    this.damagePipeline.dispose();
     this.creation?.dispose();
     this.player.dispose();
     this.weapons.dispose();

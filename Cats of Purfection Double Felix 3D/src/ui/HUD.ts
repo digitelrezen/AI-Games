@@ -187,7 +187,7 @@ export class HUD {
 
     const hint = new TextBlock(
       'hint',
-      'WASD move | Shift sprint | Ctrl crouch/slide | Space jump | LMB fire | M map | ` dev console'
+      'WASD move | Shift sprint | Ctrl crouch/slide | Space jump | LMB fire | 1/2/3 weapons | M map | ` dev console'
     );
     hint.fontSize = 14;
     hint.color = '#ffffff88';

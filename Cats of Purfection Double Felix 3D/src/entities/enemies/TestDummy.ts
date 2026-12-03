@@ -19,6 +19,10 @@ export class TestDummy extends EnemyBase {
 
     this.root.position.copyFrom(pos);
     this.box = MeshBuilder.CreateBox(this.root.name, { size: cfg.size }, scene);
+    // box MUST be parented to the root — an unparented box renders at the
+    // world origin, so every dummy's body piled up at (0,0,0) (found task 5
+    // headless verify 2026-12-02: player raycast missed the dummy body).
+    this.box.parent = this.root;
     this.box.position.y = cfg.size / 2 + 0.05;
     const mat = new StandardMaterial(`dummymat_${this.root.name}`, scene);
     mat.diffuseColor = new Color3(0.8, 0.25, 0.2);

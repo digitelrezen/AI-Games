@@ -1,12 +1,16 @@
 import { Scene } from '@babylonjs/core';
 import { AdvancedDynamicTexture, Container, Control, InputText, TextBlock } from '@babylonjs/gui';
-import { ClassId, GameConfig } from '../game/GameConfig';
+import { ClassId, GameConfig, WEAPONS, defaultLoadout, weaponsByRole } from '../game/GameConfig';
+import { WEAPON_ROLES, type Loadout, type WeaponRole } from '../weapons/WeaponTypes';
 
 export interface CreationCallbacks {
   /** A class card was clicked — the game re-tints the avatar preview. */
   onClassSelected?: (classId: ClassId) => void;
-  /** Name + class confirmed — the game creates the profile and starts the run. */
-  onLaunch: (name: string, classId: ClassId) => void;
+  /**
+   * Name + class + loadout confirmed — the game creates the profile and
+   * starts the run (task 5: the loadout is what the run boots with).
+   */
+  onLaunch: (name: string, classId: ClassId, loadout: Loadout) => void;
 }
 
 /**
@@ -32,12 +36,17 @@ export class CreationScreen {
   private startLabel: TextBlock;
   private cards = new Map<ClassId, Container>();
   private selected: ClassId = 'hunter';
+  /** The loadout being picked (task 5) — reset to class defaults on class change. */
+  private loadout: Loadout;
+  /** loadout label per role button */
+  private loadoutLabels = new Map<WeaponRole, TextBlock>();
   private callbacks: CreationCallbacks;
   private canvas: HTMLCanvasElement;
 
-  constructor(scene: Scene, canvas: HTMLCanvasElement, callbacks: CreationCallbacks) {
+  constructor(scene: Scene, canvas: HTMLCanvasElement, callbacks: CreationCallbacks, initialLoadout?: Loadout) {
     this.canvas = canvas;
     this.callbacks = callbacks;
+    this.loadout = initialLoadout ? { ...initialLoadout } : defaultLoadout(this.selected);
     this.texture = AdvancedDynamicTexture.CreateFullscreenUI('creationScreen', undefined, scene);
 
     // dim the arena behind the screen; swallows all pointer input
@@ -164,13 +173,44 @@ export class CreationScreen {
     place(this.descKit, 24, 400, 540, 22);
     this.panel.addControl(this.descKit);
 
+    // --- loadout row (task 5): one button per role slot; click cycles the
+    //     roster weapons for that role. The profile persists the result. ---
+    const loadoutLabel = new TextBlock('creationLoadoutLabel', 'LOADOUT  (click to change)');
+    loadoutLabel.fontSize = 13;
+    loadoutLabel.color = '#64748b';
+    loadoutLabel.isPointerBlocker = false;
+    place(loadoutLabel, 24, 428, 540, 16);
+    this.panel.addControl(loadoutLabel);
+
+    let ri = 0;
+    for (const role of WEAPON_ROLES) {
+      const btn = new Container(`loadoutBtn_${role}`);
+      btn.background = '#111827';
+      btn.isPointerBlocker = true;
+      if (btn.name) this.exemptFocus.add(btn.name);
+      btn.onPointerClickObservable.add(() => this.cycleLoadout(role));
+      place(btn, 24 + ri * 186, 448, 176, 42);
+      this.panel.addControl(btn);
+
+      const lbl = new TextBlock(`loadoutLbl_${role}`, '');
+      lbl.fontSize = 13;
+      lbl.color = '#e2e8f0';
+      lbl.isPointerBlocker = false;
+      place(lbl, 0, 0, 176, 42);
+      hcenter(lbl);
+      btn.addControl(lbl);
+      this.loadoutLabels.set(role, lbl);
+      ri++;
+    }
+    this.refreshLoadoutLabels();
+
     // --- start button ---
     this.startBg = new Container('creationStart');
     this.startBg.background = '#1f2937';
     this.startBg.isPointerBlocker = true;
     if (this.startBg.name) this.exemptFocus.add(this.startBg.name);
     this.startBg.onPointerClickObservable.add(() => {
-      if (this.nameInput.text.trim()) this.callbacks.onLaunch(this.nameInput.text.trim(), this.selected);
+      if (this.nameInput.text.trim()) this.callbacks.onLaunch(this.nameInput.text.trim(), this.selected, { ...this.loadout });
     });
     place(this.startBg, 194, 540, 200, 50);
     this.panel.addControl(this.startBg);
@@ -242,6 +282,10 @@ export class CreationScreen {
 
   private select(classId: ClassId): void {
     this.selected = classId;
+    // Class presets define per-role defaults (decision 16) — a class change
+    // on the creation screen resets the pick to the new class's kit.
+    this.loadout = defaultLoadout(classId);
+    this.refreshLoadoutLabels();
     const preset = GameConfig.classes[classId];
     for (const [id, card] of this.cards) {
       card.background = id === classId ? `${preset.color}55` : '#151b2b';
@@ -249,8 +293,33 @@ export class CreationScreen {
     const s = preset.stats;
     this.desc.text = preset.description.length > 78 ? preset.description.slice(0, 77) + '…' : preset.description;
     this.descStats.text = `HP ${s.maxHp}  ·  Walk ${s.walkSpeed}  ·  Sprint ${s.sprintSpeed}  ·  Jump ${s.jumpVelocity}  ·  Dmg x${s.damage}`;
-    this.descKit.text = `Abilities: ${preset.abilities.join(', ')}   ·   Loadout: ${preset.loadout.join(', ')}`;
+    const kit = this.loadout;
+    const wname = (id: string) => WEAPONS[id]?.displayName ?? id;
+    this.descKit.text = `Abilities: ${preset.abilities.join(', ')}   ·   Loadout: ${wname(kit.primary)} / ${wname(kit.special)} / ${wname(kit.heavy)}`;
     this.callbacks.onClassSelected?.(classId);
+  }
+
+  /** Cycle a role slot to the next roster weapon for that role (wraps). */
+  private cycleLoadout(role: WeaponRole): void {
+    const options = weaponsByRole(role);
+    if (options.length < 2) return;
+    const cur = this.loadout[role];
+    const idx = options.findIndex((w) => w.id === cur);
+    const next = options[(idx + 1) % options.length];
+    this.loadout = { ...this.loadout, [role]: next.id };
+    this.refreshLoadoutLabels();
+    const preset = GameConfig.classes[this.selected];
+    const wname = (id: string) => WEAPONS[id]?.displayName ?? id;
+    const kit = this.loadout;
+    this.descKit.text = `Abilities: ${preset.abilities.join(', ')}   ·   Loadout: ${wname(kit.primary)} / ${wname(kit.special)} / ${wname(kit.heavy)}`;
+  }
+
+  /** Refresh the role buttons: "PRIMARY · Pistol" (role in small caps). */
+  private refreshLoadoutLabels(): void {
+    for (const [role, lbl] of this.loadoutLabels) {
+      const w = WEAPONS[this.loadout[role]];
+      lbl.text = `${role.toUpperCase()} · ${w ? w.displayName : this.loadout[role]}`;
+    }
   }
 
   private refreshStartState(): void {
