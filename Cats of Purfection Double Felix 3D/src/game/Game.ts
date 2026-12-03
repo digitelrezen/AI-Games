@@ -11,6 +11,8 @@ import { Player } from '../entities/player/Player';
 import { Squad } from '../entities/actors/Squad';
 import { TestDummy } from '../entities/enemies/TestDummy';
 import { EnemyBase } from '../entities/enemies/EnemyBase';
+import { SettingsSystem } from '../systems/SettingsSystem';
+import { SEGMENT_NAMES, type SegmentName } from '../effects/gore/SegmentedBody';
 import { HUD, HudMapData } from '../ui/HUD';
 import { CreationScreen } from '../ui/CreationScreen';
 import { PlayerProfile, ProfileStore } from '../systems/PlayerProfile';
@@ -48,6 +50,7 @@ export class Game {
   /** Asset registry (task 6) — skin packs are data in public/assets. */
   private assets!: AssetRegistry;
   private gore!: GoreSystem;
+  private settings!: SettingsSystem;
   /** Combat glue (task 5 wiring): weapon:hit → entity → damage → death. */
   private registry!: EntityRegistry;
   private stats!: StatsSystem;
@@ -79,6 +82,7 @@ export class Game {
     // below is what buildWorld's dummies register into, and the world
     // spawns during construction (constructor order matters here).
     this.gore = new GoreSystem(this.scene);
+    this.settings = new SettingsSystem();
 
     // combat glue (task 5): the damage pipeline was defined but never
     // constructed — weapon hits never reached enemies. Now: hit mesh →
@@ -143,11 +147,11 @@ export class Game {
 
     // player
     const spawn = new Vector3(0, GameConfig.player.eyeHeight, 12);
-    this.player = new Player(this.scene, this.eventBus, this.canvas, this.map.getColliders(), spawn);
+    this.player = new Player(this.scene, this.eventBus, this.canvas, this.map.getColliders(), spawn, this.gore);
 
     // co-op squad (task 4): slot 0 = the player; fill() auto-fills the rest
     // with cat bots — solo-playable, any class combo (decision 14).
-    this.squad = new Squad(this.scene, this.eventBus, this.canvas, this.map.getColliders());
+    this.squad = new Squad(this.scene, this.eventBus, this.canvas, this.map.getColliders(), this.gore);
     this.squad.setPlayer(this.player);
     this.squad.setEnemiesProvider(() => this.enemies);
 
@@ -290,7 +294,7 @@ export class Game {
   /** Spawn n test dummies at spread positions (placeholder spawner). */
   spawnDummy(n = 1): void {
     for (let i = 0; i < n; i++) {
-      const d = new TestDummy(this.scene, new Vector3(-4 + i * 8, 0, -18));
+      const d = new TestDummy(this.scene, new Vector3(-4 + i * 8, 0, -18), this.gore);
       // bus feed: damage/death events reach the pipeline (task 5 wiring);
       // the EntityDied subscription above handles list/registry cleanup.
       d.attachBus(this.eventBus);
@@ -307,7 +311,7 @@ export class Game {
 
   private registerConsoleCommands(): void {
     this.devConsole.registerCommand('help', () =>
-      'commands: help | map | respawn | kill | dummy [n] | dclear | killbot | squad | loadout | pos | clear | lan | gore'
+      'commands: help | map | respawn | kill | dummy [n] | dclear | killbot | squad | loadout | pos | clear | lan | gore <on|off> | chop <head|torso|legFL|legFR|legBL|legBR|tail>'
     );
     this.devConsole.registerCommand('loadout', () => {
       if (!this.profile) return 'no active profile';
@@ -337,7 +341,8 @@ export class Game {
       const n = this.enemies.length;
       for (const e of this.enemies) e.root.dispose(true);
       this.enemies.length = 0;
-      return `cleared ${n} dummies`;
+      this.gore.clearAll();
+      return `cleared ${n} dummies (pools wiped)`;
     });
     this.devConsole.registerCommand('killbot', () => {
       this.killFirstBot();
@@ -362,7 +367,23 @@ export class Game {
       return '';
     });
     this.devConsole.registerCommand('lan', () => `LAN: ${this.lan.status} (max ${this.lan.maxPlayers} players, relay in step 4)`);
-    this.devConsole.registerCommand('gore', () => `gore system: ${this.gore.isEnabled ? 'enabled' : 'disabled'} (scaffold — effects land in step 2/3)`);
+    this.devConsole.registerCommand('gore', (args) => {
+      const on = (args[0] ?? 'on').toLowerCase() === 'on';
+      this.settings.set('gore', on);
+      return `gore ${on ? 'ON' : 'OFF'} (settings) — off = clean hits, no spray/pools/debris`;
+    });
+    this.devConsole.registerCommand('chop', (args) => {
+      const seg = (args[0] ?? '').toLowerCase();
+      if (!SEGMENT_NAMES.includes(seg as never)) {
+        return `segment must be one of: ${SEGMENT_NAMES.join(', ')}`;
+      }
+      const dummy = this.enemies.find((e) => e.destructible && e.segmentBody);
+      if (!dummy || !dummy.destructible) {
+        return 'no segmented dummy present — spawn one first (dummy 1)';
+      }
+      dummy.destructible.chop(seg as SegmentName, dummy.root.position.clone());
+      return `chopped ${seg} off ${dummy.name} — it flies off and sprays; dclear wipes everything`;
+    });
     // assets (task 6): list packs + their credits, or wear one
     this.devConsole.registerCommand('assets', () => {
       if (this.assets.packCount === 0) return 'no asset packs (public/assets/models/<id>/manifest.json)';

@@ -1,20 +1,60 @@
-import { Scene, Vector3 } from '@babylonjs/core';
+import {
+  Color3, Color4, DynamicTexture, MeshBuilder, ParticleSystem, Scene, StandardMaterial, TransformNode, Vector3
+} from '@babylonjs/core';
+import { GameConfig } from '../../game/GameConfig';
+
+interface DebrisRecord {
+  node: TransformNode;
+  owner: string;
+  vel: Vector3;
+  angVel: Vector3;
+  bounces: number;
+  age: number;
+  state: 'air' | 'rest' | 'sink';
+  sink: number;
+  onLand?: (point: Vector3) => void;
+}
+
+interface PoolRecord {
+  root: TransformNode;
+  mat: StandardMaterial;
+  age: number;
+  grow: number;
+  fade: number;
+  baseScale: number;
+}
+
+interface BurstRecord {
+  ps: ParticleSystem;
+  age: number;
+  life: number;
+}
 
 /**
- * Gore system manager (scaffolding for the explicit gore/blood design).
+ * Gore system (task 7 — user: "destructable bloody body parts ... blowing
+ * arms legs and heads off"). All effects are PROCEDURAL (particles + decal
+ * meshes) — no external assets, so skin/armor packs never need gore
+ * textures (decision 15: assets stay user data).
  *
- * Design map (see architecture.md §7):
- *  - BloodSpray:  particle burst on hit (directional, volume-scaled)
- *  - BloodPool:   persistent decal on surfaces (grows with damage)
- *  - GutsDecal:   splatter decal for heavy hits
- *  - DestructibleBody: ragdoll + organ chunks for enemy/boss kills
+ *  - spawnBloodSpray: directional particle burst at a hit point
+ *  - spawnBloodPool:  persistent ground decal (grows in, fades after poolLife)
+ *  - spawnGuts:       chunk burst + splatter for kills / heavy hits
+ *  - launchDebris:    ballistic flight for severed body segments — gravity,
+ *                     bounces, spin, sink-away after debrisTtl
  *
- * All gore is procedural (particles + decals) — no external assets.
- * Step 1: manager exists and logs; effects land in step 2/3.
+ * The settings `gore` toggle gates ALL new spawning (existing effects
+ * finish their life). Every count is capped so a kill-fest can't melt the
+ * scene; tuning lives in GameConfig.gore.
  */
 export class GoreSystem {
   private scene: Scene;
   private enabled = true;
+  private cfg = GameConfig.gore;
+  private counter = 0;
+  private debris: DebrisRecord[] = [];
+  private pools: PoolRecord[] = [];
+  private bursts: BurstRecord[] = [];
+  private softTexture?: DynamicTexture;
 
   constructor(scene: Scene) {
     this.scene = scene;
@@ -28,34 +68,289 @@ export class GoreSystem {
     return this.enabled;
   }
 
+  /** Arena floor height — zone maps (task 13) can override this per floor. */
+  private floorY(): number {
+    return 0;
+  }
+
+  /** Shared soft-dot particle texture (radial gradient, no asset). */
+  private soft(): DynamicTexture {
+    if (this.softTexture) return this.softTexture;
+    const tex = new DynamicTexture(`gore_soft_${++this.counter}`, { width: 64, height: 64 }, this.scene, false);
+    tex.hasAlpha = true;
+    const ctx = tex.getContext();
+    const g = ctx.createRadialGradient(32, 32, 2, 32, 32, 32);
+    g.addColorStop(0, 'rgba(255,255,255,1)');
+    g.addColorStop(0.5, 'rgba(255,255,255,0.85)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 64, 64);
+    tex.update();
+    this.softTexture = tex;
+    return tex;
+  }
+
+  /** One-shot particle burst in a cone around `direction`. */
+  private makeBurst(
+    color1: Color4,
+    color2: Color4,
+    size: [number, number],
+    power: [number, number],
+    life: [number, number],
+    point: Vector3,
+    direction: Vector3,
+    count: number
+  ): void {
+    const ps = new ParticleSystem(`goreburst_${++this.counter}`, 256, this.scene);
+    ps.particleTexture = this.soft();
+    ps.emitter = point.clone();
+
+    const d = direction.clone();
+    if (d.lengthSquared() < 0.001) d.set(0, 1, 0);
+    d.normalize();
+    const up = new Vector3(0, 1, 0);
+    let side = Vector3.Cross(d, up);
+    if (side.lengthSquared() < 0.001) side.set(1, 0, 0);
+    side.normalize();
+    const side2 = Vector3.Cross(d, side);
+    const spread = 0.55;
+    ps.particleEmitterType = ps.createPointEmitter(
+      d.subtract(side.scale(spread)).subtract(side2.scale(spread * 0.6)),
+      d.add(side.scale(spread)).add(side2.scale(spread * 0.6))
+    );
+
+    ps.blendMode = ParticleSystem.BLENDMODE_STANDARD;
+    ps.minEmitPower = power[0];
+    ps.maxEmitPower = power[1];
+    ps.minLifeTime = life[0];
+    ps.maxLifeTime = life[1];
+    ps.minSize = size[0];
+    ps.maxSize = size[1];
+    ps.color1 = color1;
+    ps.color2 = color2;
+    ps.colorDead = new Color4(color1.r, color1.g, color1.b, 0);
+    ps.gravity = new Vector3(0, -this.cfg.gravity, 0);
+    ps.updateSpeed = 1;
+    ps.manualEmitCount = count;
+    ps.start();
+
+    this.bursts.push({ ps, age: 0, life: life[1] + 0.5 });
+    // v8 removed isInactive() — age bursts out and dispose them
+    if (this.bursts.length > 14) {
+      const old = this.bursts.shift();
+      old?.ps.dispose();
+    }
+  }
+
   /** Blood burst at a hit point along the impact direction. */
   spawnBloodSpray(point: Vector3, direction: Vector3, amount = 1): void {
     if (!this.enabled) return;
-    // TODO(step 2): ParticleSystem burst (red, gravity, short life)
-    console.debug(`[Gore] bloodSpray at ${point.x.toFixed(1)},${point.y.toFixed(1)},${point.z.toFixed(1)} x${amount}`);
+    const n = Math.round(this.cfg.sprayParticles * amount);
+    if (n <= 0) return;
+    this.makeBurst(
+      new Color4(0.62, 0.05, 0.05, 1),
+      new Color4(0.42, 0.03, 0.03, 1),
+      [0.02, 0.055],
+      [1.2, 4.2],
+      [0.3, 0.8],
+      point, direction, n
+    );
   }
 
-  /** Compact death/kill burst (DamagePipeline entry point). Delegates to the
-   *  spray scaffold until task 4 implements real particles/ragdoll. */
+  /** Compact death/kill burst (DamagePipeline entry point). */
   burst(point: Vector3): void {
-    this.spawnBloodSpray(point, new Vector3(0, 1, 0), 1);
+    if (!this.enabled) return;
+    this.spawnBloodSpray(point, new Vector3(0, 1, 0), 1.5);
+    this.spawnBloodPool(point, 0.4);
   }
 
-  /** Persistent pool on the surface below the point. */
+  /** Persistent pool on the surface below the point (grows in, fades out). */
   spawnBloodPool(point: Vector3, radius = 0.5): void {
     if (!this.enabled) return;
-    // TODO(step 2): decal mesh (dark red, alpha, grows with radius)
-    console.debug(`[Gore] bloodPool at ${point.x.toFixed(1)},${point.z.toFixed(1)} r=${radius}`);
+    const root = new TransformNode(`gorepool_${++this.counter}`, this.scene);
+    root.position = new Vector3(point.x, this.floorY() + 0.015, point.z);
+    const mat = new StandardMaterial(`gorepoolmat_${root.name}`, this.scene);
+    mat.diffuseColor = new Color3(0.32, 0.02, 0.02);
+    mat.emissiveColor = new Color3(0.08, 0.01, 0.01);
+    mat.disableLighting = true;
+    mat.alpha = 0.85;
+    mat.backFaceCulling = false;
+
+    const main = MeshBuilder.CreateCylinder(`poolmain_${root.name}`, { height: 0.02, diameter: radius * 2 }, this.scene);
+    main.material = mat;
+    main.isPickable = false;
+    main.parent = root;
+    // satellite blobs around the main pool
+    const blobs = 3 + Math.floor(Math.random() * 3);
+    for (let i = 0; i < blobs; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const r = radius * (0.6 + Math.random() * 0.9);
+      const b = MeshBuilder.CreateCylinder(`poolblob_${root.name}_${i}`, { height: 0.018, diameter: 0.08 + Math.random() * 0.22 }, this.scene);
+      b.material = mat;
+      b.isPickable = false;
+      b.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+      b.parent = root;
+    }
+
+    const rec: PoolRecord = { root, mat, age: 0, grow: 0, fade: 0, baseScale: 1 + Math.random() * 0.15 };
+    this.pools.push(rec);
+    if (this.pools.length > this.cfg.poolMax) {
+      const old = this.pools.shift();
+      if (old) old.fade = Math.max(old.fade, 0.99); // force the oldest to fade now
+    }
   }
 
-  /** Heavy-hit splatter. */
+  /** Heavy-hit splatter: chunk burst + a larger pool. */
   spawnGuts(point: Vector3): void {
     if (!this.enabled) return;
-    // TODO(step 3): chunk particles + splatter decal
-    console.debug(`[Gore] guts at ${point.x.toFixed(1)},${point.y.toFixed(1)},${point.z.toFixed(1)}`);
+    this.makeBurst(
+      new Color4(0.45, 0.08, 0.05, 1),
+      new Color4(0.3, 0.05, 0.04, 1),
+      [0.05, 0.14],
+      [2.0, 6.0],
+      [0.8, 1.6],
+      point, new Vector3(0, 1, 0),
+      this.cfg.gutsChunks
+    );
+    this.spawnBloodPool(point, 0.7 + Math.random() * 0.4);
   }
 
-  update(_dt: number): void {
-    // TODO(step 2): pool growth/decay, particle cleanup
+  /**
+   * Ballistic launch of a severed segment. The node must already be
+   * reparented to the scene (SegmentedBody.sever/detach does that) — this
+   * only gives it velocity/spin and bookkeeping.
+   */
+  launchDebris(
+    node: TransformNode,
+    point: Vector3,
+    direction: Vector3,
+    amount: number,
+    opts: { owner: string; onLand?: (point: Vector3) => void }
+  ): void {
+    if (!this.enabled) return;
+    const d = direction.clone();
+    if (d.lengthSquared() < 0.001) d.set(0, 1, 0);
+    d.normalize();
+    const up = new Vector3(0, 1, 0);
+    let side = Vector3.Cross(d, up);
+    if (side.lengthSquared() < 0.001) side.set(1, 0, 0);
+    side.normalize();
+    const vel = d
+      .scale(this.cfg.severImpulse * amount)
+      .add(up.scale(1.6 + Math.random() * 1.8))
+      .add(side.scale((Math.random() * 2 - 1) * 1.2));
+
+    const rec: DebrisRecord = {
+      node,
+      owner: opts.owner,
+      vel,
+      angVel: new Vector3(Math.random() * 8 - 4, Math.random() * 8 - 4, Math.random() * 8 - 4),
+      bounces: 0,
+      age: 0,
+      state: 'air',
+      sink: 0,
+      onLand: opts.onLand
+    };
+    this.debris.push(rec);
+    if (this.debris.length > this.cfg.debrisMax) {
+      const old = this.debris.shift();
+      old?.node.dispose(true);
+    }
+    void point;
+  }
+
+  /** Drop all debris owned by `owner` (entity dispose / dclear). */
+  purgeOwner(owner: string): void {
+    for (let i = this.debris.length - 1; i >= 0; i--) {
+      if (this.debris[i].owner === owner) {
+        this.debris[i].node.dispose(true);
+        this.debris.splice(i, 1);
+      }
+    }
+  }
+
+  /** Clear every gore effect at once (dev dclear) — bursts, pools, debris. */
+  clearAll(): void {
+    for (const b of this.bursts) b.ps.dispose();
+    for (const p of this.pools) p.root.dispose(true);
+    for (const d of this.debris) d.node.dispose(true);
+    this.bursts = [];
+    this.pools = [];
+    this.debris = [];
+  }
+
+  update(dt: number): void {
+    // particle bursts — age out
+    for (let i = this.bursts.length - 1; i >= 0; i--) {
+      const b = this.bursts[i];
+      b.age += dt;
+      if (b.age > b.life) {
+        b.ps.dispose();
+        this.bursts.splice(i, 1);
+      }
+    }
+    // pools — grow in, fade out
+    for (let i = this.pools.length - 1; i >= 0; i--) {
+      const p = this.pools[i];
+      p.age += dt;
+      if (p.grow < 1) {
+        p.grow = Math.min(1, p.grow + dt / 0.7);
+        const e = 1 - (1 - p.grow) * (1 - p.grow); // ease-out
+        p.root.scaling.setAll(Math.max(0.01, e * p.baseScale));
+      }
+      if (p.age > this.cfg.poolLife) {
+        p.fade = Math.min(1, p.fade + dt / this.cfg.poolFade);
+        p.mat.alpha = 0.85 * (1 - p.fade);
+        if (p.fade >= 1) {
+          p.root.dispose(true);
+          this.pools.splice(i, 1);
+        }
+      }
+    }
+    // debris — ballistic flight, bounce, rest, sink
+    const floor = this.floorY();
+    for (let i = this.debris.length - 1; i >= 0; i--) {
+      const r = this.debris[i];
+      r.age += dt;
+      if (r.state === 'air') {
+        r.vel.y -= this.cfg.gravity * dt;
+        r.node.position.addInPlace(r.vel.scale(dt));
+        r.node.rotation.x += r.angVel.x * dt;
+        r.node.rotation.y += r.angVel.y * dt;
+        r.node.rotation.z += r.angVel.z * dt;
+        if (r.node.position.y <= floor + 0.12) {
+          r.node.position.y = floor + 0.12;
+          r.vel.y = -r.vel.y * 0.35;
+          r.vel.x *= 0.6;
+          r.vel.z *= 0.6;
+          r.angVel.scaleInPlace(0.4);
+          r.bounces++;
+          r.onLand?.(r.node.position.clone());
+          if (r.bounces >= 3 || r.vel.length() < 0.5) {
+            r.state = 'rest';
+            r.age = 0; // the TTL clock runs from rest, not launch
+          }
+        }
+      } else if (r.state === 'rest') {
+        if (r.age > this.cfg.debrisTtl) r.state = 'sink';
+      } else {
+        r.node.position.y -= dt * 0.6;
+        r.sink += dt * 0.6;
+        if (r.sink > 0.9) {
+          r.node.dispose(true);
+          this.debris.splice(i, 1);
+        }
+      }
+    }
+  }
+
+  dispose(): void {
+    for (const b of this.bursts) b.ps.dispose();
+    for (const p of this.pools) p.root.dispose(true);
+    for (const d of this.debris) d.node.dispose(true);
+    this.bursts = [];
+    this.pools = [];
+    this.debris = [];
+    this.softTexture?.dispose();
   }
 }

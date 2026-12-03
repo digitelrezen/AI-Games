@@ -7,6 +7,8 @@ import { PlayerStats } from '../../systems/PlayerStats';
 import { CatAvatar } from '../player/CatAvatar';
 import { PlayerController } from '../player/PlayerController';
 import { SegmentedBody, type SegmentName } from '../../effects/gore/SegmentedBody';
+import { DestructibleBody } from '../../effects/gore/DestructibleBody';
+import type { GoreSystem } from '../../effects/gore/GoreSystem';
 import { BotBrain } from './BotBrain';
 import { BotHitscan } from './BotHitscan';
 import type { AssetRegistry } from '../../assets/AssetRegistry';
@@ -20,6 +22,8 @@ export interface ActorOptions {
   /** Capability flags — e.g. ['revive'] for the "certain bots"
    *  (user 2026-12-02: only certain ones can revive). Data, not code. */
   capabilities?: string[];
+  /** Gore system (task 7) — this actor's segment damage / gore effects. */
+  gore: GoreSystem;
 }
 
 /**
@@ -78,8 +82,14 @@ export class Actor {
 
   readonly controller: PlayerController;
   readonly avatar: CatAvatar;
-  /** Segmented body — head/torso/legs/tail, ready for task 7 gore. */
+  /** Segmented body — head/torso/legs/tail (task 7: per-segment HP). */
   readonly body: SegmentedBody;
+  /** Gore system (task 7). */
+  readonly gore: GoreSystem;
+  /** Per-segment damage/death orchestrator (task 7). */
+  readonly destructible: DestructibleBody;
+  /** Last hit point (world) — gore direction on down/death. */
+  private lastHitPoint: Vector3 | null = null;
   /** Live stat layer (base = class preset; modifiers from items/leveling). */
   readonly stats: PlayerStats;
   /** Bot decision-maker feeding the controller (bots only). */
@@ -147,11 +157,15 @@ export class Actor {
     this.avatar = new CatAvatar(scene, this.avatarName(), feet, 1.0);
     this.avatar.setTint(preset.color, preset.darkColor, preset.emissive);
 
-    this.body = new SegmentedBody(scene);
+    this.body = new SegmentedBody(scene, this.avatar.root.name);
     this.body.attachTo(this.avatar.root);
 
     this.maxHp = this.stats.stat('maxHp');
     this.hp = this.maxHp;
+
+    // task 7: per-segment HP + gore (limbs fly off; death rags dolls)
+    this.gore = opts.gore;
+    this.destructible = new DestructibleBody(this.body, this.gore, this.maxHp);
 
     if (!opts.isPlayer) {
       this.weapon = new BotHitscan(scene, eventBus, this);
@@ -224,12 +238,20 @@ export class Actor {
     this.avatar.update(dt);
   }
 
-  /** Damage an actor. During grace or while out of action it is ignored. */
-  takeDamage(amount: number, attacker?: Actor): void {
+  /** Damage an actor. During grace or while out of action it is ignored.
+   *  `point`/`mesh` (task 7) feed per-segment damage + gore. */
+  takeDamage(amount: number, attacker?: Actor, point?: Vector3, mesh?: Mesh | null): void {
     if (this.isOutOfAction || this.graceTimer > 0) return;
     if (attacker) this.lastAttacker = attacker;
+    if (point) this.lastHitPoint = point.clone();
     this.hp -= amount;
     this.eventBus.emit(GameEvents.HpChanged, { actor: this, hp: this.hp, maxHp: this.maxHp });
+    if (point) {
+      const dir = point.subtract(this.position);
+      if (dir.lengthSquared() < 0.0001) dir.set(0, 1, 0);
+      dir.normalize();
+      this.destructible.hit(point, dir, amount, this.body.segmentOfNode(mesh ?? null));
+    }
     if (this.hp <= 0) {
       this.hp = 0;
       this.die();
@@ -237,6 +259,12 @@ export class Actor {
   }
 
   private die(): void {
+    const base = this.position.clone();
+    const dir = new Vector3(0, 1, 0);
+    if (this.lastHitPoint) {
+      const delta = this.lastHitPoint.subtract(base);
+      if (delta.lengthSquared() > 0.0001) dir.copyFrom(delta.normalize());
+    }
     if (this.isPlayer) {
       // Down — wait for a revive or the timer to the safe spot.
       this.isDowned = true;
@@ -244,12 +272,14 @@ export class Actor {
       this.controller.inputEnabled = false;
       if (document.pointerLockElement) document.exitPointerLock();
       this.layoutDown();
+      this.destructible.onDown(this.lastHitPoint ?? base, dir);
       this.eventBus.emit(GameEvents.ActorDied, { actor: this, downed: true, respawnIn: this.downTimer });
     } else {
-      // Bots just die and come back (user 2026-12-02).
+      // Bots just die and come back (user 2026-12-02) — ragdoll on the way out.
       this.isDead = true;
       this.deaths++;
       this.botRespawnTimer = GameConfig.coop.botRespawnDelay;
+      this.destructible.onDeath(this.lastHitPoint, base, dir);
       this.avatar.root.setEnabled(false);
       if (this.nameTagMesh) this.nameTagMesh.setEnabled(false);
       this.eventBus.emit(GameEvents.ActorDied, { actor: this, downed: false, respawnIn: this.botRespawnTimer });
@@ -276,6 +306,7 @@ export class Actor {
     ally.hp = ally.maxHp;
     ally.graceTimer = GameConfig.coop.respawnGrace;
     ally.controller.inputEnabled = true;
+    ally.destructible.reattach();
     ally.standUp();
     ally.eventBus.emit(GameEvents.HpChanged, { actor: ally, hp: ally.hp, maxHp: ally.maxHp });
     ally.eventBus.emit(GameEvents.ActorRespawned, { actor: ally, revived: true, by: this.name });
@@ -290,6 +321,7 @@ export class Actor {
     this.graceTimer = GameConfig.coop.respawnGrace;
     this.controller.inputEnabled = true;
     this.controller.teleport(this.respawnPoint.clone());
+    this.destructible.reattach();
     this.standUp();
     this.eventBus.emit(GameEvents.HpChanged, { actor: this, hp: this.hp, maxHp: this.maxHp });
     this.eventBus.emit(GameEvents.ActorRespawned, { actor: this, revived: false, by: null });
@@ -305,6 +337,7 @@ export class Actor {
     p.x += this.formation.x + (Math.random() * 2 - 1) * 1.5;
     p.z += this.formation.z + (Math.random() * 2 - 1) * 1.5;
     this.controller.teleport(p);
+    this.destructible.reattach();
     this.avatar.root.setEnabled(true);
     if (this.nameTagMesh) this.nameTagMesh.setEnabled(true);
     this.eventBus.emit(GameEvents.ActorRespawned, { actor: this, revived: false, by: null });
@@ -422,6 +455,7 @@ export class Actor {
     this.clearSkinPack();
     this.nameTagTex?.dispose();
     this.nameTagMesh?.dispose();
+    this.destructible.dispose();
     this.body.dispose();
     this.weapon?.dispose();
     this.avatar.dispose();

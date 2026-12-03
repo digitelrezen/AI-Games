@@ -58,11 +58,15 @@ export class BotHitscan extends WeaponBase {
     const range = GameConfig.weapons['pistol'].range;
     let hitPoint: Vector3 | null = null;
     if (target && !target.isDead) {
-      const hit = this.scene.pickWithRay(new Ray(origin, dir, range), (m: AbstractMesh) => m.name === target.root.name);
+      const hit = this.scene.pickWithRay(
+        new Ray(origin, dir, range),
+        (m: AbstractMesh) => m.name === target.root.name || m.name.startsWith(target.root.name + '_')
+      );
       if (hit && hit.pickedPoint) {
         const pt = hit.pickedPoint.clone();
         hitPoint = pt;
-        target.takeDamage(this.damage * this.shooter.stats.stat('damage'), pt, this.shooter);
+        // task 7: pass the picked mesh so the hit resolves to a segment
+        target.takeDamage(this.damage * this.shooter.stats.stat('damage'), pt, this.shooter, hit.pickedMesh as Mesh | null);
       }
     }
     this.spawnTracer(origin, hitPoint ?? origin.add(dir.scale(range)));

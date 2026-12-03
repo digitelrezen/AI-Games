@@ -3,6 +3,7 @@ import { EventBus, GameEvents } from '../../events/EventBus';
 import { ColliderBox } from '../../maps/MapBase';
 import { ClassId, GameConfig } from '../../game/GameConfig';
 import type { EnemyBase } from '../enemies/EnemyBase';
+import type { GoreSystem } from '../../effects/gore/GoreSystem';
 import { Actor } from './Actor';
 
 /**
@@ -33,7 +34,7 @@ export class Squad {
   private lastPlayerPos = new Vector3();
   private hasLastPos = false;
 
-  constructor(scene: Scene, eventBus: EventBus, canvas: HTMLCanvasElement, colliders: ColliderBox[]) {
+  constructor(scene: Scene, eventBus: EventBus, canvas: HTMLCanvasElement, colliders: ColliderBox[], private gore: GoreSystem) {
     this.scene = scene;
     this.eventBus = eventBus;
     this.canvas = canvas;
@@ -78,7 +79,8 @@ export class Squad {
         classId,
         isPlayer: false,
         formationOffset: formation,
-        capabilities
+        capabilities,
+        gore: this.gore
       });
       bot.setRespawnAnchor(playerPos);
 

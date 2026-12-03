@@ -1,7 +1,9 @@
-import { Scene, Vector3 } from '@babylonjs/core';
+import { Mesh, Scene, Vector3 } from '@babylonjs/core';
 import { EntityBase } from '../EntityBase';
 import { EventBus, GameEvents } from '../../events/EventBus';
 import type { Actor } from '../actors/Actor';
+import type { SegmentedBody } from '../../effects/gore/SegmentedBody';
+import type { DestructibleBody } from '../../effects/gore/DestructibleBody';
 
 /**
  * Modular enemy base class.
@@ -15,6 +17,11 @@ export abstract class EnemyBase extends EntityBase {
   protected onDeath?: (enemy: EnemyBase) => void;
   /** Last actor to deal damage — kill credit (task 4). */
   lastAttacker: Actor | null = null;
+  /** Segmented body (task 7) — set by segmented bodies (dummies, future
+   *  enemies). Plain-mesh entities leave this null. */
+  segmentBody?: SegmentedBody;
+  /** Per-segment damage/death orchestrator (task 7). */
+  destructible?: DestructibleBody;
   /**
    * Optional bus (task 5 wiring): when attached, damage/death emit the
    * pipeline events so StatsSystem/DamagePipeline/GoreSystem see them.
@@ -44,11 +51,18 @@ export abstract class EnemyBase extends EntityBase {
   /** Last hit point (world) — set by takeDamage, used by death events (task 7). */
   protected lastHitPoint: Vector3 | null = null;
 
-  takeDamage(amount: number, point?: Vector3, attacker?: Actor): void {
+  takeDamage(amount: number, point?: Vector3, attacker?: Actor, mesh?: Mesh | null): void {
     if (this.isDead) return;
     if (point) this.lastHitPoint = point.clone();
     if (attacker) this.lastAttacker = attacker;
     this.health -= amount;
+    // task 7: per-segment HP + gore, resolved by the hit mesh
+    if (this.destructible && point && this.segmentBody) {
+      const dir = point.subtract(this.root.position);
+      if (dir.lengthSquared() < 0.0001) dir.set(0, 1, 0);
+      dir.normalize();
+      this.destructible.hit(point, dir, amount, this.segmentBody.segmentOfNode(mesh ?? null));
+    }
     // every landed hit tallies — including the killing blow (task 5 fix)
     this.bus?.emit(GameEvents.EntityDamaged, {
       entity: this,

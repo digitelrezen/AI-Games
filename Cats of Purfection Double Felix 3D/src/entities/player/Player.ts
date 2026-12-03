@@ -4,6 +4,7 @@ import { ColliderBox } from '../../maps/MapBase';
 import { GameConfig } from '../../game/GameConfig';
 import { PlayerProfile } from '../../systems/PlayerProfile';
 import { Actor } from '../actors/Actor';
+import type { GoreSystem } from '../../effects/gore/GoreSystem';
 
 /**
  * The player: an Actor with human input (decision 3 — player ≡ bot).
@@ -27,12 +28,14 @@ export class Player extends Actor {
     eventBus: EventBus,
     canvas: HTMLCanvasElement,
     colliders: ColliderBox[],
-    spawnPoint: Vector3
+    spawnPoint: Vector3,
+    gore: GoreSystem
   ) {
     super(scene, eventBus, canvas, colliders, spawnPoint, {
       name: 'guest',
       classId: 'hunter', // placeholder until applyProfile (task 3 flow)
-      isPlayer: true
+      isPlayer: true,
+      gore
     });
     this.spawnPoint = spawnPoint.clone();
     this.respawnPoint.copyFrom(this.spawnPoint);

@@ -283,6 +283,45 @@ export const GameConfig = {
       size: 0.9
     }
   },
+  /**
+   * Gore tuning (task 7 — destructible bodies; user: "blowing arms legs and
+   * heads off"). Entity HP still comes from class presets / enemy config;
+   * these numbers are the per-segment destruction + visual layers.
+   */
+  gore: {
+    /** Head HP before it flies off. */
+    headHp: 30,
+    /** Each leg's HP before it flies off. */
+    legHp: 25,
+    /** Tail HP before it flies off. */
+    tailHp: 15,
+    /** Torso HP = entity maxHp × this (the core stays hard). */
+    torsoHpFraction: 0.6,
+    /** Ragdoll every remaining segment on death. */
+    ragdollOnDeath: true,
+    /** Impulse (m/s) of a severed segment along the impact direction. */
+    severImpulse: 4.0,
+    /** Impulse (m/s) base for a death ragdoll. */
+    deathImpulse: 3.5,
+    /** Blood-spray particles per hit (scales with damage). */
+    sprayParticles: 14,
+    /** Each chunk of this much hit damage adds a half spray unit. */
+    sprayDamageStep: 25,
+    /** Max simultaneous blood pools (oldest fades first). */
+    poolMax: 30,
+    /** Seconds a pool lingers before it starts fading. */
+    poolLife: 45,
+    /** Seconds for a pool to fade out. */
+    poolFade: 6,
+    /** Max simultaneous severed-segment debris (oldest sinks first). */
+    debrisMax: 24,
+    /** Seconds a landed segment lingers before it sinks away. */
+    debrisTtl: 60,
+    /** Gravity for particles/debris (m/s²). */
+    gravity: 19.6,
+    /** Chunk count for a death/kill gut burst. */
+    gutsChunks: 24
+  },
   spawner: {
     /** Seconds between spawn waves. */
     interval: 8.0,
