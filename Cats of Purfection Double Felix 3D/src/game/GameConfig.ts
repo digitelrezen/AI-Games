@@ -242,6 +242,15 @@ export const GameConfig = {
   coop: {
     /** Total squad slots — humans + bots. */
     squadSize: 3,
+    /**
+     * Auto-fill the empty squad slots with cat bot allies (task 4).
+     * 2026-12-03 (user): OFF by default — "the two purple cats do not need
+     * to follow me around… they get in my way." The reference model is now
+     * the target dummies (copies of the player) instead. Toggle per session
+     * with the dev-panel command `bots <on|off>`; the bots only exist while
+     * on. (A settings-page row can be added later — user is tuning.)
+     */
+    autoFillBots: false,
     /** Bot name pool (drawn without replacement until exhausted, then indexed). */
     botNames: [
       'Whiskers', 'Smokey', 'Luna', 'Miso', 'Ozzy', 'Biscuit',
@@ -463,10 +472,19 @@ export const GameConfig = {
       attackCooldown: 1.8,
       damage: 12
     },
-    /** Test dummy — static training target for players/bots (task 4). */
+    /** Test dummy — static training target for players/bots (task 4).
+     *  2026-12-03 (user): the dummy is a COPY OF THE PLAYER (same class
+     *  tint + skin pack) — a reference model you can walk around. On death
+     *  it collapses to the ground and STAYS a target (post-mortem damage)
+     *  until torn apart or it decays (corpseDecay). */
     dummy: {
+      /** How many player-copy dummies per run (first boot + every
+       *  restart/class-select via beginRun). */
+      count: 2,
       hp: 60,
-      size: 0.9
+      size: 0.9,
+      /** Seconds a collapsed corpse stays shootable before it dissolves. */
+      corpseDecay: 120
     }
   },
   /**
@@ -479,12 +497,30 @@ export const GameConfig = {
     headHp: 30,
     /** Each leg's HP before it flies off. */
     legHp: 25,
-    /** Each arm's HP before it flies off (bipedal cat, 2026-12-03). */
+    /** Each arm's HP before it flies off (bipedal cat, 2026-12-03).
+     *  NOTE: the COARSE arm/leg pools only take damage from hits that
+     *  resolve to the whole limb (e.g. a single-piece skinned arm) — the
+     *  fine sub-parts below take the per-part hits (user 2026-12-03:
+     *  "heads, hands, elbows, shoulders, feet, knees and hips all need to
+     *  separate if shot"). */
     armHp: 25,
     /** Tail HP before it flies off. */
     tailHp: 15,
     /** Torso HP = entity maxHp × this (the core stays hard). */
     torsoHpFraction: 0.6,
+    /** --- fine limb sub-parts (per side) — the 2026-12-03 spec --- */
+    /** Shoulder ball + upper arm, before the whole thing flies off. */
+    shoulderHp: 20,
+    /** Forearm (elbow unit), before it flies off. */
+    elbowHp: 18,
+    /** Hand + fingers + thumb, before it flies off. */
+    handHp: 12,
+    /** Thigh (hip unit), before it flies off. */
+    hipHp: 25,
+    /** Knee + shin, before it flies off. */
+    kneeHp: 22,
+    /** Foot/boot, before it flies off. */
+    footHp: 15,
     /** Ragdoll every remaining segment on death. */
     ragdollOnDeath: true,
     /** Impulse (m/s) of a severed segment along the impact direction. */

@@ -1,74 +1,114 @@
-import { Color3, MeshBuilder, Scene, StandardMaterial, Vector3 } from '@babylonjs/core';
-import { GameConfig } from '../../game/GameConfig';
+import { Scene, Vector3 } from '@babylonjs/core';
+import { GameConfig, CLASSES, type ClassId } from '../../game/GameConfig';
 import { EnemyBase } from './EnemyBase';
 import { SegmentedBody } from '../../effects/gore/SegmentedBody';
 import { DestructibleBody } from '../../effects/gore/DestructibleBody';
 import type { GoreSystem } from '../../effects/gore/GoreSystem';
+import type { AssetRegistry } from '../../assets/AssetRegistry';
+import { CatAvatar } from '../player/CatAvatar';
+import {
+  applySkinPackTo,
+  clearSkinSink,
+  makeSkinSink,
+  type SkinSink
+} from '../player/skinApply';
 
 let dummyCount = 0;
 
+/** What the dummy copies from the player (the reference model). */
+export interface DummyReference {
+  classId: ClassId;
+  skin?: string;
+}
+
 /**
- * Test dummy (task 4 → task 7): a SEGMENTED training target — head, torso,
- * four stub legs and a tail. The bipedal cat segment set has two legs, so
- * the dummy's four stubs group two-per-side into legL/legR (SegmentedBody's
- * legacy leg0..leg3 rules) — blow the left side off and both left stubs
- * fly. On death the whole thing rags dolls and leaves a blood pool.
- * Built from plain boxes (no assets) so gore can be tested the moment a
- * run starts. Part names follow the SegmentedBody.attachTo() convention
- * (same naming as the cat avatar) so the boxes group themselves.
+ * Test dummy (task 4 → task 7 → 2026-12-03 player-copy, user: "the two
+ * purple cats do not need to follow me around… just make the target
+ * dummies a copy of the player so i can see… the target dummies need to be
+ * fully destructable — even when the body lays on the ground you should
+ * still be able to shoot it and have it explode into gore. heads, hands,
+ * elbows, shoulders, feet, knees and hips all need to separate if shot,
+ * spraying gore").
+ *
+ * A static REFERENCE MODEL: a CatAvatar wearing the player's own class
+ * tint + skin pack, standing in the arena. No AI, no movement — you walk
+ * around it and see yourself.
+ *
+ * Destruction model:
+ *   - alive: 15 damage units (head/torso/tail + the 12 fine limb
+ *     sub-parts) each with their own HP; a hit severs its unit and sprays.
+ *   - death: the body COLLAPSES to the ground (topples toward the player)
+ *     and STAYS a target — post-mortem hits keep severing units while it
+ *     lies there, spraying gore, until the torso breaks or everything is
+ *     gone (onFullyDestroyed → purge) or the decay timer expires.
  */
 export class TestDummy extends EnemyBase {
   readonly name = 'TestDummy';
   readonly body: SegmentedBody;
   readonly destructible: DestructibleBody;
+  readonly avatar: CatAvatar;
+  readonly skinSink: SkinSink = makeSkinSink();
+  private gore: GoreSystem;
 
-  constructor(scene: Scene, pos: Vector3, gore: GoreSystem) {
+  /** True from the collapse (death) until the corpse is purged — the
+   *  Game keeps the corpse registered/targetable while this is set. */
+  get corpseRemains(): boolean {
+    return this.isDead && !this.corpseGone && this.destructible.postMortem;
+  }
+  private corpseGone = false;
+  private corpseTimer = 0;
+
+  /** Fired by the Game when the corpse is purged (list/registry cleanup). */
+  onPurged: (() => void) | null = null;
+
+  constructor(
+    scene: Scene,
+    pos: Vector3,
+    gore: GoreSystem,
+    ref: DummyReference,
+    registry: AssetRegistry | null
+  ) {
     const cfg = GameConfig.enemy.dummy;
     super(scene, `dummy_${(dummyCount += 1)}`, cfg.hp);
+    this.gore = gore;
 
     this.root.position.copyFrom(pos);
 
-    const mat = new StandardMaterial(`dummymat_${this.root.name}`, scene);
-    mat.diffuseColor = new Color3(0.8, 0.25, 0.2);
-    mat.emissiveColor = new Color3(0.25, 0.05, 0.03);
+    // the copy of the player: same class tint, same skin pack,
+    // anchored at the dummy's root (feet on the ground)
+    const preset = CLASSES[ref.classId] ?? CLASSES.hunter;
+    this.avatar = new CatAvatar(scene, this.root.name, this.root.position.clone(), 1.0);
+    this.avatar.root.parent = this.root;
+    this.avatar.root.position.set(0, 0, 0);
+    this.avatar.setTint(preset.color, preset.darkColor, preset.emissive);
+    for (const m of this.avatar.partMeshList()) this.registerMesh(m);
 
-    interface Part {
-      suffix: string;
-      w: number;
-      h: number;
-      d: number;
-      x: number;
-      y: number;
-      z: number;
-    }
-    const parts: Part[] = [
-      { suffix: '_head', w: 0.35, h: 0.35, d: 0.35, x: 0, y: 1.55, z: 0 },
-      { suffix: '_body', w: 0.55, h: 0.7, d: 0.35, x: 0, y: 0.95, z: 0 },
-      { suffix: '_leg0', w: 0.16, h: 0.55, d: 0.16, x: -0.17, y: 0.28, z: 0.12 },
-      { suffix: '_leg1', w: 0.16, h: 0.55, d: 0.16, x: 0.17, y: 0.28, z: 0.12 },
-      { suffix: '_leg2', w: 0.16, h: 0.55, d: 0.16, x: -0.17, y: 0.28, z: -0.12 },
-      { suffix: '_leg3', w: 0.16, h: 0.55, d: 0.16, x: 0.17, y: 0.28, z: -0.12 },
-      { suffix: '_tailRoot', w: 0.14, h: 0.14, d: 0.4, x: 0, y: 0.62, z: -0.3 }
-    ];
-    for (const p of parts) {
-      // box MUST be parented to the root (unparented renders at world origin)
-      const box = MeshBuilder.CreateBox(`${this.root.name}${p.suffix}`, {
-        width: p.w, height: p.h, depth: p.d
-      }, scene);
-      box.material = mat;
-      box.parent = this.root;
-      box.position.set(p.x, p.y, p.z);
-      this.registerMesh(box);
-    }
-
+    // the segmented body groups the avatar's parts: 7 coarse segments
+    // (skin layer) + 12 fine sub-parts (per-joint sever)
     this.body = new SegmentedBody(scene, this.root.name);
-    this.body.attachTo(this.root);
+    this.body.attachTo(this.avatar.root);
     this.segmentBody = this.body;
+
     this.destructible = new DestructibleBody(this.body, gore, this.maxHealth);
+    this.destructible.collapseOnDeath = true;
+    this.destructible.onFullyDestroyed = () => this.purgeCorpse();
+
+    if (registry && ref.skin && ref.skin !== 'none') {
+      applySkinPackTo(this.avatar, this.body, ref.skin, registry, this.skinSink);
+    }
   }
 
-  /** Static — no behavior. */
-  update(_dt: number): void {}
+  update(dt: number): void {
+    this.avatar.update(dt);
+    if (this.corpseRemains) {
+      this.corpseTimer += dt;
+      if (this.corpseTimer >= GameConfig.enemy.dummy.corpseDecay) {
+        this.purgeCorpse();
+      }
+    } else {
+      this.corpseTimer = 0;
+    }
+  }
 
   protected die(): void {
     const base = this.root.position.clone();
@@ -77,8 +117,32 @@ export class TestDummy extends EnemyBase {
       const delta = this.lastHitPoint.subtract(base);
       if (delta.lengthSquared() > 0.0001) dir.copyFrom(delta.normalize());
     }
+    // collapseOnDeath → the body topples and STAYS a target; the owner
+    // (Game) keeps the corpse in the enemy list / registry for it
     this.destructible.onDeath(this.lastHitPoint, base, dir);
     this.notifyDeath();
-    this.root.setEnabled(false);
+    // NOTE: no root.setEnabled(false) — the corpse stays visible and
+    // shootable until it is torn apart or decays.
+  }
+
+  /** Purge the corpse (fully torn apart, decay timer, or dclear): a last
+   *  burst, then everything is disposed. */
+  purgeCorpse(): void {
+    if (this.corpseGone) return;
+    this.corpseGone = true;
+    const p = this.root.position.clone();
+    this.gore.spawnBloodPool(p, 0.8);
+    this.gore.spawnGuts(p);
+    clearSkinSink(this.avatar, this.skinSink);
+    this.destructible.dispose();
+    this.body.dispose();
+    this.avatar.dispose();
+    this.root.dispose(true);
+    this.onPurged?.();
+  }
+
+  dispose(): void {
+    this.purgeCorpse();
+    super.dispose();
   }
 }

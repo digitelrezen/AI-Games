@@ -366,6 +366,14 @@ export class CatAvatar {
     };
   }
 
+  /** All part meshes (hit-surface registration for non-Actor owners like
+   *  the target dummies). */
+  partMeshList(): Mesh[] {
+    const out: Mesh[] = [];
+    this.partMeshes.forEach((m) => out.push(m));
+    return out;
+  }
+
   update(dt: number): void {
     this.time += dt;
     // tail wag

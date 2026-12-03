@@ -223,6 +223,17 @@ export class Squad {
     return this.slots.find((a) => a && !a.isPlayer) ?? null;
   }
 
+  /** Dispose the bot slots only — slot 0 (the player) stays (2026-12-03:
+   *  the `bots off` toggle and run cleanup must not touch the player). */
+  clearBots(): void {
+    for (let i = 0; i < this.slots.length; i++) {
+      const a = this.slots[i];
+      if (a && !a.isPlayer) a.dispose();
+      this.slots[i] = null;
+    }
+    this.hasLastAnchor = false;
+  }
+
   dispose(): void {
     for (const a of this.actors()) a.dispose();
     this.slots.length = 0;

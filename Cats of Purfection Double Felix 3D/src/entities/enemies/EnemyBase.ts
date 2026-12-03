@@ -53,10 +53,28 @@ export abstract class EnemyBase extends EntityBase implements Combatant {
   protected lastHitPoint: Vector3 | null = null;
 
   takeDamage(amount: number, point?: Vector3, attacker?: Combatant, mesh?: Mesh | null): void {
-    if (this.isDead) return;
+    const postMortem = this.destructible?.postMortem === true;
+    if (this.isDead && !postMortem) return;
     if (point) this.lastHitPoint = point.clone();
     // Kill credit is actor-only (same rule as Actor.lastAttacker).
     if (attacker instanceof Actor) this.lastAttacker = attacker;
+    if (postMortem) {
+      // 2026-12-03 (user): a collapsed dummy corpse STAYS a target — even
+      // when the body lies on the ground a hit drains the unit pools and
+      // sprays gore (units still sever) without re-running death.
+      if (point && this.segmentBody && this.destructible) {
+        const dir = point.subtract(this.root.position);
+        if (dir.lengthSquared() < 0.0001) dir.set(0, 1, 0);
+        dir.normalize();
+        this.destructible.hit(point, dir, amount, this.segmentBody.segmentOfNode(mesh ?? null));
+      }
+      this.bus?.emit(GameEvents.EntityDamaged, {
+        entity: this,
+        damage: amount,
+        point: this.lastHitPoint
+      });
+      return;
+    }
     this.health -= amount;
     // task 7: per-segment HP + gore, resolved by the hit mesh
     if (this.destructible && point && this.segmentBody) {

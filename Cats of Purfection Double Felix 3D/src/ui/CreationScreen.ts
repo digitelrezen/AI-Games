@@ -134,6 +134,8 @@ export class CreationScreen {
   private skinList: SkinEntry[];
   private skinIndex = 0;
   private tag?: string;
+  /** Name pre-fill (CLASS SELECT re-entry: the existing profile's name). */
+  private existingName?: string;
 
   constructor(
     scene: Scene,
@@ -142,12 +144,14 @@ export class CreationScreen {
     existingLoadout?: Loadout,
     existingSkin?: string,
     skinPicker: SkinEntry[] = [],
-    existingTag?: string
+    existingTag?: string,
+    existingName?: string
   ) {
     this.scene = scene;
     this.canvas = canvas;
     this.callbacks = callbacks;
     this.tag = existingTag;
+    this.existingName = existingName;
 
     // state: fresh = hunter defaults; returning player keeps last loadout
     this.classId = 'hunter';
@@ -396,7 +400,7 @@ export class CreationScreen {
 
     // name entry (InputText — canvas focus routes keys to the focused
     // control; Enter commits)
-    this.nameInput = new InputText('nameInput', '');
+    this.nameInput = new InputText('nameInput', this.existingName ?? '');
     this.nameInput.fontSize = 20;
     this.nameInput.color = '#f2f5fa';
     this.nameInput.background = '#0d1420';

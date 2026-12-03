@@ -209,7 +209,7 @@ export class EnemyInstance extends EnemyBase {
     const m = this.moving;
     if (m < 0.05) {
       for (const pivots of [this.hipPivots, this.kneePivots, this.shoulderPivots, this.elbowPivots]) {
-        for (const pv of pivots) pv.rotation.x *= 0.85;
+        for (const pv of pivots) if (pv) pv.rotation.x *= 0.85;
       }
       return;
     }
@@ -218,6 +218,10 @@ export class EnemyInstance extends EnemyBase {
     const kneeAmp = 0.7 * m;
     const armAmp = 0.35 * m;
     for (let i = 0; i < 2; i++) {
+      // guard: a body that lost a limb segment (or a non-bipedal body)
+      // has fewer pivots — never touch an undefined pivot
+      if (!this.hipPivots[i] || !this.kneePivots[i] ||
+          !this.shoulderPivots[i] || !this.elbowPivots[i]) continue;
       const phase = i === 0 ? 0 : Math.PI;
       const swing = Math.sin(this.gaitTime + phase);
       this.hipPivots[i].rotation.x = -hipAmp * swing;

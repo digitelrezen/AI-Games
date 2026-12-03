@@ -6,7 +6,7 @@ import { ModeManager } from '../modes/ModeManager';
 import type { Actor } from '../entities/actors/Actor';
 import { AssetRegistry } from '../assets/AssetRegistry';
 import { LanHooks } from '../admin/LanHooks';
-import { GameConfig, TeamId } from './GameConfig';
+import { GameConfig, TeamId, normalizeLoadout } from './GameConfig';
 import { EventBus, GameEvents } from '../events/EventBus';
 import { GoreSystem } from '../effects/gore/GoreSystem';
 import { TestArena } from '../maps/TestArena';
@@ -26,10 +26,11 @@ import { PathGrid, type IPathfinder } from '../pathfinding/PathGrid';
 import type { EnemyDefinition, EnemySpawnEntry } from '../data/EnemyTypes';
 import type { Combatant } from '../entities/Combatant';
 import { SettingsSystem } from '../systems/SettingsSystem';
-import { SEGMENT_NAMES, type SegmentName } from '../effects/gore/SegmentedBody';
+import { PART_NAMES, type PartName } from '../effects/gore/SegmentedBody';
 import { HUD, HudMapData } from '../ui/HUD';
 import { CreationScreen } from '../ui/CreationScreen';
 import { SettingsScreen } from '../ui/SettingsScreen';
+import { MainMenuScreen } from '../ui/MainMenuScreen';
 import { InventoryScreen } from '../ui/InventoryScreen';
 import { codeFromFriendly, keyLabel } from '../input/KeyLabels';
 import { inputProbe } from '../input/InputProbe';
@@ -111,6 +112,24 @@ export class Game {
   /** Keybinds settings page (controls pass) — lazily created. */
   private settingsScreen: SettingsScreen | null = null;
   private inventoryScreen: InventoryScreen | null = null;
+  /** Paused main menu (2026-12-03, Esc) — lazily created, one at a time. */
+  private mainMenu: MainMenuScreen | null = null;
+  /** Console visibility at menu-open time (restored on close). */
+  private menuWasConsole = false;
+  /** Creation panel up at menu-open time (parked; restored on close). */
+  private menuWasCreation = false;
+  /** Settings page opened FROM the menu (close returns to the menu, not
+   *  the console). */
+  private settingsFromMenu = false;
+  /** Admin panel opened FROM the menu (its close returns to the menu). */
+  private adminFromMenu = false;
+  /** Set while the creation screen was reached from the menu's CLASS
+   *  SELECT — onLaunch UPDATES this profile instead of creating a new one. */
+  private reentryProfile: PlayerProfile | null = null;
+  /** Squad bots for this session (2026-12-03: off by default — the user
+   *  doesn't want cats following him). GameConfig.coop.autoFillBots is the
+   *  default; `bots <on|off>` flips THIS (config is as-const). */
+  private squadBots: boolean = GameConfig.coop.autoFillBots;
   private lastTime = 0;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -152,9 +171,13 @@ export class Game {
       },
       this.gore
     );
-    // death cleanup for the Game's enemy list (enemies array + registry)
+    // death cleanup for the Game's enemy list (enemies array + registry).
+    // 2026-12-03: a dead dummy's CORPSE stays — it collapses and remains a
+    // shootable target until it is torn apart (purgeCorpse → onPurged) or
+    // decays.
     this.eventBus.on(GameEvents.EntityDied, (e) => {
       const p = e as { entity: EnemyBase };
+      if (p.entity instanceof TestDummy && p.entity.corpseRemains) return;
       if (p.entity instanceof EnemyBase) {
         const idx = this.enemies.indexOf(p.entity);
         if (idx >= 0) this.enemies.splice(idx, 1);
@@ -225,12 +248,13 @@ export class Game {
     this.enemyBuilder = new EnemyBuilder(this.scene, this.gore, this.pathfinder, this.eventBus, () => this.getCombatants(), () => this.player, (inst) => this.enemies.push(inst));
     void this.enemyBuilder.loadFromDataFile(); // merges public/assets/enemies/enemies.json (defaults are the fallback)
 
-    // test dummies (placeholder until the enemy spawner, task 11)
-    this.spawnDummy(2);
-
     // player
     const spawn = new Vector3(0, GameConfig.player.eyeHeight, 12);
     this.player = new Player(this.scene, this.eventBus, this.canvas, this.map.getColliders(), spawn, this.gore);
+
+    // target dummies (player copies) are spawned by beginRun — the run
+    // start is the single spawn point, so a first boot with a saved
+    // profile doesn't double-spawn (beginRun runs after buildWorld there).
 
     // co-op squad (task 4): slot 0 = the player; fill() auto-fills the rest
     // with cat bots — solo-playable, any class combo (decision 14).
@@ -238,7 +262,13 @@ export class Game {
     this.squad.setPlayer(this.player);
     // Target list is mode-aware (task 8): PvE = the dummy pool, PvP = the
     // enemy team's actors. Both satisfy Combatant, so the brain never cares.
-    this.squad.setEnemiesProvider(() => (this.modeManager.active ? this.actorsOf('blue') : this.enemies));
+    this.squad.setEnemiesProvider(() => (
+      this.modeManager.active
+        ? this.actorsOf('blue')
+        // dead dummies (collapsed corpses) are targets of the player, not
+        // of the bots — they don't fight back and shouldn't pull aggro
+        : this.enemies.filter((e) => !(e instanceof TestDummy && e.isDead))
+    ));
 
     // PvP team (task 8): a bots-only squad parked at the blue spawn pad,
     // hidden while PvE — the mode manager wakes it for the modes.
@@ -312,6 +342,12 @@ export class Game {
     this.devConsole.onToggle = (open) => {
       this.consoleOpen = open;
       this.eventBus.emit(GameEvents.ConsoleToggled, open);
+      // the admin panel was opened from the paused menu: when it closes
+      // on its own (Esc / close button), go back to the MENU, not the world
+      if (!open && this.adminFromMenu && this.mainMenu) {
+        this.adminFromMenu = false;
+        this.mainMenu.setRootVisible(true);
+      }
     };
     // headless bridge (task 9): automation drives the SAME registry the
     // panel runs — __cop.run('chop armL'), __cop.readouts(), __cop.help().
@@ -395,7 +431,23 @@ export class Game {
         onLaunch: (name, classId, loadout, skin) => {
           this.creation?.dispose();
           this.creation = null;
-          this.beginRun(ProfileStore.newProfile(name, classId, loadout, skin));
+          const reentry = this.reentryProfile;
+          this.reentryProfile = null;
+          if (reentry) {
+            // CLASS SELECT re-entry (2026-12-03): UPDATE the existing
+            // profile (level/XP/history/skills carry over; class, name,
+            // skin and loadout become what was just picked) instead of
+            // throwing the old one away.
+            reentry.name = name;
+            reentry.classId = classId;
+            reentry.skin = skin;
+            reentry.loadout = normalizeLoadout(loadout, classId);
+            reentry.lastPlayedAt = Date.now();
+            this.profileDirty = true;
+            this.beginRun(reentry);
+          } else {
+            this.beginRun(ProfileStore.newProfile(name, classId, loadout, skin));
+          }
         },
         // the creation screen's KEYBINDS button opens the settings page on
         // top (a later-created ADT renders above the creation ADT)
@@ -404,7 +456,8 @@ export class Game {
       existing?.loadout,
       existing?.skin,
       this.assets.pickerList(),
-      existing ? `#${existing.id.slice(-4).toUpperCase()}` : undefined
+      existing ? `#${existing.id.slice(-4).toUpperCase()}` : undefined,
+      existing?.name
     );
     this.creation.open();
   }
@@ -428,25 +481,32 @@ export class Game {
    * sole interactive surface; its pre-open visibility is restored on close.
    * (The inventory screen shares the same host + parking pattern.)
    */
-  openSettings(): void {
+  openSettings(fromMenu = false): void {
     if (this.settingsScreen) return;
     const kb = this.player.controller.keybinds;
     if (!kb) return;
     if (document.pointerLockElement) document.exitPointerLock();
     this.player.controller.inputEnabled = false;
-    // park the console root (remember state) and drop any ADT focus so
-    // stray characters can't land in the console input under the panel
-    this.consoleWasOpen = this.devConsole.isVisible;
-    if (this.consoleWasOpen) this.devConsole.setRootVisible(false);
-    this.devConsole.hostTexture.focusedControl = null;
-    // park the creation panel too: v8 fullscreen ADTs pick independently,
-    // so a visible creation ADT would also process clicks that hit the
-    // settings panel (stray class-card selections behind the veil).
-    this.creationWasOpen = this.creation !== null;
-    if (this.creationWasOpen && this.creation) {
-      this.creation.setPanelVisible(false);
-      this.creation.hostTexture.focusedControl = null;
+    if (fromMenu && this.mainMenu) {
+      // From the paused menu: park the MENU (its Esc listener comes off),
+      // the console/creation were already parked when the menu opened.
+      this.mainMenu.setRootVisible(false);
+      this.settingsFromMenu = true;
+    } else {
+      // park the console root (remember state) and drop any ADT focus so
+      // stray characters can't land in the console input under the panel
+      this.consoleWasOpen = this.devConsole.isVisible;
+      if (this.consoleWasOpen) this.devConsole.setRootVisible(false);
+      // park the creation panel too: v8 fullscreen ADTs pick independently,
+      // so a visible creation ADT would also process clicks that hit the
+      // settings panel (stray class-card selections behind the veil).
+      this.creationWasOpen = this.creation !== null;
+      if (this.creationWasOpen && this.creation) {
+        this.creation.setPanelVisible(false);
+        this.creation.hostTexture.focusedControl = null;
+      }
     }
+    this.devConsole.hostTexture.focusedControl = null;
     this.canvas.blur();
     this.settingsScreen = new SettingsScreen(this.devConsole.hostTexture, kb, { onClose: () => this.closeSettings() });
     this.settingsScreen.open();
@@ -457,6 +517,13 @@ export class Game {
     if (!this.settingsScreen) return;
     this.settingsScreen.dispose();
     this.settingsScreen = null;
+    if (this.settingsFromMenu) {
+      // opened from the paused menu → back to the menu (not the console)
+      this.settingsFromMenu = false;
+      if (this.mainMenu) this.mainMenu.setRootVisible(true);
+      this.canvas.focus();
+      return;
+    }
     if (this.consoleWasOpen) this.devConsole.setRootVisible(true);
     this.consoleWasOpen = false;
     if (this.creationWasOpen && this.creation) {
@@ -466,6 +533,124 @@ export class Game {
     this.creationWasOpen = false;
     // re-grab canvas focus so the creation screen (if up) keeps working
     this.canvas.focus();
+  }
+
+  // ------------------------------------------------------------------ main menu
+  /**
+   * Open the paused main menu (2026-12-03, user spec: "Esc should take you
+   * to a menu screen with links/buttons to Settings, Keybinds, Admin Panel,
+   * Exit and restart… and there should be a return to start screen /
+   * selection menu to pick another class"). Same one-ADT hosting + parking
+   * as the settings page (§14.19); the world keeps running behind the veil.
+   */
+  openMainMenu(): void {
+    if (this.mainMenu || this.settingsScreen || this.inventoryScreen || this.builderScreen) return;
+    if (document.pointerLockElement) document.exitPointerLock();
+    this.player.controller.inputEnabled = false;
+    this.menuWasConsole = this.devConsole.isVisible;
+    if (this.menuWasConsole) this.devConsole.setRootVisible(false);
+    this.devConsole.hostTexture.focusedControl = null;
+    this.menuWasCreation = this.creation !== null;
+    if (this.menuWasCreation && this.creation) {
+      this.creation.setPanelVisible(false);
+      this.creation.hostTexture.focusedControl = null;
+    }
+    this.canvas.blur();
+    this.mainMenu = new MainMenuScreen(this.devConsole.hostTexture, {
+      onResume: () => this.closeMainMenu(),
+      onClassSelect: () => this.returnToSelect(),
+      onKeybinds: () => this.openSettings(true),
+      onAdmin: () => this.openAdminFromMenu(),
+      onRestart: () => this.restartRun(),
+      onExit: () => this.exitToDesktop()
+    });
+    this.mainMenu.open();
+  }
+
+  /** Close the menu and restore the world to the state it had. */
+  closeMainMenu(): void {
+    if (!this.mainMenu) return;
+    this.mainMenu.dispose();
+    this.mainMenu = null;
+    this.adminFromMenu = false;
+    this.settingsFromMenu = false;
+    if (this.menuWasConsole) this.devConsole.setRootVisible(true);
+    this.menuWasConsole = false;
+    if (this.menuWasCreation && this.creation) {
+      this.creation.setPanelVisible(true);
+      this.creation.refocus();
+    }
+    this.menuWasCreation = false;
+    this.player.controller.inputEnabled = true;
+    this.canvas.focus();
+  }
+
+  /** ADMIN PANEL from the menu: the dev console itself (same ADT). Its own
+   *  close (Esc/close button) returns to the menu via onToggle. */
+  private openAdminFromMenu(): void {
+    if (!this.mainMenu) return;
+    this.adminFromMenu = true;
+    this.mainMenu.setRootVisible(false);
+    this.devConsole.setRootVisible(true);
+  }
+
+  /**
+   * CLASS SELECT: back to the creation screen to pick another class. The
+   * run is torn down (waves, enemies, dummies, drops, bots); the profile
+   * is kept — onLaunch updates it in place (level/XP/history carry over).
+   */
+  private returnToSelect(): void {
+    if (!this.profile) return;
+    this.closeMainMenu();
+    if (document.pointerLockElement) document.exitPointerLock();
+    this.player.controller.inputEnabled = false;
+    this.player.controller.preview = true;
+    this.player.controller.previewFrame = 'select';
+    this.cleanupRun();
+    this.reentryProfile = this.profile;
+    this.showCreation(this.profile);
+  }
+
+  /** RESTART: same character, fresh run (waves/score reset, profile kept). */
+  private restartRun(): void {
+    if (!this.profile) return;
+    this.closeMainMenu();
+    if (document.pointerLockElement) document.exitPointerLock();
+    this.player.controller.inputEnabled = false;
+    this.player.controller.preview = true;
+    this.player.controller.previewFrame = 'center';
+    this.cleanupRun();
+    this.beginRun(this.profile);
+  }
+
+  /** EXIT: close the tab (browsers may block scripted close — the user
+   *  then closes it by hand). */
+  private exitToDesktop(): void {
+    this.closeMainMenu();
+    window.close();
+  }
+
+  /** Tear down the current run so a fresh run / class pick starts clean.
+   *  The player + world survive; everything spawned in the run does not. */
+  private cleanupRun(): void {
+    this.spawner.reset();
+    // built enemies: the builder's own kill+purge pass
+    this.enemyBuilder.clear();
+    this.enemyBuilder.purgeDead();
+    // dummies: purge corpses (gore burst) and live ones alike
+    for (const e of [...this.enemies]) {
+      if (e instanceof TestDummy) {
+        e.purgeCorpse();
+        continue;
+      }
+      e.dispose();
+    }
+    this.enemies.length = 0;
+    for (const o of this.lootDrops) o.dispose();
+    this.lootDrops.length = 0;
+    this.squad.clearBots();
+    this.stats.reset();
+    this.killStreak = 0;
   }
 
   /**
@@ -604,7 +789,15 @@ export class Game {
     ProfileStore.save(profile);
     this.player.controller.preview = false; // leave the creation-screen orbit
     this.player.controller.inputEnabled = true;
-    this.squad.fill(); // co-op crew: auto-fill empty slots with bots (task 4)
+    // co-op crew (task 4): bots auto-fill the empty slots — 2026-12-03
+    // (user: "the two purple cats do not need to follow me around") this is
+    // OFF by default; the reference model is the player-copy dummies.
+    // `bots on` (dev panel) re-enables + fills for a session.
+    if (this.squadBots) this.squad.fill();
+    // target dummies (player copies) reappear on every run — cleanupRun
+    // tore them down for the restart/class-select, so a fresh run spawns
+    // a fresh row (same count as the first boot)
+    this.spawnDummy(GameConfig.enemy.dummy.count);
     this.eventBus.emit(GameEvents.GameStarted);
   }
 
@@ -703,16 +896,43 @@ export class Game {
 
   // ------------------------------------------------------------------ testing
 
-  /** Spawn n test dummies at spread positions (placeholder spawner). */
+  /** Spawn n test dummies at spread positions.
+   *  2026-12-03 (user): each dummy is a COPY OF THE PLAYER — same class
+   *  tint + skin pack — standing as a reference model you can walk around.
+   *  On death the body collapses and stays shootable (see TestDummy). */
   spawnDummy(n = 1): void {
+    const ref = {
+      classId: this.profile?.classId ?? 'hunter',
+      skin: this.profile?.skin
+    };
     for (let i = 0; i < n; i++) {
-      const d = new TestDummy(this.scene, new Vector3(-4 + i * 8, 0, -18), this.gore);
+      const d = new TestDummy(this.scene, new Vector3(-4 + i * 8, 0, -18), this.gore, ref, this.assets);
+      // face the player so the reference reads from the spawn angle
+      // (lenient: at first boot the player may not exist yet)
+      const playerPos = this.player?.controller.position;
+      if (playerPos) {
+        const toPlayer = playerPos.subtract(d.root.position);
+        if (toPlayer.lengthSquared() > 0.01) {
+          d.root.rotation.y = Math.atan2(toPlayer.x, toPlayer.z);
+        }
+      } else {
+        d.root.rotation.y = Math.PI; // face the (default) player spawn
+      }
       // bus feed: damage/death events reach the pipeline (task 5 wiring);
-      // the EntityDied subscription above handles list/registry cleanup.
+      // the EntityDied subscription keeps the corpse (corpseRemains gate).
       d.attachBus(this.eventBus);
+      d.onPurged = () => this.onDummyPurged(d);
       this.registry.register(d);
       this.enemies.push(d);
     }
+  }
+
+  /** A dummy's corpse was purged (torn apart / decay / dclear) — drop it
+   *  from the live lists now. */
+  private onDummyPurged(d: TestDummy): void {
+    const idx = this.enemies.indexOf(d);
+    if (idx >= 0) this.enemies.splice(idx, 1);
+    this.registry.unregister(d);
   }
 
   /** Living squad members (player + bots) — the enemy brains' target list
@@ -913,16 +1133,13 @@ export class Game {
     });
     reg.registerCommand('Enemies', {
       name: 'dclear',
-      desc: 'destroy all dummies (pools wiped) — built enemies: eclear',
+      desc: 'purge all dummies — living ones and collapsed corpses (gore burst)',
       run: () => {
         let n = 0;
-        for (const e of this.enemies) {
-          if (!e.name.startsWith('dummy_')) continue;
-          e.root.dispose(true);
+        for (const e of [...this.enemies]) {
+          if (!(e instanceof TestDummy)) continue;
+          e.purgeCorpse();
           n++;
-        }
-        for (let i = this.enemies.length - 1; i >= 0; i--) {
-          if (this.enemies[i].name.startsWith('dummy_')) this.enemies.splice(i, 1);
         }
         this.gore.clearAll();
         return `cleared ${n} dummies (pools wiped)`;
@@ -1007,6 +1224,24 @@ export class Game {
       }
     });
     reg.registerCommand('Enemies', {
+      name: 'bots',
+      usage: 'bots <on|off>',
+      desc: 'squad bots (follow the player) on/off — off = solo (default since 2026-12-03)',
+      run: (args) => {
+        const v = (args[0] ?? '').toLowerCase();
+        if (v !== 'on' && v !== 'off') return 'usage: bots <on|off>';
+        this.squadBots = v === 'on';
+        if (v === 'on') {
+          this.squad.clearBots();
+          this.squad.fill();
+          const n = this.squad.slots.filter((a) => a && !a.isPlayer).length;
+          return `squad bots ON — ${n} bot(s) follow you now (next run auto-fills)`;
+        }
+        this.squad.clearBots();
+        return 'squad bots OFF — it is just you (the dummies are your reference model; next run stays solo)';
+      }
+    });
+    reg.registerCommand('Enemies', {
       name: 'squad',
       desc: 'list squad slot states',
       run: () => {
@@ -1022,15 +1257,15 @@ export class Game {
     });
     reg.registerCommand('Enemies', {
       name: 'chop',
-      usage: 'chop <segment>',
-      desc: 'chop a segment off a segmented dummy (gore test)',
+      usage: 'chop <part>',
+      desc: 'chop a body part off a dummy (gore test) — head/torso/arms/legs/tail or the fine parts shoulder/elbow/hand/hip/knee/foot (L/R)',
       run: (args) => {
-        // case-insensitive match against the camelCase segment names
-        // ('armL' typed any-case — the old toLowerCase() broke them)
+        // case-insensitive match against the part names ('armL' typed any-case
+        // — the old toLowerCase() broke them)
         const raw = (args[0] ?? '').toLowerCase();
-        const seg = SEGMENT_NAMES.find((s) => s.toLowerCase() === raw) as SegmentName | undefined;
+        const seg = PART_NAMES.find((s) => s.toLowerCase() === raw) as PartName | undefined;
         if (!seg) {
-          return `segment must be one of: ${SEGMENT_NAMES.join(', ')}`;
+          return `part must be one of: ${PART_NAMES.join(', ')}`;
         }
         const dummy = this.enemies.find((e) => e.destructible && e.segmentBody);
         if (!dummy || !dummy.destructible) {
@@ -1172,11 +1407,13 @@ export class Game {
         );
       }
     }
-    // settings menu (controls pass): the settings key (default Esc) opens the
-    // keybinds page while NOT pointer-locked. While the page is UP, the page
-    // owns the close key (capture phase), so this branch only ever OPENS.
-    if (kb && this.profile && !this.settingsScreen && !this.consoleOpen && !this.builderScreen) {
-      if (kb.pressed('settings') && !this.player.controller.isLocked) this.openSettings();
+    // main menu (2026-12-03): the settings key (default Esc) opens the
+    // PAUSED MENU while NOT pointer-locked (the first Esc releases the lock
+    // in the controller; the second Esc reaches here). While the menu is UP,
+    // the menu owns the close key (capture phase), so this branch only ever
+    // OPENS. (Direct Esc → keybinds page is gone; KEYBINDS is a menu button.)
+    if (kb && this.profile && !this.settingsScreen && !this.mainMenu && !this.consoleOpen && !this.builderScreen) {
+      if (kb.pressed('settings') && !this.player.controller.isLocked) this.openMainMenu();
     }
     // inventory (2026-12-03): I toggles. OPEN is edge-triggered here from the
     // normal keybinds path (only while the inventory is CLOSED — while it is
@@ -1186,7 +1423,7 @@ export class Game {
     if (kb && this.profile && this.creation === null && !this.settingsScreen && !this.inventoryScreen && !this.consoleOpen && !this.builderScreen) {
       if (kb.pressed('inventory')) this.openInventory();
     }
-    this.player.controller.inputEnabled = !(this.hud.mapOpen || this.consoleOpen || this.creation !== null || this.settingsScreen !== null || this.inventoryScreen !== null || this.builderScreen !== null);
+    this.player.controller.inputEnabled = !(this.hud.mapOpen || this.consoleOpen || this.creation !== null || this.settingsScreen !== null || this.inventoryScreen !== null || this.builderScreen !== null || this.mainMenu !== null);
 
     this.player.update(dt);
     this.squad.update(dt);
@@ -1253,6 +1490,7 @@ export class Game {
     this.creation?.dispose();
     this.settingsScreen?.dispose();
     this.inventoryScreen?.dispose();
+    this.mainMenu?.dispose();
     this.player.dispose();
     this.weapons.dispose();
     this.melee.dispose();

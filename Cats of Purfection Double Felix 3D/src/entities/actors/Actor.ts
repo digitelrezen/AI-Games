@@ -7,7 +7,8 @@ import { PlayerStats } from '../../systems/PlayerStats';
 import type { Combatant } from '../Combatant';
 import { CatAvatar } from '../player/CatAvatar';
 import { PlayerController } from '../player/PlayerController';
-import { SegmentedBody, type SegmentName } from '../../effects/gore/SegmentedBody';
+import { SegmentedBody } from '../../effects/gore/SegmentedBody';
+import { applySkinPackTo, clearSkinSink, makeSkinSink } from '../player/skinApply';
 import { DestructibleBody } from '../../effects/gore/DestructibleBody';
 import type { GoreSystem } from '../../effects/gore/GoreSystem';
 import { BotBrain } from './BotBrain';
@@ -115,8 +116,8 @@ export class Actor {
   private nameTagTex?: DynamicTexture;
   /** The skin pack currently worn (task 6) — id from the asset index. */
   skinPackId?: string;
-  /** Skin replacement nodes (one per slot) — disposed on clear/dispose. */
-  private skinNodes: TransformNode[] = [];
+  /** Loaded skin replacement nodes + applied pack id (shared helper). */
+  private skinSink = makeSkinSink();
   /** Head culled for first-person view (see applyViewMode). */
   private headHidden = false;
 
@@ -524,41 +525,17 @@ export class Actor {
    * fitted to the original part's bounding box. Slots the pack doesn't
    * cover keep the base cat; task 7's detach() still tears the segments
    * (the replacement lives inside the segment). Async glTF parts restore
-   * the original part on load failure.
+   * the original part on load failure. Shared with the target dummies
+   * (src/entities/player/skinApply.ts).
    */
   applySkinPack(skinId: string | undefined, registry: AssetRegistry): void {
-    this.clearSkinPack();
-    if (!skinId || skinId === 'none') return;
-    const pack = registry.getPack(skinId);
-    if (!pack) {
-      console.warn(`[Actor] unknown skin pack '${skinId}' — keeping base cat`);
-      return;
-    }
-    this.skinPackId = skinId;
-    for (const [slot, def] of Object.entries(pack.parts)) {
-      const s = slot as SegmentName;
-      const segment = this.body.segments.get(s);
-      if (!segment) continue;
-      this.avatar.hideSlotParts(s);
-      const target = this.avatar.computeSlotTarget(s, segment);
-      registry
-        .loadPart(pack, s, def, target)
-        .then((node) => {
-          node.parent = segment;
-          this.skinNodes.push(node);
-        })
-        .catch((err) => {
-          console.warn(`[Actor] skin part ${slot} failed to load — keeping base part`, err);
-          this.avatar.showSlotParts(s);
-        });
-    }
+    applySkinPackTo(this.avatar, this.body, skinId, registry, this.skinSink);
+    this.skinPackId = this.skinSink.packId;
   }
 
   /** Remove the current skin: dispose replacement nodes, restore originals. */
   clearSkinPack(): void {
-    for (const n of this.skinNodes) n.dispose(true);
-    this.skinNodes = [];
-    this.avatar.showAllParts();
+    clearSkinSink(this.avatar, this.skinSink);
     this.skinPackId = undefined;
   }
 
