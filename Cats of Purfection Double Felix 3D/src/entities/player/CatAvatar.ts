@@ -3,9 +3,23 @@ import type { SegmentName } from '../../effects/gore/SegmentedBody';
 import { freshWorldMatrix } from '../../math/MatrixUtil';
 
 /**
- * Procedural GM super-cat avatar — the visible test player model.
- * Built from primitives (no external assets): body, head, ears, eyes,
- * muzzle, legs, stripes and a wagging tail. Idle animation: tail wag + breathing.
+ * Procedural cyborg super-cat avatar — the visible test player model.
+ *
+ * 2026-12-03 (user: "on two legs upright humanoids... not walking around on
+ * all 4's like a cat... Cyborg Humanoid Cat with human like arm and hands
+ * legs feet, so the weapons obviously match and line up"): rebuilt from the
+ * low quad cat into an UPRIGHT BIPEDAL humanoid — organic white cat head
+ * (ears, mask markings, whiskers, glowing eyes, forehead sensor, earpieces)
+ * on a humanoid mecha body (broad shoulders, plated chest with core glow,
+ * two articulated arms with hands, two legs with boots, segmented tail).
+ * Built from primitives (no external assets).
+ *
+ * Proportions: root origin at the FLOOR (Actor anchors it at spawn -
+ * eyeHeight), the eyes sit at y=1.7 exactly on the FPS eye height, ear tips
+ * top out at ~2.0. All part names carry their side as the last character
+ * (…L / …R) — SegmentedBody.attachTo() groups them into the bipedal segment
+ * set (head/torso/armL/armR/legL/legR/tail), so gore severs an arm or a leg
+ * as a unit and the weapons' hand attachment matches human-like hands.
  *
  * Task 6 (skins): every part is tracked by name in `partMeshes`, grouped
  * into SLOTS that mirror the body SEGMENTS (SegmentedBody) — a skin pack
@@ -18,10 +32,12 @@ export class CatAvatar {
   private tailRoot: TransformNode;
   private body: Mesh;
   private time = 0;
-  /** shared materials — exposed for re-tinting (class selection, task 3) */
-  private furMat!: StandardMaterial;
+  /** shared materials — the first three are re-tintable (class selection) */
+  private armorMat!: StandardMaterial;
   private darkMat!: StandardMaterial;
-  private eyeMat!: StandardMaterial;
+  private glowMat!: StandardMaterial;
+  private organicMat!: StandardMaterial;
+  private noseMat!: StandardMaterial;
   /** every built part, by its UNPREFIXED name (task 6 slot mapping) */
   private partMeshes = new Map<string, Mesh>();
 
@@ -31,106 +47,241 @@ export class CatAvatar {
     this.root.position = position;
     this.root.scaling.setAll(scale);
     this.tailRoot = new TransformNode(`${name}_tailRoot`, scene);
-    this.body = MeshBuilder.CreateBox(`${name}_body`, { width: 0.5, height: 0.45, depth: 0.9 }, scene);
+    this.body = MeshBuilder.CreateBox(`${name}_body`, { width: 0.48, height: 0.4, depth: 0.28 }, scene);
     this.build();
   }
 
-  private mat(name: string, color: string, emissive?: string): StandardMaterial {
+  private mat(name: string, color: string, emissive?: string, specular = 0.12): StandardMaterial {
     const m = new StandardMaterial(name, this.scene);
     m.diffuseColor = Color3.FromHexString(color);
     if (emissive) m.emissiveColor = Color3.FromHexString(emissive);
-    m.specularColor = new Color3(0.12, 0.12, 0.12);
+    m.specularColor = new Color3(specular, specular, specular);
+    return m;
+  }
+
+  private part(
+    name: string,
+    make: (parent: TransformNode) => Mesh
+  ): Mesh {
+    const m = make(this.root);
+    m.parent = this.root;
+    this.partMeshes.set(name, m);
     return m;
   }
 
   private build(): void {
-    const fur = (this.furMat = this.mat(`${this.root.name}_fur`, '#e8842c'));
-    const dark = (this.darkMat = this.mat(`${this.root.name}_dark`, '#b35a17'));
-    const white = this.mat(`${this.root.name}_white`, '#f5f0e6');
-    const eyeMat = (this.eyeMat = this.mat(`${this.root.name}_eyes`, '#101418', '#7cfc00'));
-    const noseMat = this.mat(`${this.root.name}_nose`, '#ff6b9d');
+    const p = this.root.name;
+    // silver-white armor plate (tintable "fur" slot), charcoal internals,
+    // cyan energy glow (tintable emissive), organic cat fur, pink nose.
+    const armor = (this.armorMat = this.mat(`${p}_armor`, '#dde2e8', undefined, 0.22));
+    const dark = (this.darkMat = this.mat(`${p}_dark`, '#23262c'));
+    const glow = (this.glowMat = this.mat(`${p}_glow`, '#0a0e12', '#35d5ff'));
+    const organic = (this.organicMat = this.mat(`${p}_organic`, '#f0ebe2'));
+    const nose = (this.noseMat = this.mat(`${p}_nose`, '#ff6b9d'));
 
-    // body (created in ctor, parented here)
-    this.body.position.y = 0.5;
-    this.body.material = fur;
+    // ------------------------------------------------------------------ torso
+    // chest (created in ctor): shoulder line 1.53, waist 1.13
+    this.body.position.y = 1.33;
+    this.body.material = armor;
     this.body.parent = this.root;
     this.partMeshes.set('body', this.body);
 
-    // head
-    const head = MeshBuilder.CreateBox(`${this.root.name}_head`, { width: 0.42, height: 0.4, depth: 0.4 }, this.scene);
-    head.position.set(0, 0.95, 0.55);
-    head.material = fur;
-    head.parent = this.root;
-    this.partMeshes.set('head', head);
+    this.part('chestCore', () =>
+      MeshBuilder.CreateCylinder(`${p}_chestCore`, { diameter: 0.08, height: 0.03 }, this.scene)
+    ).rotation.x = Math.PI / 2;
+    (this.partMeshes.get('chestCore') as Mesh).position.set(0, 1.38, 0.145);
+    this.partMeshes.get('chestCore')!.material = glow;
 
-    // ears
     for (const side of [-1, 1]) {
-      const ear = MeshBuilder.CreateCylinder(`${this.root.name}_ear${side > 0 ? 'R' : 'L'}`, {
-        diameterBottom: 0.18,
-        diameterTop: 0,
-        height: 0.22,
-        tessellation: 12
-      }, this.scene);
-      ear.position.set(0.12 * side, 1.24, 0.55);
-      ear.material = dark;
-      ear.parent = this.root;
-      this.partMeshes.set(side > 0 ? 'earR' : 'earL', ear);
+      const s = side > 0 ? 'R' : 'L';
+      this.part(`ab${s}`, () =>
+        MeshBuilder.CreateBox(`${p}_ab${s}`, { width: 0.05, height: 0.18, depth: 0.06 }, this.scene)
+      ).position.set(0.075 * side, 1.14, 0.1);
+      this.partMeshes.get(`ab${s}`)!.material = dark;
+
+      this.part(`hipJoint${s}`, () =>
+        MeshBuilder.CreateSphere(`${p}_hipJoint${s}`, { diameter: 0.09, segments: 10 }, this.scene)
+      ).position.set(0.17 * side, 1.03, 0.02);
+      this.partMeshes.get(`hipJoint${s}`)!.material = dark;
     }
 
-    // eyes (glowing)
+    this.part('hip', () =>
+      MeshBuilder.CreateBox(`${p}_hip`, { width: 0.36, height: 0.14, depth: 0.24 }, this.scene)
+    ).position.set(0, 1.05, 0);
+    this.partMeshes.get('hip')!.material = armor;
+
+    // ------------------------------------------------------------------ arms
     for (const side of [-1, 1]) {
-      const eye = MeshBuilder.CreateSphere(`${this.root.name}_eye${side > 0 ? 'R' : 'L'}`, { diameter: 0.08 }, this.scene);
-      eye.position.set(0.1 * side, 1.0, 0.76);
-      eye.material = eyeMat;
-      eye.parent = this.root;
-      this.partMeshes.set(side > 0 ? 'eyeR' : 'eyeL', eye);
+      const s = side > 0 ? 'R' : 'L';
+      this.part(`shoulder${s}`, () =>
+        MeshBuilder.CreateSphere(`${p}_shoulder${s}`, { diameter: 0.15, segments: 12 }, this.scene)
+      ).position.set(0.31 * side, 1.47, 0);
+      this.partMeshes.get(`shoulder${s}`)!.material = armor;
+
+      this.part(`upperArm${s}`, () =>
+        MeshBuilder.CreateBox(`${p}_upperArm${s}`, { width: 0.085, height: 0.25, depth: 0.085 }, this.scene)
+      ).position.set(0.345 * side, 1.315, 0);
+      this.partMeshes.get(`upperArm${s}`)!.material = armor;
+
+      this.part(`foreArm${s}`, () =>
+        MeshBuilder.CreateBox(`${p}_foreArm${s}`, { width: 0.075, height: 0.23, depth: 0.075 }, this.scene)
+      ).position.set(0.375 * side, 1.075, 0.01);
+      this.partMeshes.get(`foreArm${s}`)!.material = armor;
+
+      this.part(`hand${s}`, () =>
+        MeshBuilder.CreateBox(`${p}_hand${s}`, { width: 0.07, height: 0.095, depth: 0.045 }, this.scene)
+      ).position.set(0.39 * side, 0.905, 0.015);
+      this.partMeshes.get(`hand${s}`)!.material = armor;
+
+      for (let i = 0; i < 4; i++) {
+        this.part(`finger${s}${i}`, () =>
+          MeshBuilder.CreateBox(`${p}_finger${s}${i}`, { width: 0.015, height: 0.055, depth: 0.03 }, this.scene)
+        ).position.set(0.39 * side + (i - 1.5) * 0.014 * side, 0.835, 0.02);
+        this.partMeshes.get(`finger${s}${i}`)!.material = dark;
+      }
+
+      const thumb = this.part(`thumb${s}`, () =>
+        MeshBuilder.CreateBox(`${p}_thumb${s}`, { width: 0.016, height: 0.05, depth: 0.03 }, this.scene)
+      );
+      thumb.position.set(0.352 * side, 0.875, 0.035);
+      thumb.rotation.z = -0.55 * side; // angled toward the body
+      thumb.material = dark;
     }
 
-    // muzzle + nose
-    const muzzle = MeshBuilder.CreateBox(`${this.root.name}_muzzle`, { width: 0.18, height: 0.12, depth: 0.1 }, this.scene);
-    muzzle.position.set(0, 0.88, 0.78);
-    muzzle.material = white;
-    muzzle.parent = this.root;
-    this.partMeshes.set('muzzle', muzzle);
-    const nose = MeshBuilder.CreateSphere(`${this.root.name}_nose`, { diameter: 0.05 }, this.scene);
-    nose.position.set(0, 0.9, 0.84);
-    nose.material = noseMat;
-    nose.parent = this.root;
-    this.partMeshes.set('nose', nose);
+    // ------------------------------------------------------------------ legs
+    for (const side of [-1, 1]) {
+      const s = side > 0 ? 'R' : 'L';
+      this.part(`thigh${s}`, () =>
+        MeshBuilder.CreateBox(`${p}_thigh${s}`, { width: 0.13, height: 0.34, depth: 0.14 }, this.scene)
+      ).position.set(0.11 * side, 0.85, 0);
+      this.partMeshes.get(`thigh${s}`)!.material = armor;
 
-    // legs
-    const legSpots: [number, number][] = [
-      [-0.15, 0.3],
-      [0.15, 0.3],
-      [-0.15, -0.3],
-      [0.15, -0.3]
-    ];
-    legSpots.forEach(([x, z], i) => {
-      const leg = MeshBuilder.CreateBox(`${this.root.name}_leg${i}`, { width: 0.12, height: 0.3, depth: 0.12 }, this.scene);
-      leg.position.set(x, 0.15, z);
-      leg.material = fur;
-      leg.parent = this.root;
-      this.partMeshes.set(`leg${i}`, leg);
-    });
+      this.part(`knee${s}`, () =>
+        MeshBuilder.CreateBox(`${p}_knee${s}`, { width: 0.115, height: 0.08, depth: 0.125 }, this.scene)
+      ).position.set(0.11 * side, 0.62, 0.005);
+      this.partMeshes.get(`knee${s}`)!.material = dark;
 
-    // stripes
-    for (let i = 0; i < 3; i++) {
-      const stripe = MeshBuilder.CreateBox(`${this.root.name}_stripe${i}`, { width: 0.52, height: 0.08, depth: 0.1 }, this.scene);
-      stripe.position.set(0, 0.5, -0.2 + i * 0.2);
-      stripe.material = dark;
-      stripe.parent = this.root;
-      this.partMeshes.set(`stripe${i}`, stripe);
+      this.part(`shin${s}`, () =>
+        MeshBuilder.CreateBox(`${p}_shin${s}`, { width: 0.1, height: 0.32, depth: 0.11 }, this.scene)
+      ).position.set(0.11 * side, 0.42, 0);
+      this.partMeshes.get(`shin${s}`)!.material = armor;
+
+      this.part(`foot${s}`, () =>
+        MeshBuilder.CreateBox(`${p}_foot${s}`, { width: 0.13, height: 0.08, depth: 0.24 }, this.scene)
+      ).position.set(0.11 * side, 0.04, 0.05);
+      this.partMeshes.get(`foot${s}`)!.material = armor;
     }
 
-    // tail (segmented, wagging)
-    this.tailRoot.position.set(0, 0.6, -0.45);
+    // ------------------------------------------------------------------ head
+    this.part('head', () =>
+      MeshBuilder.CreateBox(`${p}_head`, { width: 0.34, height: 0.34, depth: 0.32 }, this.scene)
+    ).position.set(0, 1.66, 0);
+    this.partMeshes.get('head')!.material = organic;
+
+    this.part('muzzle', () =>
+      MeshBuilder.CreateBox(`${p}_muzzle`, { width: 0.16, height: 0.11, depth: 0.1 }, this.scene)
+    ).position.set(0, 1.615, 0.205);
+    this.partMeshes.get('muzzle')!.material = organic;
+
+    this.part('nose', () =>
+      MeshBuilder.CreateSphere(`${p}_nose`, { diameter: 0.05, segments: 10 }, this.scene)
+    ).position.set(0, 1.65, 0.26);
+    this.partMeshes.get('nose')!.material = nose;
+
+    for (const side of [-1, 1]) {
+      const s = side > 0 ? 'R' : 'L';
+
+      // almond glowing eyes
+      const eye = this.part(`eye${s}`, () =>
+        MeshBuilder.CreateSphere(`${p}_eye${s}`, { diameter: 0.07, segments: 10 }, this.scene)
+      );
+      eye.scaling.set(1.15, 0.6, 0.4);
+      eye.position.set(0.1 * side, 1.685, 0.165);
+      eye.material = glow;
+
+      // black mask marking under each eye
+      const mask = this.part(`mask${s}`, () =>
+        MeshBuilder.CreateBox(`${p}_mask${s}`, { width: 0.11, height: 0.05, depth: 0.02 }, this.scene)
+      );
+      mask.position.set(0.1 * side, 1.625, 0.175);
+      mask.rotation.z = 0.15 * side;
+      mask.material = dark;
+
+      // whiskers (two per side, fanned)
+      for (let i = 0; i < 2; i++) {
+        const w = this.part(`whisker${s}${i}`, () =>
+          MeshBuilder.CreateBox(`${p}_whisker${s}${i}`, { width: 0.14, height: 0.008, depth: 0.008 }, this.scene)
+        );
+        w.position.set(0.085 * side, 1.63 - i * 0.015, 0.245);
+        w.rotation.z = -side * (0.1 + i * 0.25);
+        w.material = organic;
+      }
+
+      // ears — outer plate + inner-ear fur cone (tips ~y 2.0)
+      const ear = this.part(`ear${s}`, () =>
+        MeshBuilder.CreateCylinder(`${p}_ear${s}`, {
+          diameterBottom: 0.15,
+          diameterTop: 0,
+          height: 0.3,
+          tessellation: 12
+        }, this.scene)
+      );
+      ear.position.set(0.135 * side, 1.9, -0.02);
+      ear.rotation.z = -0.16 * side; // tips flare outward
+      ear.material = armor;
+
+      const inner = this.part(`earInner${s}`, () =>
+        MeshBuilder.CreateCylinder(`${p}_earInner${s}`, {
+          diameterBottom: 0.085,
+          diameterTop: 0,
+          height: 0.19,
+          tessellation: 10
+        }, this.scene)
+      );
+      inner.position.set(0.127 * side, 1.878, -0.02);
+      inner.rotation.z = -0.16 * side;
+      inner.material = dark;
+
+      // V-shaped forehead sensor strip
+      const vl = this.part(`foreSensor${s === 'L' ? 'L' : 'R'}`, () =>
+        MeshBuilder.CreateBox(`${p}_foreSensor${s}`, { width: 0.03, height: 0.03, depth: 0.02 }, this.scene)
+      );
+      vl.position.set(0.035 * side, 1.8, 0.155);
+      vl.rotation.z = -0.7 * side;
+      vl.material = glow;
+
+      // mechanical earpiece + glow ring on the skull side
+      const ep = this.part(`earpiece${s}`, () =>
+        MeshBuilder.CreateCylinder(`${p}_earpiece${s}`, { diameter: 0.07, height: 0.02, tessellation: 16 }, this.scene)
+      );
+      ep.position.set(0.185 * side, 1.64, 0.02);
+      ep.rotation.z = Math.PI / 2;
+      ep.material = dark;
+
+      const epg = this.part(`earpieceGlow${s}`, () =>
+        MeshBuilder.CreateCylinder(`${p}_earpieceGlow${s}`, { diameter: 0.035, height: 0.024, tessellation: 16 }, this.scene)
+      );
+      epg.position.set(0.187 * side, 1.64, 0.02);
+      epg.rotation.z = Math.PI / 2;
+      epg.material = glow;
+    }
+
+    // centre of the forehead V (sits between the two slanted strips)
+    this.part('foreSensorC', () =>
+      MeshBuilder.CreateBox(`${p}_foreSensorC`, { width: 0.024, height: 0.05, depth: 0.02 }, this.scene)
+    ).position.set(0, 1.775, 0.16);
+    this.partMeshes.get('foreSensorC')!.material = glow;
+
+    // ------------------------------------------------------------------ tail
+    this.tailRoot.position.set(0, 1.0, -0.13);
     this.tailRoot.parent = this.root;
     for (let i = 0; i < 4; i++) {
-      const seg = MeshBuilder.CreateSphere(`${this.root.name}_tail${i}`, { diameter: 0.15 - i * 0.02 }, this.scene);
-      seg.position.set(0, i * 0.13, -i * 0.09);
-      seg.material = dark;
+      const seg = this.part(`tail${i}`, () =>
+        MeshBuilder.CreateSphere(`${p}_tail${i}`, { diameter: 0.14 - i * 0.02, segments: 10 }, this.scene)
+      );
+      seg.position.set(0, 0.02 + i * 0.11, -0.05 - i * 0.06);
+      seg.material = i === 3 ? glow : dark; // the tip glows
       seg.parent = this.tailRoot;
-      this.partMeshes.set(`tail${i}`, seg);
     }
   }
 
@@ -140,12 +291,18 @@ export class CatAvatar {
 
   /** Part names (unprefixed) belonging to each skin slot. */
   private static SLOT_PARTS: Record<SegmentName, string[]> = {
-    head: ['head', 'muzzle', 'nose', 'earL', 'earR', 'eyeL', 'eyeR'],
-    torso: ['body', 'stripe0', 'stripe1', 'stripe2'],
-    legFL: ['leg0'],
-    legFR: ['leg1'],
-    legBL: ['leg2'],
-    legBR: ['leg3'],
+    head: [
+      'head', 'muzzle', 'nose', 'eyeL', 'eyeR', 'maskL', 'maskR',
+      'whiskerL0', 'whiskerL1', 'whiskerR0', 'whiskerR1',
+      'earL', 'earR', 'earInnerL', 'earInnerR',
+      'foreSensorL', 'foreSensorC', 'foreSensorR',
+      'earpieceL', 'earpieceGlowL', 'earpieceR', 'earpieceGlowR'
+    ],
+    torso: ['body', 'chestCore', 'abL', 'abR', 'hip', 'hipJointL', 'hipJointR'],
+    armL: ['shoulderL', 'upperArmL', 'foreArmL', 'handL', 'fingerL0', 'fingerL1', 'fingerL2', 'fingerL3', 'thumbL'],
+    armR: ['shoulderR', 'upperArmR', 'foreArmR', 'handR', 'fingerR0', 'fingerR1', 'fingerR2', 'fingerR3', 'thumbR'],
+    legL: ['thighL', 'kneeL', 'shinL', 'footL'],
+    legR: ['thighR', 'kneeR', 'shinR', 'footR'],
     tail: ['tail0', 'tail1', 'tail2', 'tail3']
   };
 
@@ -218,14 +375,19 @@ export class CatAvatar {
     this.body.scaling.set(s, 1, s);
   }
 
-  /** Re-tint the avatar (class selection on the creation screen, task 3). */
-  setTint(fur: string, dark: string, emissive: string): void {
-    this.furMat.diffuseColor = Color3.FromHexString(fur);
+  /** Re-tint the avatar (class selection on the creation screen). */
+  setTint(armor: string, dark: string, emissive: string): void {
+    this.armorMat.diffuseColor = Color3.FromHexString(armor);
     this.darkMat.diffuseColor = Color3.FromHexString(dark);
-    this.eyeMat.emissiveColor = Color3.FromHexString(emissive);
+    this.glowMat.emissiveColor = Color3.FromHexString(emissive);
   }
 
   dispose(): void {
     this.root.dispose();
+    this.armorMat.dispose();
+    this.darkMat.dispose();
+    this.glowMat.dispose();
+    this.organicMat.dispose();
+    this.noseMat.dispose();
   }
 }

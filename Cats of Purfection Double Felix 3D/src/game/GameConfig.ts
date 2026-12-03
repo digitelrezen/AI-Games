@@ -334,6 +334,16 @@ export const GameConfig = {
       speedScale: 0.5,
       eyeHeight: 1.0
     },
+    /** Aim-down-sights (user spec 2026-12-03: "right mouse aim down sites").
+     *  RMB by default; rebindable (mouse-button keybinds supported). */
+    ads: {
+      /** Zoom: camera fov = settings fov × this while aiming. */
+      fovScale: 0.45,
+      /** Movement multiplier while aiming. */
+      speedScale: 0.45,
+      /** FOV lerp rate (higher = snappier zoom). */
+      zoomRate: 14
+    },
     slide: {
       /** Crouch-press above this horizontal speed (m/s) triggers a slide
        *  (sitting between walk 5.5 and sprint 9.0 = "running"). */
@@ -380,6 +390,8 @@ export const GameConfig = {
     headHp: 30,
     /** Each leg's HP before it flies off. */
     legHp: 25,
+    /** Each arm's HP before it flies off (bipedal cat, 2026-12-03). */
+    armHp: 25,
     /** Tail HP before it flies off. */
     tailHp: 15,
     /** Torso HP = entity maxHp × this (the core stays hard). */

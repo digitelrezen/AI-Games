@@ -1,6 +1,6 @@
 import { Container, Control, TextBlock } from '@babylonjs/gui';
 import type { AdvancedDynamicTexture } from '@babylonjs/gui';
-import { Keybinds } from '../input/Keybinds';
+import { Keybinds, mouseCodeForButton } from '../input/Keybinds';
 import { keyLabel } from '../input/KeyLabels';
 
 export interface SettingsCallbacks {
@@ -67,7 +67,7 @@ export class SettingsScreen {
 
     this.panel = new Container('settingsPanel');
     this.panel.widthInPixels = 700;
-    this.panel.heightInPixels = 676;
+    this.panel.heightInPixels = 690;
     this.panel.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
     this.panel.verticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
     this.panel.background = '#0a0d15f5';
@@ -97,7 +97,7 @@ export class SettingsScreen {
     title.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
     this.panel.addControl(title);
 
-    const subtitle = new TextBlock('settingsSubtitle', 'KEYBINDS — click a key, then press the new one (Esc cancels a capture)');
+    const subtitle = new TextBlock('settingsSubtitle', 'KEYBINDS — click a key, then press the new one or click a mouse button (Esc cancels a capture)');
     subtitle.fontSize = 14;
     subtitle.color = '#94a3b8';
     subtitle.isPointerBlocker = false;
@@ -128,6 +128,7 @@ export class SettingsScreen {
       { action: 'left', label: 'Left' },
       { action: 'right', label: 'Right' },
       { action: 'sprint', label: 'Sprint' },
+      { action: 'ads', label: 'Aim (ADS)' },
       { action: 'jump', label: 'Jump' },
       { action: 'crouch', label: 'Crouch / Slide' },
       { action: 'map', label: 'Map' },
@@ -137,10 +138,10 @@ export class SettingsScreen {
       { action: 'weapon3', label: 'Weapon 3 · Heavy' }
     ];
 
-    // 13 rows: 36px pitch keeps the last row (y 550..582) clear of the
-    // reset button at 596 (panel is 676 tall, status line at 644).
+    // 14 rows: 35px pitch keeps the last row (y 573..605) clear of the
+    // reset button at 610 (panel is 690 tall, status line at 616).
     ROWS.forEach((row, i) => {
-      const y = 118 + i * 36;
+      const y = 118 + i * 35;
 
       const label = new TextBlock(`bindLbl_${row.action}`, row.label);
       label.fontSize = 15;
@@ -200,7 +201,7 @@ export class SettingsScreen {
       for (const a of this.keyLabels.keys()) this.refreshRow(a);
       this.setStatus('keybinds reset to defaults');
     });
-    place(resetBtn, 24, 596, 220, 40);
+    place(resetBtn, 24, 610, 220, 40);
     this.panel.addControl(resetBtn);
 
     const resetLbl = new TextBlock('settingsResetLbl', 'RESET TO DEFAULTS');
@@ -215,7 +216,7 @@ export class SettingsScreen {
     this.status.fontSize = 13;
     this.status.color = '#64748b';
     this.status.isPointerBlocker = false;
-    place(this.status, 268, 604, 402, 24);
+    place(this.status, 268, 618, 402, 24);
     this.panel.addControl(this.status);
   }
 
@@ -231,6 +232,7 @@ export class SettingsScreen {
     this.show(true);
     this.setStatus('bindings save automatically');
     window.addEventListener('keydown', this.onKeyDownCapture, true);
+    window.addEventListener('pointerdown', this.onPointerDownCapture, true);
   }
 
   get isOpen(): boolean {
@@ -241,6 +243,7 @@ export class SettingsScreen {
     this.active = false;
     this.captureAction = null;
     window.removeEventListener('keydown', this.onKeyDownCapture, true);
+    window.removeEventListener('pointerdown', this.onPointerDownCapture, true);
     // remove the container tree from the host ADT; never dispose the ADT
     // itself — it belongs to the dev console (and the console input rides
     // on the same one, so disposing it would kill the console too).
@@ -250,8 +253,8 @@ export class SettingsScreen {
   /** Begin capturing a replacement key for the action. */
   private startCapture(action: string): void {
     this.captureAction = action;
-    this.setCaptureText(action, 'PRESS A KEY…  (Esc cancels)');
-    this.setStatus(`waiting for a new key for ${action}`);
+    this.setCaptureText(action, 'PRESS A KEY / CLICK A MOUSE BUTTON…  (Esc cancels)');
+    this.setStatus(`waiting for a new key or mouse button for ${action}`);
   }
 
   private cancelCapture(): void {
@@ -298,6 +301,34 @@ export class SettingsScreen {
       e.stopPropagation();
       this.callbacks.onClose();
     }
+  };
+
+  /**
+   * CAPTURE-phase window listener for MOUSE-BUTTON binds (2026-12-03:
+   * "left shoots, right is ADS, mouse 4 sprints"). Runs before the GUI's
+   * own click routing, so the click that sets a bind never also toggles
+   * whatever control sits under it. The click that STARTS a capture is
+   * safe: at that pointerdown, captureAction is still null (the GUI sets it
+   * on pointerup), so only follow-up clicks are consumed.
+   */
+  private onPointerDownCapture = (e: PointerEvent): void => {
+    if (!this.active || !this.captureAction) return;
+    const code = mouseCodeForButton(e.button);
+    if (!code) return; // unmappable button — keep waiting
+    e.preventDefault();
+    e.stopPropagation();
+    const owner = this.keybinds.findOwner(code, this.captureAction);
+    if (owner) {
+      const ownerName = this.actionNames.get(owner) ?? owner;
+      this.setCaptureText(this.captureAction, `${ownerName.toUpperCase()} USES ${keyLabel(code)} — ESC TO CANCEL`, '#f87171');
+      this.setStatus(`mouse button is in use by ${ownerName}`);
+      return;
+    }
+    const a = this.captureAction;
+    this.keybinds.setKeys(a, [code]);
+    this.captureAction = null;
+    this.refreshRow(a);
+    this.setStatus(`${a} → ${keyLabel(code)}`);
   };
 
   /** Refresh one row's key + mode labels from the shared Keybinds config. */

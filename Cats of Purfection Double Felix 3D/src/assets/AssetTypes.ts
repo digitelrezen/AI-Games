@@ -13,23 +13,24 @@
  * working unchanged.
  */
 
-/** Avatar part slots a skin pack may replace (one per body segment). */
+/** Avatar part slots a skin pack may replace (one per body segment).
+ *  2026-12-03: quad set replaced by the bipedal humanoid set. */
 export type SkinSlot =
   | 'head'
   | 'torso'
-  | 'legFL'
-  | 'legFR'
-  | 'legBL'
-  | 'legBR'
+  | 'armL'
+  | 'armR'
+  | 'legL'
+  | 'legR'
   | 'tail';
 
 export const SKIN_SLOTS: SkinSlot[] = [
   'head',
   'torso',
-  'legFL',
-  'legFR',
-  'legBL',
-  'legBR',
+  'armL',
+  'armR',
+  'legL',
+  'legR',
   'tail'
 ];
 

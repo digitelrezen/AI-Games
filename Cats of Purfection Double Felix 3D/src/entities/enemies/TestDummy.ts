@@ -9,8 +9,10 @@ let dummyCount = 0;
 
 /**
  * Test dummy (task 4 → task 7): a SEGMENTED training target — head, torso,
- * four legs and a tail, each with its own HP. Limbs fly off when their HP
- * breaks; on death the whole thing rags dolls and leaves a blood pool.
+ * four stub legs and a tail. The bipedal cat segment set has two legs, so
+ * the dummy's four stubs group two-per-side into legL/legR (SegmentedBody's
+ * legacy leg0..leg3 rules) — blow the left side off and both left stubs
+ * fly. On death the whole thing rags dolls and leaves a blood pool.
  * Built from plain boxes (no assets) so gore can be tested the moment a
  * run starts. Part names follow the SegmentedBody.attachTo() convention
  * (same naming as the cat avatar) so the boxes group themselves.

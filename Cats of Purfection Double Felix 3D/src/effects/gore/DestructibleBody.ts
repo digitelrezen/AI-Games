@@ -37,8 +37,12 @@ export class DestructibleBody {
     const g = GameConfig.gore;
     this.body.setSegmentHp('torso', maxHp * g.torsoHpFraction);
     this.body.setSegmentHp('head', g.headHp);
-    for (const leg of ['legFL', 'legFR', 'legBL', 'legBR'] as SegmentName[]) {
+    // Bipedal humanoid cat (2026-12-03): two legs + two arms.
+    for (const leg of ['legL', 'legR'] as SegmentName[]) {
       this.body.setSegmentHp(leg, g.legHp);
+    }
+    for (const arm of ['armL', 'armR'] as SegmentName[]) {
+      this.body.setSegmentHp(arm, g.armHp);
     }
     this.body.setSegmentHp('tail', g.tailHp);
   }

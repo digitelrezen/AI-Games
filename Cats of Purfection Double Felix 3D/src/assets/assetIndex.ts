@@ -24,7 +24,7 @@ export const ASSET_INDEX = [
   {
     "id": "shadow-cat",
     "displayName": "Shadow Cat",
-    "version": 1,
+    "version": 2,
     "type": "skinpack",
     "source": {
       "name": "Cats of Purfection (in-house starter)",
@@ -36,9 +36,9 @@ export const ASSET_INDEX = [
         "kind": "procedural",
         "shape": "box",
         "size": [
-          0.42,
-          0.4,
-          0.4
+          0.36,
+          0.36,
+          0.34
         ],
         "color": "#1c1f2e",
         "emissive": "#2b2f4a"
@@ -48,49 +48,49 @@ export const ASSET_INDEX = [
         "shape": "box",
         "size": [
           0.5,
-          0.45,
-          0.9
+          0.4,
+          0.3
         ],
         "color": "#232741",
         "emissive": "#141628"
       },
-      "legFL": {
+      "armL": {
         "kind": "procedural",
         "shape": "box",
         "size": [
-          0.12,
-          0.3,
-          0.12
+          0.1,
+          0.5,
+          0.1
         ],
         "color": "#1c1f2e"
       },
-      "legFR": {
+      "armR": {
         "kind": "procedural",
         "shape": "box",
         "size": [
-          0.12,
-          0.3,
-          0.12
+          0.1,
+          0.5,
+          0.1
         ],
         "color": "#1c1f2e"
       },
-      "legBL": {
+      "legL": {
         "kind": "procedural",
         "shape": "box",
         "size": [
-          0.12,
-          0.3,
-          0.12
+          0.14,
+          1,
+          0.15
         ],
         "color": "#1c1f2e"
       },
-      "legBR": {
+      "legR": {
         "kind": "procedural",
         "shape": "box",
         "size": [
-          0.12,
-          0.3,
-          0.12
+          0.14,
+          1,
+          0.15
         ],
         "color": "#1c1f2e"
       },

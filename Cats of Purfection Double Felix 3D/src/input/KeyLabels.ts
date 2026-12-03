@@ -37,10 +37,24 @@ const ARROWS: Record<string, string> = {
   ArrowRight: 'Right'
 };
 
-/** 'KeyW' -> 'W', 'ControlLeft' -> 'L-Ctrl', 'Numpad7' -> 'Num7'. */
+// Mouse-button binds (2026-12-03): MouseN = the PHYSICAL button number, so
+// Mouse1=LMB, Mouse2=middle, Mouse3=RMB, Mouse4=side 1 (browser back —
+// the user's "mouse 4" sprint), Mouse5=side 2 (browser forward).
+const MOUSE_BUTTONS: Record<string, string> = {
+  Mouse1: 'LMB',
+  Mouse2: 'MMB',
+  Mouse3: 'RMB',
+  Mouse4: 'Mouse 4',
+  Mouse5: 'Mouse 5',
+  Mouse6: 'Mouse 6'
+};
+
+/** 'KeyW' -> 'W', 'ControlLeft' -> 'L-Ctrl', 'Numpad7' -> 'Num7',
+ *  'Mouse4' -> 'Mouse 4'. */
 export function keyLabel(code: string): string {
   if (SPECIALS[code]) return SPECIALS[code];
   if (ARROWS[code]) return ARROWS[code];
+  if (MOUSE_BUTTONS[code]) return MOUSE_BUTTONS[code];
   if (code.startsWith('Key') && code.length === 4) return code.slice(3);
   if (code.startsWith('Digit') && code.length === 6) return code.slice(5);
   if (code.startsWith('Numpad')) return 'Num' + code.slice(6);
@@ -48,7 +62,7 @@ export function keyLabel(code: string): string {
 }
 
 const RAW_CODE =
-  /^(Key[A-Z]|Digit\d|Numpad\d+|Arrow[A-Za-z]+|F\d{1,2}|Space|Escape|Tab|Backspace|Enter|Shift(?:Left|Right)|Control(?:Left|Right)|Alt(?:Left|Right)|CapsLock|Backquote|Comma|Period|Slash|Semicolon|Quote|BracketLeft|BracketRight|Backslash|Minus|Equal)$/;
+  /^(Key[A-Z]|Digit\d|Numpad\d+|Arrow[A-Za-z]+|F\d{1,2}|Space|Escape|Tab|Backspace|Enter|Shift(?:Left|Right)|Control(?:Left|Right)|Alt(?:Left|Right)|CapsLock|Backquote|Comma|Period|Slash|Semicolon|Quote|BracketLeft|BracketRight|Backslash|Minus|Equal|Mouse[1-6])$/;
 
 const FRIENDLY_TO_CODE: Record<string, string> = {
   SPACE: 'Space',
@@ -65,6 +79,17 @@ const FRIENDLY_TO_CODE: Record<string, string> = {
   'L-CTRL': 'ControlLeft',
   'R-CTRL': 'ControlRight',
   'L-ALT': 'AltLeft',
+  RMB: 'Mouse3',
+  MMB: 'Mouse2',
+  LMB: 'Mouse1',
+  MOUSE1: 'Mouse1',
+  MOUSE2: 'Mouse2',
+  MOUSE3: 'Mouse3',
+  MOUSE4: 'Mouse4',
+  MOUSE5: 'Mouse5',
+  MOUSE6: 'Mouse6',
+  M4: 'Mouse4',
+  M5: 'Mouse5',
   'R-ALT': 'AltRight',
   UP: 'ArrowUp',
   DOWN: 'ArrowDown',

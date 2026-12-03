@@ -191,7 +191,7 @@ export class HUD {
 
     const hint = new TextBlock(
       'hint',
-      'WASD move | Shift sprint | Ctrl crouch/slide | Space jump | LMB fire | 1/2/3 weapons | M map | ` dev console'
+      'WASD move | Shift / Mouse 4 sprint | RMB aim | Ctrl crouch/slide | Space jump | LMB fire | 1/2/3 weapons | M map | ` dev console'
     );
     hint.fontSize = 14;
     hint.color = '#ffffff88';
@@ -417,6 +417,15 @@ export class HUD {
     const [alive, total] = this.squadStats();
     this.squadText.text = `SQUAD ${alive}/${total}`;
     if (!this.player.isOutOfAction) this.hpText.text = `HP ${Math.max(0, Math.ceil(this.player.hp))}/${this.player.maxHp}`;
+
+    // ADS crosshair (2026-12-03): tightens + cools while the aim button is
+    // held (the controller owns the state; this is display only).
+    const ads = this.player.controller?.isAds ?? false;
+    const cross = this.texture.getControlByName('crosshair') as TextBlock;
+    if (cross) {
+      cross.fontSize = this.sx(ads ? 14 : 28);
+      cross.color = ads ? '#7dd3fccc' : '#ffffffcc';
+    }
 
     // live down overlay lines
     if (this.player.isDowned) {

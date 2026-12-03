@@ -21,7 +21,9 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const MODELS_DIR = join(ROOT, 'public', 'assets', 'models');
 const OUT_FILE = join(ROOT, 'src', 'assets', 'assetIndex.ts');
 
-const SLOTS = ['head', 'torso', 'legFL', 'legFR', 'legBL', 'legBR', 'tail'];
+// Bipedal slot set (2026-12-03 cat rework: two legs + two arms replaced the
+// quadruped legFL/FR/BL/BR — user: "human-like arm and hands, legs, feet").
+const SLOTS = ['head', 'torso', 'armL', 'armR', 'legL', 'legR', 'tail'];
 const LICENSES = ['CC0', 'CC-BY', 'CC-BY-SA', 'MIT', 'user-original'];
 const SHAPES = ['box', 'sphere', 'capsule', 'cylinder', 'cone'];
 

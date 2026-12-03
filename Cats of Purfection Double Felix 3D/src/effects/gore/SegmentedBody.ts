@@ -6,8 +6,13 @@ import { freshWorldMatrix } from '../../math/MatrixUtil';
  * Segmented body (task 4 groundwork, task 7 live).
  *
  * Every actor body is grouped into named segments under the avatar root:
- * head / torso / four legs / tail. Each segment is a TransformNode at the
- * root's origin, so reparented meshes keep their world position.
+ * head / torso / two arms / two legs / tail. Each segment is a TransformNode
+ * at the root's origin, so reparented meshes keep their world position.
+ *
+ * 2026-12-03 (user: "on two legs upright humanoids... not walking around on
+ * all 4's like a cat"): the quad segment set (legFL/FR/BL/BR) became the
+ * bipedal humanoid set (armL/armR/legL/legR). The standing TestDummy still
+ * keeps its four stub legs — they group two-per-side into legL/legR.
  *
  * Task 7 (user: "blowing arms legs and heads off"): each segment carries
  * its own HP. When a segment's HP breaks it is SEVERED — reparented to
@@ -18,12 +23,12 @@ import { freshWorldMatrix } from '../../math/MatrixUtil';
  * (Decision 6: all bodies — player, bots, enemies, bosses — are segmented
  * from day one, so no entity ever needs a gore retrofit.)
  */
-export type SegmentName = 'head' | 'torso' | 'legFL' | 'legFR' | 'legBL' | 'legBR' | 'tail';
+export type SegmentName = 'head' | 'torso' | 'armL' | 'armR' | 'legL' | 'legR' | 'tail';
 
-export const SEGMENT_NAMES: SegmentName[] = ['head', 'torso', 'legFL', 'legFR', 'legBL', 'legBR', 'tail'];
+export const SEGMENT_NAMES: SegmentName[] = ['head', 'torso', 'armL', 'armR', 'legL', 'legR', 'tail'];
 
 /** Matches a segment TransformNode name (`<prefix>_seg_<name>`). */
-const SEG_SUFFIX = /_seg_(head|torso|legFL|legFR|legBL|legBR|tail)$/;
+const SEG_SUFFIX = /_seg_(head|torso|armL|armR|legL|legR|tail)$/;
 
 export class SegmentedBody {
   readonly segments = new Map<SegmentName, TransformNode>();
@@ -66,19 +71,34 @@ export class SegmentedBody {
         this.segments.set('tail', child);
         continue;
       }
+      // legacy quad dummies (TestDummy keeps four stub legs): left pair ->
+      // legL, right pair -> legR (checked before the generic side rules)
+      if (n === `${prefix}_leg0` || n === `${prefix}_leg2`) {
+        child.parent = seg('legL');
+        continue;
+      }
+      if (n === `${prefix}_leg1` || n === `${prefix}_leg3`) {
+        child.parent = seg('legR');
+        continue;
+      }
+      // bipedal cat naming: every part name carries its side as the LAST
+      // character (…L / …R), so the side is unambiguous even with
+      // camelCase part words (upperArmL, foreArmL, shinL, ...).
+      const sideL = n.endsWith('L');
+      const sideR = n.endsWith('R');
       if (n === `${prefix}_head` || n === `${prefix}_muzzle` || n === `${prefix}_nose`
-        || n.includes(`${prefix}_ear`) || n.includes(`${prefix}_eye`)) {
+        || n.includes('_ear') || n.includes('_eye') || n.includes('_mask')
+        || n.includes('_whisker') || n.includes('_foreSensor') || n.includes('_earpiece')) {
         child.parent = seg('head');
-      } else if (n === `${prefix}_body` || n.includes(`${prefix}_stripe`)) {
+      } else if (n === `${prefix}_body` || n.includes('_hip') || n.includes('_chest')
+        || n.includes('_ab')) {
         child.parent = seg('torso');
-      } else if (n === `${prefix}_leg0`) {
-        child.parent = seg('legFL');
-      } else if (n === `${prefix}_leg1`) {
-        child.parent = seg('legFR');
-      } else if (n === `${prefix}_leg2`) {
-        child.parent = seg('legBL');
-      } else if (n === `${prefix}_leg3`) {
-        child.parent = seg('legBR');
+      } else if ((sideL || sideR) && (n.includes('Arm') || n.includes('_hand')
+        || n.includes('_thumb') || n.includes('_finger') || n.includes('_shoulder'))) {
+        child.parent = seg(sideL ? 'armL' : 'armR');
+      } else if ((sideL || sideR) && (n.includes('thigh') || n.includes('knee')
+        || n.includes('shin') || n.includes('foot'))) {
+        child.parent = seg(sideL ? 'legL' : 'legR');
       }
     }
   }
@@ -168,12 +188,26 @@ export class SegmentedBody {
     }
     const nm = start?.name ?? '';
     if (nm.includes('_head') || nm.includes('_muzzle') || nm.includes('_nose')
-      || nm.includes('_ear') || nm.includes('_eye')) return 'head';
-    if (nm.includes('_body') || nm.includes('_stripe')) return 'torso';
-    if (nm.includes('_leg0')) return 'legFL';
-    if (nm.includes('_leg1')) return 'legFR';
-    if (nm.includes('_leg2')) return 'legBL';
-    if (nm.includes('_leg3')) return 'legBR';
+      || nm.includes('_ear') || nm.includes('_eye') || nm.includes('_mask')
+      || nm.includes('_whisker') || nm.includes('_foreSensor') || nm.includes('_earpiece')) {
+      return 'head';
+    }
+    if (nm.includes('_body') || nm.includes('_hip') || nm.includes('_chest') || nm.includes('_ab')) {
+      return 'torso';
+    }
+    // legacy quad dummies: left pair -> legL, right pair -> legR
+    if (nm.includes('_leg0') || nm.includes('_leg2')) return 'legL';
+    if (nm.includes('_leg1') || nm.includes('_leg3')) return 'legR';
+    const sideL = nm.endsWith('L');
+    const sideR = nm.endsWith('R');
+    if ((sideL || sideR) && (nm.includes('Arm') || nm.includes('_hand')
+      || nm.includes('_thumb') || nm.includes('_finger') || nm.includes('_shoulder'))) {
+      return sideL ? 'armL' : 'armR';
+    }
+    if ((sideL || sideR) && (nm.includes('thigh') || nm.includes('knee')
+      || nm.includes('shin') || nm.includes('foot'))) {
+      return sideL ? 'legL' : 'legR';
+    }
     if (nm.includes('_tail')) return 'tail';
     return null;
   }

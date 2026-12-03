@@ -69,6 +69,13 @@ export class PlayerController {
 
   /** Set false by the game while the dev panel has keyboard focus. */
   inputEnabled = true;
+  /** User settings fov (ADS zooms from this; applySettings updates it). */
+  private baseFov = 1.05;
+  /** Aiming (ADS) right now — FOV zoomed, movement slowed. */
+  private ads = false;
+  get isAds(): boolean {
+    return this.ads;
+  }
   /** Last preview sway angle (radians) — drives previewOffset(). */
   private previewSide = new Vector3();
   /**
@@ -174,7 +181,8 @@ export class PlayerController {
   /** Sensitivity/FOV from SettingsSystem (game calls on settings change). */
   applySettings(s: { mouseSensitivity: number; fov: number }): void {
     this.sensitivity = s.mouseSensitivity;
-    this.camera.fov = s.fov;
+    this.baseFov = s.fov;
+    if (!this.ads) this.camera.fov = s.fov; // ADS owns the fov while aiming
   }
 
   setStatsProvider(p: (() => Record<string, number>) | undefined): void {
@@ -214,6 +222,7 @@ export class PlayerController {
     //     Movement/ground integration is paused; the normal update re-pins
     //     the camera to the eye on the first non-preview frame. ---
     if (this.preview) {
+      this.ads = false; // preview framing always frames at the base FOV
       this.previewYaw += dt; // clock
       const a = Math.sin(this.previewYaw * 0.35) * 0.25;
       // FOV-adaptive framing: solve the horizontal radius so the model's
@@ -222,10 +231,12 @@ export class PlayerController {
       // — the select shift below is a pixel computation, so wide displays stay
       // correct. (Legacy fixed r=3.0 made the cat look huge/cropped at
       // narrow FOVs.) All heights are relative to the floor (root origin).
+      // 2026-12-03: constants re-tuned for the UPRIGHT bipedal cat (eyes at
+      // y 1.7 = FPS eye, ear tips ~2.0, feet at 0).
       const RISE = 0.4; // camera above the eye (matches the set below)
-      const AIM = 0.9; // target below the eye (matches the avatar target below)
-      const TOP = 1.35; // ear tips above the floor
-      const MARGIN = 0.25; // breathing room beyond the model extremes
+      const AIM = 0.65; // target below the eye (= world 1.05, mid-torso)
+      const TOP = 2.0; // ear tips above the floor
+      const MARGIN = 0.2; // breathing room beyond the model extremes
       const Hc = this.position.y + RISE; // camera height above the floor
       const goal = 0.8 * (this.camera.fov / 2);
       const spread = (r: number): number =>
@@ -245,7 +256,7 @@ export class PlayerController {
         this.position.y + 0.4,
         this.position.z + Math.cos(a) * r
       );
-      const avatar = new Vector3(this.position.x, this.position.y - 0.9, this.position.z);
+      const avatar = new Vector3(this.position.x, this.position.y - 0.65, this.position.z);
       this.camera.setTarget(avatar); // establish orientation first...
       if (this.previewFrame === 'select') {
         // ...then look PAST the avatar (to its right) so the avatar lands
@@ -295,9 +306,14 @@ export class PlayerController {
     if (hasInput) desired.normalize();
 
     const sprinting = this.inputEnabled && this.input.isDown('sprint') && !this.crouching && !this.isSliding;
+    // ADS (user spec 2026-12-03: "right mouse aim down sites"): zoom the
+    // FOV and slow the movement while the bound button is held. Never
+    // active during a slide (the slide owns the body) or in preview.
+    this.ads = this.inputEnabled && this.input.isDown('ads') && !this.isSliding;
     const baseSpeed =
       (sprinting ? this.stat('sprintSpeed', cfg.sprintSpeed) : this.stat('walkSpeed', cfg.walkSpeed)) *
-      (this.crouching ? mv.crouch.speedScale : 1);
+      (this.crouching ? mv.crouch.speedScale : 1) *
+      (this.ads ? cfg.ads.speedScale : 1);
 
     // --- crouch / slide resolution (contextual: crouch press while fast = slide)
     const crouchDown = this.inputEnabled && this.input.isDown('crouch');
@@ -387,6 +403,10 @@ export class PlayerController {
     }
 
     this.position.copyFrom(this.collisionCheck(next));
+
+    // --- ADS fov zoom (smooth toward the zoomed/base fov) ---
+    const targetFov = this.ads ? this.baseFov * cfg.ads.fovScale : this.baseFov;
+    this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * cfg.ads.zoomRate);
 
     // --- apply to camera ---
     this.camera.position.copyFrom(this.position);

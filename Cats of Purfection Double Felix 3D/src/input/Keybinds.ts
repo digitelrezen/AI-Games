@@ -13,12 +13,31 @@ export type BindMode = 'hold' | 'toggle';
 import type { MovementSource } from './MovementSource';
 
 export interface ActionBinding {
-  /** KeyboardEvent.code values (e.g. 'KeyW', 'Space', 'ControlLeft'). */
+  /**
+   * KeyboardEvent.code values (e.g. 'KeyW', 'Space', 'ControlLeft') plus
+   * mouse-button codes Mouse0..Mouse5 (1-based button index — Mouse4 is the
+   * first side button, the user's "mouse 4"). 2026-12-03: mouse buttons
+   * became first-class binds ("left shoots, right is ADS, mouse 4 sprints").
+   */
   keys: string[];
   mode: BindMode;
 }
 
 export type KeybindConfig = Record<string, ActionBinding>;
+
+/**
+ * PointerEvent.button (0-based DOM values) -> bind code. Codes follow the
+ * PHYSICAL button number the user sees on the mouse, so the user's
+ * "mouse 4" (first side button) is Mouse4:
+ *   0 = LMB -> Mouse1, 1 = middle -> Mouse2, 2 = RMB -> Mouse3,
+ *   3 = side 1 (browser back) -> Mouse4, 4 = side 2 (browser fwd) -> Mouse5,
+ *   5 = rare fifth button -> Mouse6.
+ */
+export function mouseCodeForButton(button: number): string | null {
+  const PHYS: Record<number, number> = { 0: 1, 1: 2, 2: 3, 3: 4, 4: 5, 5: 6 };
+  const n = PHYS[button];
+  return n ? 'Mouse' + n : null;
+}
 
 export const DEFAULT_KEYBINDS: KeybindConfig = {
   // Settings menu (2026-12-03): the settings key opens/closes the keybind
@@ -29,7 +48,14 @@ export const DEFAULT_KEYBINDS: KeybindConfig = {
   back: { keys: ['KeyS'], mode: 'hold' },
   left: { keys: ['KeyA'], mode: 'hold' },
   right: { keys: ['KeyD'], mode: 'hold' },
-  sprint: { keys: ['ShiftLeft', 'ShiftRight'], mode: 'hold' },
+  // User spec 2026-12-03: "Mouse 4 is sprint.. it can also be shift" —
+  // side button 1 as a second sprint option; Shift stays the default muscle
+  // memory. Both are HOLD (active while pressed).
+  sprint: { keys: ['ShiftLeft', 'ShiftRight', 'Mouse4'], mode: 'hold' },
+  // Aim down sights (user spec 2026-12-03: "right mouse aim down sites").
+  // Mouse3 = physical button 3 = RMB. HOLD: zoomed while the button is down.
+  // Rebindable like everything else.
+  ads: { keys: ['Mouse3'], mode: 'hold' },
   // Jump is edge-triggered by the controller; the mode is nominal here.
   jump: { keys: ['Space'], mode: 'hold' },
   // Contextual (user spec): press while running fast -> slide, otherwise
@@ -67,6 +93,11 @@ export class Keybinds implements MovementSource {
     for (const a of Object.keys(this.config)) this.prevDown[a] = false;
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
+    // Mouse-button binds (2026-12-03): pointer events cover all five
+    // buttons + touch; window-level so pointer-lock state doesn't matter.
+    window.addEventListener('pointerdown', this.onPointerDown);
+    window.addEventListener('pointerup', this.onPointerUp);
+    window.addEventListener('pointercancel', this.onPointerUp);
     window.addEventListener('blur', this.onBlur);
   }
 
@@ -138,6 +169,9 @@ export class Keybinds implements MovementSource {
   dispose(): void {
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
+    window.removeEventListener('pointerdown', this.onPointerDown);
+    window.removeEventListener('pointerup', this.onPointerUp);
+    window.removeEventListener('pointercancel', this.onPointerUp);
     window.removeEventListener('blur', this.onBlur);
   }
 
@@ -155,6 +189,23 @@ export class Keybinds implements MovementSource {
 
   private onKeyUp = (e: KeyboardEvent): void => {
     this.down.delete(e.code);
+  };
+
+  private onPointerDown = (e: PointerEvent): void => {
+    const code = mouseCodeForButton(e.button);
+    if (!code) return;
+    this.down.add(code);
+    for (const [action, b] of Object.entries(this.config)) {
+      if (b.mode === 'toggle' && b.keys.includes(code)) {
+        if (this.toggled.has(action)) this.toggled.delete(action);
+        else this.toggled.add(action);
+      }
+    }
+  };
+
+  private onPointerUp = (e: PointerEvent): void => {
+    const code = mouseCodeForButton(e.button);
+    if (code) this.down.delete(code);
   };
 
   private onBlur = (): void => {

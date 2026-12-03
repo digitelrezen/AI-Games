@@ -216,6 +216,9 @@ export class Game {
 
     // firing input (left mouse while pointer-locked)
     this.canvas.addEventListener('mousedown', this.onMouseDown);
+    // RMB is the ADS button (2026-12-03): suppress the browser context menu
+    // so right-click never pops it while aiming.
+    this.canvas.addEventListener('contextmenu', this.onContextMenu);
 
     this.lan.onStatusChanged(() => this.eventBus.emit(GameEvents.LanStatusChanged, this.lan.status));
 
@@ -607,6 +610,11 @@ export class Game {
     }
   };
 
+  /** RMB = ADS → no browser context menu on the game canvas. */
+  private onContextMenu = (e: Event): void => {
+    e.preventDefault();
+  };
+
   start(): void {
     this.lastTime = performance.now();
     this.engine.runRenderLoop(() => {
@@ -661,6 +669,7 @@ export class Game {
 
   dispose(): void {
     this.canvas.removeEventListener('mousedown', this.onMouseDown);
+    this.canvas.removeEventListener('contextmenu', this.onContextMenu);
     this.damagePipeline.dispose();
     this.creation?.dispose();
     this.settingsScreen?.dispose();
