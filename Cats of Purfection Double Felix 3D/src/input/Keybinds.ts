@@ -21,6 +21,10 @@ export interface ActionBinding {
 export type KeybindConfig = Record<string, ActionBinding>;
 
 export const DEFAULT_KEYBINDS: KeybindConfig = {
+  // Settings menu (2026-12-03): the settings key opens/closes the keybind
+  // panel while NOT pointer-locked (Esc releases the lock; the next press
+  // opens the panel). Rebindable like everything else.
+  settings: { keys: ['Escape'], mode: 'hold' },
   forward: { keys: ['KeyW'], mode: 'hold' },
   back: { keys: ['KeyS'], mode: 'hold' },
   left: { keys: ['KeyA'], mode: 'hold' },
@@ -83,6 +87,19 @@ export class Keybinds implements MovementSource {
 
   getBinding(action: string): ActionBinding | undefined {
     return this.config[action];
+  }
+
+  /** All current bindings (settings page / dev console read this). */
+  all(): KeybindConfig {
+    return this.config;
+  }
+
+  /** Name of the action that currently uses this key (null if none / owned). */
+  findOwner(code: string, skipAction?: string): string | null {
+    for (const [a, b] of Object.entries(this.config)) {
+      if (a !== skipAction && b.keys.includes(code)) return a;
+    }
+    return null;
   }
 
   /** Rebind an action's keys (dev panel). Persists. */

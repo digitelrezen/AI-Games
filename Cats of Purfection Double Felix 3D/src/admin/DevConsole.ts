@@ -49,11 +49,20 @@ export class DevConsole {
     this.input.width = '100%';
     this.input.height = '14%';
     this.root.addControl(this.input);
-    this.input.onTextChangedObservable.add((ctl) => {
-      const text = ctl.text;
-      if (text === '') return;
-      this.execute(text);
+    // ENTER submits the line. (Subscribing to onTextChangedObservable used
+    // to execute on EVERY keystroke — "bind left Q" fired five partial
+    // commands; fixed 2026-12-03 when the keybind page made multi-word
+    // commands real.)
+    this.input.onKeyboardEventProcessedObservable.add((evt) => {
+      if (evt.type !== 'keydown' || evt.key !== 'Enter') return;
+      const text = this.input.text;
       this.input.text = '';
+      this.execute(text);
+      // v8 quirk: InputText.processKey(RETURN) clears the ADT's
+      // focusedControl BEFORE this observable fires — left alone, the
+      // console input would lose focus after every command and users
+      // would have to re-click it each time (found 2026-12-03).
+      this.texture.focusedControl = this.input;
     });
 
     window.addEventListener('keydown', this.onKeyDown);
@@ -68,6 +77,11 @@ export class DevConsole {
     return this.visible;
   }
 
+  /** The fullscreen ADT — the settings page hosts its panel on this one. */
+  get hostTexture(): AdvancedDynamicTexture {
+    return this.texture;
+  }
+
   toggle(): void {
     this.visible = !this.visible;
     this.root.isVisible = this.visible;
@@ -75,6 +89,17 @@ export class DevConsole {
       document.exitPointerLock();
     }
     this.onToggle?.(this.visible);
+  }
+
+  /**
+   * Set the console panel visibility directly (no flip). The settings
+   * page parks the console root while it owns the screen (same ADT — see
+   * SettingsScreen) and restores this state on close.
+   */
+  setRootVisible(visible: boolean): void {
+    this.visible = visible;
+    this.root.isVisible = visible;
+    this.onToggle?.(visible);
   }
 
   clear(): void {

@@ -8,6 +8,8 @@ export interface CreationCallbacks {
   onClassSelected?: (classId: ClassId) => void;
   /** A skin was cycled — the game makes the avatar preview wear it live. */
   onSkinSelected?: (skinId: string | undefined) => void;
+  /** The KEYBINDS button was clicked — the game opens the settings page. */
+  onKeybinds?: () => void;
   /**
    * Name + class + loadout + skin confirmed — the game creates the profile
    * and starts the run (task 5: loadout; task 6: skin pack id or undefined).
@@ -75,7 +77,7 @@ export class CreationScreen {
 
     this.panel = new Container('creationPanel');
     this.panel.widthInPixels = 588;
-    this.panel.heightInPixels = 643;
+    this.panel.heightInPixels = 652;
     this.panel.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
     this.panel.verticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
     this.panel.background = '#0a0d15f5';
@@ -250,6 +252,24 @@ export class CreationScreen {
     if (!this.skinOptions.some((o) => o.id === this.skinId)) this.skinId = 'none';
     this.refreshSkinLabel();
 
+    // --- keybinds button (controls pass): opens the settings page on top of
+    //     the creation screen (later-created ADT renders above this one). ---
+    const kbBtn = new Container('keybindsBtn');
+    kbBtn.background = '#111827';
+    kbBtn.isPointerBlocker = true;
+    if (kbBtn.name) this.exemptFocus.add(kbBtn.name);
+    kbBtn.onPointerClickObservable.add(() => this.callbacks.onKeybinds?.());
+    place(kbBtn, 24, 550, 540, 26);
+    this.panel.addControl(kbBtn);
+
+    const kbLbl = new TextBlock('keybindsLbl', 'KEYBINDS  (customize your controls)');
+    kbLbl.fontSize = 13;
+    kbLbl.color = '#94a3b8';
+    kbLbl.isPointerBlocker = false;
+    place(kbLbl, 0, 0, 540, 26);
+    hcenter(kbLbl);
+    kbBtn.addControl(kbLbl);
+
     // --- start button ---
     this.startBg = new Container('creationStart');
     this.startBg.background = '#1f2937';
@@ -258,7 +278,7 @@ export class CreationScreen {
     this.startBg.onPointerClickObservable.add(() => {
       if (this.nameInput.text.trim()) this.callbacks.onLaunch(this.nameInput.text.trim(), this.selected, { ...this.loadout }, this.skinId === 'none' ? undefined : this.skinId);
     });
-    place(this.startBg, 194, 564, 200, 50);
+    place(this.startBg, 194, 586, 200, 50);
     this.panel.addControl(this.startBg);
 
     this.startLabel = new TextBlock('creationStartLabel', 'START MISSION');
@@ -284,6 +304,27 @@ export class CreationScreen {
     // the engine's, so the ADT's own clear has already run by the time we
     // re-focus. Keeps the field typeable after any background click.
     this.canvas.addEventListener('pointerup', this.onCanvasPointerUp);
+  }
+
+  /** The fullscreen ADT this screen renders on (see SettingsScreen hosting). */
+  get hostTexture(): AdvancedDynamicTexture {
+    return this.texture;
+  }
+
+  /**
+   * Park the panel (keep the ADT, hide the controls). The keybinds page
+   * does this while it is up: two visible interactive ADTs at overlapping
+   * points BOTH process a click (v8 fullscreen ADTs pick independently),
+   * so a stray settings click would otherwise select a class card behind
+   * the veil. Restored by Game.closeSettings via refocus().
+   */
+  setPanelVisible(visible: boolean): void {
+    this.panel.isVisible = visible;
+  }
+
+  /** Re-grab the name field focus (used after the settings page closes). */
+  refocus(): void {
+    this.nameInput.focus();
   }
 
   private onCanvasPointerUp = (e: PointerEvent): void => {

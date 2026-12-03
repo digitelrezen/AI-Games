@@ -1,0 +1,325 @@
+import { Container, Control, TextBlock } from '@babylonjs/gui';
+import type { AdvancedDynamicTexture } from '@babylonjs/gui';
+import { Keybinds } from '../input/Keybinds';
+import { keyLabel } from '../input/KeyLabels';
+
+export interface SettingsCallbacks {
+  /** Escape/close — the Game tears the panel down and restores input. */
+  onClose: () => void;
+}
+
+/**
+ * Keybinds settings page (controls pass, 2026-12-03).
+ *
+ * One row per action: the current key(s) and the HOLD/TOGGLE mode. Click a
+ * key cell to capture the next key press (Esc cancels); keys in use by
+ * another action are refused. Click the mode cell to flip hold/toggle
+ * (crouch is the contextual one: toggle = press again to stand; user spec
+ * "toggle or hold controls in the key bindings"). Everything persists to
+ * localStorage through the shared `Keybinds` instance (cop.keybinds.v1) —
+ * the page is a pure editor over it, no second source of truth.
+ *
+ * HOSTING (verified v8 constraint): the panel is a plain `Container` on an
+ * EXISTING fullscreen ADT (the dev console's), NOT its own
+ * CreateFullscreenUI. Two CreateFullscreenUI ADTs at once → each builds its
+ * own Layer, and the first one swallows ALL canvas pointer events — the
+ * second panel is visible but dead (found by headless verification
+ * 2026-12-03). One ADT, one interactive surface, no starvation.
+ *
+ * Keyboard discipline (Babylon v8): the page registers its keydown listener
+ * on `window` in the CAPTURE phase and stops propagation, so rebind
+ * keypresses and the close key never leak to the `Keybinds` input system or
+ * the ADT's focused control. The Game gates the player controller
+ * (inputEnabled = false) while the page is up.
+ */
+export class SettingsScreen {
+  private host: AdvancedDynamicTexture;
+  private root: Container;
+  private panel: Container;
+  private keybinds: Keybinds;
+  private callbacks: SettingsCallbacks;
+  private keyLabels = new Map<string, TextBlock>();
+  private keyCells = new Map<string, Container>();
+  private modeLabels = new Map<string, TextBlock>();
+  /** Display names for the action ids (conflict messages). */
+  private actionNames = new Map<string, string>();
+  private status: TextBlock;
+  /** Action currently capturing a new key (null = idle). */
+  private captureAction: string | null = null;
+  private active = false;
+
+  constructor(host: AdvancedDynamicTexture, keybinds: Keybinds, callbacks: SettingsCallbacks) {
+    this.host = host;
+    this.keybinds = keybinds;
+    this.callbacks = callbacks;
+
+    this.root = new Container('settingsRoot');
+
+    // dim the world behind the panel; swallows pointer input. Lives inside
+    // `root` (not directly on the host) so show()/dispose() toggle ONE node.
+    const veil = new Container('settingsVeil');
+    veil.width = '100%';
+    veil.height = '100%';
+    veil.background = '#01020499';
+    veil.isPointerBlocker = true;
+    this.root.addControl(veil);
+    this.host.addControl(this.root);
+
+    this.panel = new Container('settingsPanel');
+    this.panel.widthInPixels = 700;
+    this.panel.heightInPixels = 676;
+    this.panel.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+    this.panel.verticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
+    this.panel.background = '#0a0d15f5';
+    this.root.addControl(this.panel);
+
+    // v8 layout ground truth (same as CreationScreen): LEFT+TOP +
+    // leftInPixels/topInPixels = deterministic absolute placement; bare
+    // numbers are percentage ratios, so always the *InPixels setters.
+    const place = (c: Control, x: number, y: number, w: number, h: number) => {
+      c.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
+      c.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
+      c.leftInPixels = x;
+      c.topInPixels = y;
+      c.widthInPixels = w;
+      c.heightInPixels = h;
+    };
+    const hcenter = (c: Control) => {
+      c.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+      c.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
+    };
+
+    const title = new TextBlock('settingsTitle', 'SETTINGS');
+    title.fontSize = 38;
+    title.color = '#fbbf24';
+    title.isPointerBlocker = false;
+    place(title, 0, 16, 700, 52);
+    title.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+    this.panel.addControl(title);
+
+    const subtitle = new TextBlock('settingsSubtitle', 'KEYBINDS — click a key, then press the new one (Esc cancels a capture)');
+    subtitle.fontSize = 14;
+    subtitle.color = '#94a3b8';
+    subtitle.isPointerBlocker = false;
+    place(subtitle, 0, 72, 700, 20);
+    subtitle.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+    this.panel.addControl(subtitle);
+
+    // column headers
+    const hAction = new TextBlock('settingsHAction', 'ACTION');
+    const hKey = new TextBlock('settingsHKey', 'KEY');
+    const hMode = new TextBlock('settingsHMode', 'MODE');
+    for (const [h, x, w] of [
+      [hAction, 24, 230],
+      [hKey, 268, 240],
+      [hMode, 520, 150]
+    ] as [TextBlock, number, number][]) {
+      h.fontSize = 11;
+      h.color = '#64748b';
+      h.isPointerBlocker = false;
+      place(h, x, 98, w, 14);
+      this.panel.addControl(h);
+    }
+
+    const ROWS: { action: string; label: string }[] = [
+      { action: 'settings', label: 'Settings menu' },
+      { action: 'forward', label: 'Forward' },
+      { action: 'back', label: 'Back' },
+      { action: 'left', label: 'Left' },
+      { action: 'right', label: 'Right' },
+      { action: 'sprint', label: 'Sprint' },
+      { action: 'jump', label: 'Jump' },
+      { action: 'crouch', label: 'Crouch / Slide' },
+      { action: 'map', label: 'Map' },
+      { action: 'weapon1', label: 'Weapon 1 · Primary' },
+      { action: 'weapon2', label: 'Weapon 2 · Special' },
+      { action: 'weapon3', label: 'Weapon 3 · Heavy' }
+    ];
+
+    ROWS.forEach((row, i) => {
+      const y = 118 + i * 38;
+
+      const label = new TextBlock(`bindLbl_${row.action}`, row.label);
+      label.fontSize = 15;
+      label.color = '#e2e8f0';
+      label.isPointerBlocker = false;
+      place(label, 24, y, 230, 32);
+      this.panel.addControl(label);
+
+      const cell = new Container(`bindKey_${row.action}`);
+      cell.background = '#111827';
+      cell.isPointerBlocker = true;
+      cell.onPointerClickObservable.add(() => this.startCapture(row.action));
+      place(cell, 268, y, 240, 32);
+      this.panel.addControl(cell);
+      this.keyCells.set(row.action, cell);
+
+      const keyLbl = new TextBlock(`bindKeyLbl_${row.action}`, '');
+      keyLbl.fontSize = 14;
+      keyLbl.color = '#e2e8f0';
+      keyLbl.isPointerBlocker = false;
+      place(keyLbl, 0, 0, 240, 32);
+      hcenter(keyLbl);
+      cell.addControl(keyLbl);
+      this.keyLabels.set(row.action, keyLbl);
+
+      const modeBtn = new Container(`bindMode_${row.action}`);
+      modeBtn.background = '#111827';
+      modeBtn.isPointerBlocker = true;
+      modeBtn.onPointerClickObservable.add(() => {
+        const b = this.keybinds.getBinding(row.action);
+        if (!b) return;
+        this.keybinds.setMode(row.action, b.mode === 'hold' ? 'toggle' : 'hold');
+        this.refreshRow(row.action);
+        this.setStatus(`${row.label}: mode ${this.keybinds.getBinding(row.action)?.mode}`);
+      });
+      place(modeBtn, 520, y, 150, 32);
+      this.panel.addControl(modeBtn);
+
+      const modeLbl = new TextBlock(`bindModeLbl_${row.action}`, '');
+      modeLbl.fontSize = 13;
+      modeLbl.color = '#94a3b8';
+      modeLbl.isPointerBlocker = false;
+      place(modeLbl, 0, 0, 150, 32);
+      hcenter(modeLbl);
+      modeBtn.addControl(modeLbl);
+      this.modeLabels.set(row.action, modeLbl);
+
+      this.actionNames.set(row.action, row.label);
+      this.refreshRow(row.action);
+    });
+
+    const resetBtn = new Container('settingsReset');
+    resetBtn.background = '#1f2937';
+    resetBtn.isPointerBlocker = true;
+    resetBtn.onPointerClickObservable.add(() => {
+      this.keybinds.reset();
+      for (const a of this.keyLabels.keys()) this.refreshRow(a);
+      this.setStatus('keybinds reset to defaults');
+    });
+    place(resetBtn, 24, 596, 220, 40);
+    this.panel.addControl(resetBtn);
+
+    const resetLbl = new TextBlock('settingsResetLbl', 'RESET TO DEFAULTS');
+    resetLbl.fontSize = 14;
+    resetLbl.color = '#e2e8f0';
+    resetLbl.isPointerBlocker = false;
+    place(resetLbl, 0, 0, 220, 40);
+    hcenter(resetLbl);
+    resetBtn.addControl(resetLbl);
+
+    this.status = new TextBlock('settingsStatus', 'bindings save automatically');
+    this.status.fontSize = 13;
+    this.status.color = '#64748b';
+    this.status.isPointerBlocker = false;
+    place(this.status, 268, 604, 402, 24);
+    this.panel.addControl(this.status);
+  }
+
+  /** Show/hide the panel without touching the keyboard interceptor. */
+  show(visible: boolean): void {
+    this.root.isVisible = visible;
+  }
+
+  /** Show the page and install the capture-phase keyboard interceptor. */
+  open(): void {
+    this.active = true;
+    this.captureAction = null;
+    this.show(true);
+    this.setStatus('bindings save automatically');
+    window.addEventListener('keydown', this.onKeyDownCapture, true);
+  }
+
+  get isOpen(): boolean {
+    return this.active;
+  }
+
+  dispose(): void {
+    this.active = false;
+    this.captureAction = null;
+    window.removeEventListener('keydown', this.onKeyDownCapture, true);
+    // remove the container tree from the host ADT; never dispose the ADT
+    // itself — it belongs to the dev console (and the console input rides
+    // on the same one, so disposing it would kill the console too).
+    this.root.dispose();
+  }
+
+  /** Begin capturing a replacement key for the action. */
+  private startCapture(action: string): void {
+    this.captureAction = action;
+    this.setCaptureText(action, 'PRESS A KEY…  (Esc cancels)');
+    this.setStatus(`waiting for a new key for ${action}`);
+  }
+
+  private cancelCapture(): void {
+    if (!this.captureAction) return;
+    const a = this.captureAction;
+    this.captureAction = null;
+    this.refreshRow(a);
+    this.setStatus('capture cancelled');
+  }
+
+  /**
+   * CAPTURE-phase window listener: fires before the Keybinds input system
+   * (window, bubble phase) and before the ADT's focused-control routing —
+   * stopPropagation keeps rebind/close presses from reaching either.
+   */
+  private onKeyDownCapture = (e: KeyboardEvent): void => {
+    if (!this.active) return;
+    if (this.captureAction) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.code === 'Escape') {
+        this.cancelCapture();
+        return;
+      }
+      if (e.repeat) return;
+      const owner = this.keybinds.findOwner(e.code, this.captureAction);
+      if (owner) {
+        const ownerName = this.actionNames.get(owner) ?? owner;
+        this.setCaptureText(this.captureAction, `${ownerName.toUpperCase()} USES ${keyLabel(e.code)} — ESC TO CANCEL`, '#f87171');
+        this.setStatus(`key is in use by ${ownerName}`);
+        return;
+      }
+      const a = this.captureAction;
+      this.keybinds.setKeys(a, [e.code]);
+      this.captureAction = null;
+      this.refreshRow(a);
+      this.setStatus(`${a} → ${keyLabel(e.code)}`);
+      return;
+    }
+    // not capturing: the settings menu key (currently bound) closes the page
+    const sb = this.keybinds.getBinding('settings');
+    if (sb && sb.keys.includes(e.code) && !e.repeat) {
+      e.preventDefault();
+      e.stopPropagation();
+      this.callbacks.onClose();
+    }
+  };
+
+  /** Refresh one row's key + mode labels from the shared Keybinds config. */
+  refreshRow(action: string): void {
+    const b = this.keybinds.getBinding(action);
+    const keyLbl = this.keyLabels.get(action);
+    const modeLbl = this.modeLabels.get(action);
+    const cell = this.keyCells.get(action);
+    if (!b || !keyLbl || !modeLbl) return;
+    keyLbl.text = b.keys.map(keyLabel).join(' + ');
+    modeLbl.text = b.mode.toUpperCase();
+    if (cell && this.captureAction !== action) cell.background = '#111827';
+  }
+
+  private setCaptureText(action: string, text: string, color?: string): void {
+    const keyLbl = this.keyLabels.get(action);
+    const cell = this.keyCells.get(action);
+    if (keyLbl) {
+      keyLbl.text = text;
+      keyLbl.color = color ?? '#fbbf24';
+    }
+    if (cell) cell.background = '#1d4ed8';
+  }
+
+  private setStatus(text: string): void {
+    this.status.text = text;
+  }
+}

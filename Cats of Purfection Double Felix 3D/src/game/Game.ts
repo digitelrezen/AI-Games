@@ -17,6 +17,8 @@ import { SettingsSystem } from '../systems/SettingsSystem';
 import { SEGMENT_NAMES, type SegmentName } from '../effects/gore/SegmentedBody';
 import { HUD, HudMapData } from '../ui/HUD';
 import { CreationScreen } from '../ui/CreationScreen';
+import { SettingsScreen } from '../ui/SettingsScreen';
+import { codeFromFriendly, keyLabel } from '../input/KeyLabels';
 import { PlayerProfile, ProfileStore } from '../systems/PlayerProfile';
 import { HitscanWeapon } from '../weapons/HitscanWeapon';
 import { WeaponSlots } from '../weapons/WeaponSlots';
@@ -64,6 +66,8 @@ export class Game {
   private consoleOpen = false;
   private profile: PlayerProfile | null = null;
   private creation: CreationScreen | null = null;
+  /** Keybinds settings page (controls pass) — lazily created. */
+  private settingsScreen: SettingsScreen | null = null;
   private lastTime = 0;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -245,13 +249,74 @@ export class Game {
           this.creation?.dispose();
           this.creation = null;
           this.beginRun(ProfileStore.newProfile(name, classId, loadout, skin));
-        }
+        },
+        // the creation screen's KEYBINDS button opens the settings page on
+        // top (a later-created ADT renders above the creation ADT)
+        onKeybinds: () => this.openSettings()
       },
       existing?.loadout,
       existing?.skin,
       this.assets.pickerList()
     );
     this.creation.open();
+  }
+
+  /** True when the dev console was open (root visible) at settings-open time. */
+  private consoleWasOpen = false;
+  /** True when the creation screen was up at settings-open time (panel parked). */
+  private creationWasOpen = false;
+
+  /**
+   * Open the keybinds settings page (controls pass). Entry points: the
+   * settings key (default Esc) while NOT pointer-locked, the creation
+   * screen's KEYBINDS button, or dev console `binds`. While it is up the
+   * player controller is gated and the page owns the keyboard (capture
+   * phase); the settings key — or a click-away close — calls closeSettings.
+   *
+   * The panel is hosted on the DEV CONSOLE's ADT (verified v8 constraint:
+   * two CreateFullscreenUI ADTs → the first one swallows all canvas
+   * pointer events, leaving a second ADT's controls visible but dead).
+   * While the page is up the console root is parked so the page is the
+   * sole interactive surface; its pre-open visibility is restored on close.
+   */
+  openSettings(): void {
+    if (this.settingsScreen) return;
+    const kb = this.player.controller.keybinds;
+    if (!kb) return;
+    if (document.pointerLockElement) document.exitPointerLock();
+    this.player.controller.inputEnabled = false;
+    // park the console root (remember state) and drop any ADT focus so
+    // stray characters can't land in the console input under the panel
+    this.consoleWasOpen = this.devConsole.isVisible;
+    if (this.consoleWasOpen) this.devConsole.setRootVisible(false);
+    this.devConsole.hostTexture.focusedControl = null;
+    // park the creation panel too: v8 fullscreen ADTs pick independently,
+    // so a visible creation ADT would also process clicks that hit the
+    // settings panel (stray class-card selections behind the veil).
+    this.creationWasOpen = this.creation !== null;
+    if (this.creationWasOpen && this.creation) {
+      this.creation.setPanelVisible(false);
+      this.creation.hostTexture.focusedControl = null;
+    }
+    this.canvas.blur();
+    this.settingsScreen = new SettingsScreen(this.devConsole.hostTexture, kb, { onClose: () => this.closeSettings() });
+    this.settingsScreen.open();
+  }
+
+  /** Tear the settings page down and restore normal input/focus. */
+  closeSettings(): void {
+    if (!this.settingsScreen) return;
+    this.settingsScreen.dispose();
+    this.settingsScreen = null;
+    if (this.consoleWasOpen) this.devConsole.setRootVisible(true);
+    this.consoleWasOpen = false;
+    if (this.creationWasOpen && this.creation) {
+      this.creation.setPanelVisible(true);
+      this.creation.refocus();
+    }
+    this.creationWasOpen = false;
+    // re-grab canvas focus so the creation screen (if up) keeps working
+    this.canvas.focus();
   }
 
   /** Activate a profile and go live: class stats + tint applied, run begins. */
@@ -343,7 +408,7 @@ export class Game {
 
   private registerConsoleCommands(): void {
     this.devConsole.registerCommand('help', () =>
-      'commands: help | map | respawn | kill | dummy [n] | dclear | killbot | squad | loadout | pos | clear | lan | mode <tdm|ctf|tpc|pve> | gore <on|off> | chop <segment>'
+      'commands: help | map | respawn | kill | dummy [n] | dclear | killbot | squad | loadout | pos | clear | lan | mode <tdm|ctf|tpc|pve> | gore <on|off> | chop <segment> | binds | bind <action> <key> | bindmode <action> <hold|toggle> | bindreset'
     );
     this.devConsole.registerCommand('loadout', () => {
       if (!this.profile) return 'no active profile';
@@ -432,6 +497,35 @@ export class Game {
       const p = id === 'none' ? null : this.assets.getPack(id);
       return p ? `wearing ${p.id} (${this.assets.creditsLine(p)})` : `skin cleared (id '${id}' ${p === null && id !== 'none' ? 'is not a known pack' : ''})`;
     });
+    this.devConsole.registerCommand('binds', () => {
+      this.openSettings();
+      return 'keybinds settings panel opened (the settings key — Esc by default — closes it)';
+    });
+    this.devConsole.registerCommand('bind', (args) => {
+      const kb = this.player.controller.keybinds;
+      if (!kb || !args[0] || !args[1]) return 'usage: bind <action> <key>   (e.g. bind left Q | bind crouch lctrl)';
+      const action = args[0].toLowerCase();
+      if (!kb.getBinding(action)) return `unknown action '${action}'`;
+      const code = codeFromFriendly(args[1]);
+      if (!code) return `unknown key '${args[1]}'`;
+      const owner = kb.findOwner(code, action);
+      if (owner) return `key '${code}' is in use by '${owner}' — rebind that one first`;
+      kb.setKeys(action, [code]);
+      return `${action} → ${keyLabel(code)}`;
+    });
+    this.devConsole.registerCommand('bindmode', (args) => {
+      const kb = this.player.controller.keybinds;
+      if (!kb || !args[0] || !args[1]) return 'usage: bindmode <action> <hold|toggle>';
+      const action = args[0].toLowerCase();
+      if (!kb.getBinding(action)) return `unknown action '${action}'`;
+      const mode = args[1].toLowerCase() === 'toggle' ? 'toggle' : 'hold';
+      kb.setMode(action, mode);
+      return `${action} mode → ${mode}`;
+    });
+    this.devConsole.registerCommand('bindreset', () => {
+      this.player.controller.keybinds?.reset();
+      return 'keybinds reset to defaults (persisted)';
+    });
   }
 
   private onMouseDown = (e: MouseEvent): void => {
@@ -465,7 +559,13 @@ export class Game {
       else if (kb.pressed('weapon2')) this.weapons.switchTo(1);
       else if (kb.pressed('weapon3')) this.weapons.switchTo(2);
     }
-    this.player.controller.inputEnabled = !(this.hud.mapOpen || this.consoleOpen || this.creation !== null);
+    // settings menu (controls pass): the settings key (default Esc) opens the
+    // keybinds page while NOT pointer-locked. While the page is UP, the page
+    // owns the close key (capture phase), so this branch only ever OPENS.
+    if (kb && this.profile && !this.settingsScreen && !this.consoleOpen) {
+      if (kb.pressed('settings') && !this.player.controller.isLocked) this.openSettings();
+    }
+    this.player.controller.inputEnabled = !(this.hud.mapOpen || this.consoleOpen || this.creation !== null || this.settingsScreen !== null);
 
     this.player.update(dt);
     this.squad.update(dt);
@@ -483,6 +583,7 @@ export class Game {
     this.canvas.removeEventListener('mousedown', this.onMouseDown);
     this.damagePipeline.dispose();
     this.creation?.dispose();
+    this.settingsScreen?.dispose();
     this.player.dispose();
     this.weapons.dispose();
     this.assets.dispose(); // cached glTF containers

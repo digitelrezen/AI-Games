@@ -359,7 +359,10 @@ export class PlayerController {
   }
 
   private rightFlat(): Vector3 {
-    return Vector3.Cross(this.forwardFlat(), Vector3.Up()).normalize();
+    // Babylon v8 is LEFT-HANDED: with forward f and world up, the SCREEN
+    // RIGHT vector is Up × f (f × Up is screen LEFT — that is what made
+    // D steer left / A steer right, found by the user 2026-12-03).
+    return Vector3.Cross(Vector3.Up(), this.forwardFlat()).normalize();
   }
 
   // ------------------------------------------------------------------ input
