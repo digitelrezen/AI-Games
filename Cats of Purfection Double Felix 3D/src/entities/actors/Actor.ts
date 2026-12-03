@@ -117,6 +117,8 @@ export class Actor {
   skinPackId?: string;
   /** Skin replacement nodes (one per slot) — disposed on clear/dispose. */
   private skinNodes: TransformNode[] = [];
+  /** Head culled for first-person view (see applyViewMode). */
+  private headHidden = false;
 
   constructor(
     scene: Scene,
@@ -188,6 +190,7 @@ export class Actor {
       this.buildNameTag(preset.color);
     }
     eventBus.emit(GameEvents.ActorSpawned, { actor: this });
+    this.applyViewMode();
   }
 
   private avatarName(): string {
@@ -219,7 +222,24 @@ export class Actor {
     this.avatar.setTint(preset.color, preset.darkColor, preset.emissive);
   }
 
+  /**
+   * First-person head cull (2026-12-03, user: "my head is in front of the
+   * camera.. so i cannot see my gun"): in FPS the camera sits at the eye
+   * point, and the biped's head spans y ≈ 1.3–2.0 around it — so the head
+   * segment (original parts AND any skin replacement, both live under the
+   * segment node) is hidden. The preview (creation / inventory / admin
+   * camera) shows the full head; bots always render fully.
+   */
+  private applyViewMode(): void {
+    if (!this.isPlayer) return;
+    const hidden = !this.controller.preview;
+    if (hidden === this.headHidden) return;
+    this.headHidden = hidden;
+    this.body.segments.get('head')?.setEnabled(!hidden);
+  }
+
   update(dt: number): void {
+    this.applyViewMode();
     if (this.graceTimer > 0) this.graceTimer -= dt;
 
     if (this.isDowned) {

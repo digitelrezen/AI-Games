@@ -212,6 +212,29 @@ export class PlayerController {
     this.slideTime = 0;
   }
 
+  /** Last frame's movement-input state (sprint-toggle auto-release edge). */
+  private wasMoving = false;
+
+  /**
+   * Sprint TOGGLE (user spec 2026-12-03: "just tap it and it is on.. and
+   * then tap it or stop moving to turn it off"): a latched sprint releases
+   * itself when the player STOPS moving (input edge true -> false). Tapping
+   * while standing still latches ON and stays on (the player may tap before
+   * walking) until the next tap, or until the player walks and then stops;
+   * tapping the bound key again always releases (Keybinds toggle logic).
+   */
+  private releaseSprintOnStop(hasInput: boolean): void {
+    if (
+      this.inputEnabled &&
+      this.input.getBinding('sprint')?.mode === 'toggle' &&
+      this.input.isDown('sprint') &&
+      !hasInput &&
+      this.wasMoving
+    ) {
+      this.input.setToggled?.('sprint', false);
+    }
+  }
+
   update(dt: number): void {
     const cfg = GameConfig.player;
     const mv = cfg; // tuning values live directly on player (GameConfig)
@@ -304,6 +327,11 @@ export class PlayerController {
     }
     const hasInput = desired.lengthSquared() > 1e-6;
     if (hasInput) desired.normalize();
+
+    // Sprint TOGGLE (user spec 2026-12-03): a latched sprint releases itself
+    // when the player stops moving — see releaseSprintOnStop.
+    this.releaseSprintOnStop(hasInput);
+    this.wasMoving = hasInput;
 
     const sprinting = this.inputEnabled && this.input.isDown('sprint') && !this.crouching && !this.isSliding;
     // ADS (user spec 2026-12-03: "right mouse aim down sites"): zoom the

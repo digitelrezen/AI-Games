@@ -67,7 +67,7 @@ export class SettingsScreen {
 
     this.panel = new Container('settingsPanel');
     this.panel.widthInPixels = 700;
-    this.panel.heightInPixels = 690;
+    this.panel.heightInPixels = 700;
     this.panel.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
     this.panel.verticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
     this.panel.background = '#0a0d15f5';
@@ -131,6 +131,9 @@ export class SettingsScreen {
       { action: 'ads', label: 'Aim (ADS)' },
       { action: 'jump', label: 'Jump' },
       { action: 'crouch', label: 'Crouch / Slide' },
+      // Melee (user 2026-12-03: "make sure a mele key is bound") — key bound
+      // now; the action itself lands with the weapons module (task 15).
+      { action: 'melee', label: 'Melee' },
       { action: 'map', label: 'Map' },
       { action: 'inventory', label: 'Inventory' },
       { action: 'weapon1', label: 'Weapon 1 · Primary' },
@@ -138,10 +141,11 @@ export class SettingsScreen {
       { action: 'weapon3', label: 'Weapon 3 · Heavy' }
     ];
 
-    // 14 rows: 35px pitch keeps the last row (y 573..605) clear of the
-    // reset button at 610 (panel is 690 tall, status line at 616).
+    // 15 rows (Melee added 2026-12-03): 33px pitch from y 114 keeps the last
+    // row (y 576..608) clear of the reset button at 618 (panel 700 tall,
+    // status line at 626).
     ROWS.forEach((row, i) => {
-      const y = 118 + i * 35;
+      const y = 114 + i * 33;
 
       const label = new TextBlock(`bindLbl_${row.action}`, row.label);
       label.fontSize = 15;
@@ -201,7 +205,7 @@ export class SettingsScreen {
       for (const a of this.keyLabels.keys()) this.refreshRow(a);
       this.setStatus('keybinds reset to defaults');
     });
-    place(resetBtn, 24, 610, 220, 40);
+    place(resetBtn, 24, 618, 220, 40);
     this.panel.addControl(resetBtn);
 
     const resetLbl = new TextBlock('settingsResetLbl', 'RESET TO DEFAULTS');
@@ -216,7 +220,7 @@ export class SettingsScreen {
     this.status.fontSize = 13;
     this.status.color = '#64748b';
     this.status.isPointerBlocker = false;
-    place(this.status, 268, 618, 402, 24);
+    place(this.status, 268, 626, 402, 24);
     this.panel.addControl(this.status);
   }
 

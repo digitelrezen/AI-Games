@@ -25,6 +25,9 @@ export interface MovementSource {
   getBinding(action: string): ActionBinding | undefined;
   /** Drop all held state (lock lost / frame reset). */
   clearHeld(): void;
+  /** Optional: latch/release a toggle action from outside (sprint auto-off
+   *  when the player stops moving — 2026-12-03 user spec). */
+  setToggled?(action: string, on: boolean): void;
   /** Call once per frame, at the END of the update pass. */
   endFrame(): void;
   dispose(): void;

@@ -603,9 +603,14 @@ export class Game {
 
   private onMouseDown = (e: MouseEvent): void => {
     if (e.button !== 0 || !this.player.controller.isLocked) return;
-    const origin = this.player.controller.camera.position.clone();
+    // Fire from the viewmodel's MUZZLE, not the camera (user 2026-12-03:
+    // "the bullets come out of my face it looks like and not the gun").
+    // The hitscan ray and the tracer both start here, so hit detection and
+    // what you see agree. Falls back to the eye point before a weapon exists.
+    const weapon = this.weapons.currentWeapon;
+    const origin = weapon ? weapon.muzzlePosition() : this.player.controller.camera.position.clone();
     const dir = this.player.controller.forward;
-    if (this.weapons.currentWeapon?.fire(origin, dir)) {
+    if (weapon?.fire(origin, dir)) {
       this.player.controller.addRecoil(0.006);
     }
   };

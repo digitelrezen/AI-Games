@@ -45,6 +45,12 @@ export class HitscanWeapon extends WeaponBase {
   private impactMat: StandardMaterial;
   private flashMat: StandardMaterial;
 
+  /** World-space muzzle point (fire origin — see WeaponBase). */
+  override muzzlePosition(): Vector3 {
+    this.muzzle.computeWorldMatrix(true);
+    return this.muzzle.getAbsolutePosition();
+  }
+
   constructor(scene: Scene, eventBus: EventBus, def: WeaponDef) {
     super(scene, eventBus, def.displayName, def.fireRate, def.damage);
     this.def = def;
@@ -133,19 +139,16 @@ export class HitscanWeapon extends WeaponBase {
         this.muzzle.position.set(0, 0.01, 0.19);
         break;
       }
-      case 'staff': {
-        cyl('shaft', 0.035, 0.9, '#3b2a1f', [0.04, -0.1, 0.1]);
-        const head = MeshBuilder.CreateSphere('head', { diameter: 0.16 }, s);
-        head.position.set(0.04, 0.36, 0.1);
-        const headMat = new StandardMaterial(`hwe_${this.def.id}_head`, s);
-        headMat.emissiveColor = hexColor(this.def.tracer ?? '#c084fc');
-        headMat.disableLighting = true;
-        head.material = headMat;
-        head.parent = this.root;
-        head.isPickable = false;
-        pick.push(head);
-        box('band', 0.06, 0.04, 0.06, '#6b5b45', [0.04, 0.27, 0.1]);
-        this.muzzle.position.set(0.04, 0.4, 0.1);
+      case 'mg': {
+        // Machine Gun (2026-12-03: the Hex Staff is out — user wants common
+        // guns only: pistols, rifles, machine guns, launchers).
+        box('body', 0.07, 0.1, 0.4, '#232b35', [0, 0, 0]);
+        box('barrel', 0.035, 0.035, 0.32, '#1b222b', [0, 0.015, 0.34]);
+        box('mag', 0.05, 0.17, 0.07, '#151b23', [0, -0.12, 0.03], -0.12);
+        box('stock', 0.055, 0.08, 0.16, '#1d242d', [0, -0.02, -0.26]);
+        box('grip', 0.045, 0.12, 0.06, '#151b23', [0, -0.1, -0.06], 0.2);
+        box('handle', 0.03, 0.05, 0.1, '#2b333d', [0, 0.075, -0.05]);
+        this.muzzle.position.set(0, 0.015, 0.5);
         break;
       }
       case 'launcher': {

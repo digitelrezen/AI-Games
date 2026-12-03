@@ -45,6 +45,17 @@ export abstract class WeaponBase {
     this.root.parent = null;
   }
 
+  /**
+   * World-space muzzle point — the Game uses this as the FIRE origin
+   * (2026-12-03 user: "the bullets come out of my face it looks like and
+   * not the gun"). Default: the viewmodel root; HitscanWeapon overrides
+   * with its dedicated muzzle TransformNode.
+   */
+  muzzlePosition(): Vector3 {
+    this.root.computeWorldMatrix(true);
+    return this.root.getAbsolutePosition();
+  }
+
   get canFire(): boolean {
     return this.cooldown <= 0;
   }

@@ -13,7 +13,7 @@ export type WeaponRole = 'primary' | 'special' | 'heavy';
 
 export const WEAPON_ROLES: WeaponRole[] = ['primary', 'special', 'heavy'];
 
-export type WeaponModel = 'pistol' | 'smg' | 'staff' | 'launcher';
+export type WeaponModel = 'pistol' | 'smg' | 'mg' | 'launcher';
 
 export interface WeaponDef {
   id: string;

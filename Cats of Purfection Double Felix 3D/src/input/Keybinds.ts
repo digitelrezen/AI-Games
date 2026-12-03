@@ -49,9 +49,14 @@ export const DEFAULT_KEYBINDS: KeybindConfig = {
   left: { keys: ['KeyA'], mode: 'hold' },
   right: { keys: ['KeyD'], mode: 'hold' },
   // User spec 2026-12-03: "Mouse 4 is sprint.. it can also be shift" —
-  // side button 1 as a second sprint option; Shift stays the default muscle
-  // memory. Both are HOLD (active while pressed).
-  sprint: { keys: ['ShiftLeft', 'ShiftRight', 'Mouse4'], mode: 'hold' },
+  // side button 1 (DOM button 3, browser back) as a second sprint option.
+  // TOGGLE (user: "sprint should be a toggle i should just tap it and it is
+  // on.. and then tap it or stop moving to turn if off"): tap to latch, tap
+  // again to release, or simply stop moving (auto-release: PlayerController).
+  sprint: { keys: ['ShiftLeft', 'ShiftRight', 'Mouse4'], mode: 'toggle' },
+  // Melee (user 2026-12-03: "make sure a mele key is bound") — the action
+  // is a placeholder until the weapons module (task 15) ships a real one.
+  melee: { keys: ['KeyV'], mode: 'hold' },
   // Aim down sights (user spec 2026-12-03: "right mouse aim down sites").
   // Mouse3 = physical button 3 = RMB. HOLD: zoomed while the button is down.
   // Rebindable like everything else.
@@ -89,6 +94,21 @@ export class Keybinds implements MovementSource {
     this.config = { ...DEFAULT_KEYBINDS };
     for (const [action, binding] of Object.entries(this.load())) {
       if (binding) this.config[action] = binding;
+    }
+    // 2026-12-03: sprint's default flipped hold -> toggle (user: "sprint
+    // should be a toggle i should just tap it and it is on.."). A saved
+    // binding that is EXACTLY the old default (same keys, old mode) is
+    // upgraded; a customized sprint binding keeps the user's chosen mode.
+    const sb = this.config.sprint;
+    const sd = DEFAULT_KEYBINDS.sprint;
+    if (
+      sb &&
+      sb.mode === 'hold' &&
+      sb.keys.length === sd.keys.length &&
+      sd.keys.every((k) => sb.keys.includes(k))
+    ) {
+      sb.mode = 'toggle';
+      this.persist();
     }
     for (const a of Object.keys(this.config)) this.prevDown[a] = false;
     window.addEventListener('keydown', this.onKeyDown);
@@ -164,6 +184,16 @@ export class Keybinds implements MovementSource {
   /** Drop all held keys (pointer lock lost, focus changes). */
   clearHeld(): void {
     this.down.clear();
+  }
+
+  /**
+   * Externally latch/release a toggle action (2026-12-03): the controller
+   * auto-releases a toggled sprint when the player stops moving. Touches
+   * only the in-memory latch — never the persisted key bindings.
+   */
+  setToggled(action: string, on: boolean): void {
+    if (on) this.toggled.add(action);
+    else this.toggled.delete(action);
   }
 
   dispose(): void {

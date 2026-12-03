@@ -64,7 +64,7 @@ export const CLASSES: Record<ClassId, ClassPreset> = {
     emissive: '#38bdf8',
     stats: { maxHp: 150, walkSpeed: 4.8, sprintSpeed: 7.5, jumpVelocity: 6.8, damage: 0.9 },
     abilities: ['ironGuard', 'seismicSlam'],
-    loadout: { primary: 'pistol', special: 'staff', heavy: 'launcher' }
+    loadout: { primary: 'pistol', special: 'mg', heavy: 'launcher' }
   },
   warlock: {
     id: 'warlock',
@@ -78,7 +78,7 @@ export const CLASSES: Record<ClassId, ClassPreset> = {
     emissive: '#f0abfc',
     stats: { maxHp: 80, walkSpeed: 5.0, sprintSpeed: 8.0, jumpVelocity: 7.5, damage: 1.3 },
     abilities: ['hexBolt', 'soulDrain'],
-    loadout: { primary: 'pistol', special: 'staff', heavy: 'launcher' }
+    loadout: { primary: 'pistol', special: 'mg', heavy: 'launcher' }
   },
   hunter: {
     id: 'hunter',
@@ -92,7 +92,7 @@ export const CLASSES: Record<ClassId, ClassPreset> = {
     emissive: '#facc15',
     stats: { maxHp: 100, walkSpeed: 5.5, sprintSpeed: 9.0, jumpVelocity: 7.5, damage: 1.1 },
     abilities: ['quickShot', 'trapLine'],
-    loadout: { primary: 'smg', special: 'staff', heavy: 'launcher' }
+    loadout: { primary: 'smg', special: 'mg', heavy: 'launcher' }
   }
 };
 
@@ -100,6 +100,10 @@ export const CLASSES: Record<ClassId, ClassPreset> = {
  * Weapon roster (task 5, decisions 12/16) — weapons are DATA.
  * Kept as its own typed const (like CLASSES) so the roster stays
  * structurally typed. Every class-preset loadout id must resolve here.
+ * 2026-12-03: the Hex Staff was replaced by a Machine Gun (user: "no staffs
+ * or swords for now.. hand guns.. auto rifles.. rocket launchers. machine
+ * guns.. common stuff") — the roster is now pistol / smg / mg / launcher.
+ * Pre-rack profiles storing 'staff' migrate to the class default (mg).
  */
 export const WEAPONS: Record<string, WeaponDef> = {
   pistol: {
@@ -125,16 +129,18 @@ export const WEAPONS: Record<string, WeaponDef> = {
     model: 'smg',
     description: 'Spray-and-purfect. Shreds up close, fades at range.'
   },
-  staff: {
-    id: 'staff',
+  mg: {
+    id: 'mg',
     role: 'special',
-    displayName: 'Hex Staff',
-    fireRate: 2.5,
-    damage: 45,
-    range: 180,
-    tracer: '#c084fc',
-    model: 'staff',
-    description: 'Bends the dark between purflections. Slow, hits like a truck.'
+    displayName: 'Machine Gun',
+    fireRate: 12,
+    damage: 9,
+    range: 170,
+    spread: 0.012,
+    tracer: '#fb7185',
+    model: 'mg',
+    description:
+      'A wall of lead (replaced the Hex Staff — user 2026-12-03: no staffs or swords, common guns only). Hold it down.'
   },
   launcher: {
     id: 'launcher',
