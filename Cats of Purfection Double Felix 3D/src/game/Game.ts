@@ -97,6 +97,10 @@ export class Game {
   private musicPlayer!: MusicPlayer;
   /** LMB held down (the full-auto trigger; resets on mouseup/lock loss). */
   private fireHeld = false;
+  /** Timestamp (performance.now) of a trigger click that landed while the
+   *  capture was down — that click re-captures the lock, and the round it
+   *  was meant to fire goes out the frame the lock lands (0 = none). */
+  private pendingRecaptureShot = 0;
   /** True after the first pointer/key gesture (audio unlock happened). */
   private audioUnlocked = false;
   /** First-gesture unlock (window-level; registered in the constructor). */
@@ -1619,6 +1623,7 @@ export class Game {
         const lines: string[] = [];
         for (const k of inputProbe.keyLog()) lines.push(`key  code=${k.code || '(empty)'} key=${JSON.stringify(k.key)} ${k.location === 1 ? 'numpad ' : ''}${k.trusted ? '' : 'SYNTH'}`);
         for (const p of inputProbe.pointerLog()) lines.push(`ptr  button=${p.button} ${p.pointerType} ${p.trusted ? '' : 'SYNTH'}`);
+        for (const l of inputProbe.lockLog()) lines.push(`lock ${inputProbe.describeLock(l)}`);
         return lines.length ? lines.join('\n') : 'no input captured yet — press the button, run keytest again';
       }
     });
@@ -1639,8 +1644,21 @@ export class Game {
     // a downed/dead player keeps no lock and no trigger (Actor sets the
     // controller's down flag; inputEnabled alone can't carry it —
     // Game.update overwrites it every frame)
-    if (e.button !== 0 || !this.player.controller.isLocked) return;
+    if (e.button !== 0) return;
     if (this.player.isDowned || this.player.isDead) return;
+    if (!this.player.controller.isLocked) {
+      // The trigger click that lands while the capture is DOWN is the
+      // re-capture click itself (the canvas click handler requests the
+      // lock on it). Queue the shot this click was meant to fire: when
+      // the lock lands, the round goes out from the muzzle — the camera
+      // kept its aim, so it goes exactly where they were looking.
+      // Without this the user's sequence (hold RMB for ADS → click LMB)
+      // is a dead click after a capture drop and the gun feels broken
+      // (2026-12-04: "right mouse held... clicking left click to shoot"
+      // → no shot on AK/shotgun/MG).
+      this.pendingRecaptureShot = performance.now();
+      return;
+    }
     this.fireHeld = true;
     // Fire from the viewmodel's MUZZLE, not the camera (user 2026-12-03:
     // "the bullets come out of my face it looks like and not the gun").
@@ -1815,6 +1833,33 @@ export class Game {
       if (w && !w.auto && w.canFire) {
         if (w.fire(w.muzzlePosition(), this.player.controller.forward)) {
           this.player.controller.addRecoil(0.006);
+        }
+      }
+    }
+    // RECAPTURE SHOT (user 2026-12-04: "holding right click... clicking
+    // left click to shoot" → no shot on AK/shotgun/MG): a trigger click
+    // that lands while the capture is DOWN is the re-capture click itself
+    // (the canvas click handler requests the lock on it). Once the lock
+    // lands, the queued round goes out from the muzzle — the camera kept
+    // its aim, so it flies exactly where they were looking. If the capture
+    // never comes back (refused request, menu takeover, down/dead) the
+    // queued shot is dropped instead of firing late with a drifted aim.
+    // Every new LMB click while still unlocked refreshes the TTL, so a
+    // user re-clicking keeps the shot alive until a re-capture succeeds.
+    if (this.pendingRecaptureShot > 0) {
+      const ctrl = this.player.controller;
+      if (
+        this.player.isDowned || this.player.isDead ||
+        performance.now() - this.pendingRecaptureShot > 3000
+      ) {
+        this.pendingRecaptureShot = 0;
+      } else if (ctrl.inputEnabled && ctrl.isLocked) {
+        this.pendingRecaptureShot = 0;
+        const w = this.weapons.currentWeapon;
+        if (w && w.canFire) {
+          if (w.fire(w.muzzlePosition(), ctrl.forward)) {
+            ctrl.addRecoil(0.006);
+          }
         }
       }
     }

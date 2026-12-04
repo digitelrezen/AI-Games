@@ -33,11 +33,26 @@ export interface PointerProbe {
   trusted: boolean;
 }
 
+export interface LockProbe {
+  /** 'change' = the lock was gained/lost; 'error' = a capture request was refused. */
+  kind: 'change' | 'error';
+  /** (change only) true when this event GAINED the lock. */
+  gained: boolean;
+  /** DOM buttons physically held at the moment (tracked from pointer down/up/cancel). */
+  held: number[];
+  /** epoch ms. */
+  t: number;
+}
+
 const RING = 8;
+const LOCK_RING = 16;
 
 class InputProbeImpl {
   private keys: KeyProbe[] = [];
   private pointers: PointerProbe[] = [];
+  private locks: LockProbe[] = [];
+  /** Buttons currently held, tracked passively from the same raw events. */
+  private heldButtons = new Set<number>();
 
   constructor() {
     window.addEventListener('keydown', (e: KeyboardEvent) => {
@@ -50,12 +65,44 @@ class InputProbeImpl {
       if (this.keys.length > RING) this.keys.shift();
     });
     window.addEventListener('pointerdown', (e: PointerEvent) => {
+      this.heldButtons.add(e.button);
       this.pointers.push({
         button: e.button,
         pointerType: e.pointerType,
         trusted: e.isTrusted
       });
       if (this.pointers.length > RING) this.pointers.shift();
+    });
+    // A held button is gone when the OS says so — up OR cancel (a pointer
+    // lock release cancels every held button, so cancel is the event that
+    // tells us the hand state went quiet mid-ADS).
+    const release = (e: PointerEvent): void => {
+      this.heldButtons.delete(e.button);
+    };
+    window.addEventListener('pointerup', release);
+    window.addEventListener('pointercancel', release);
+    // 2026-12-04: log capture gain/loss/refusal with the buttons that were
+    // held at the moment — the diagnostic for "RMB held + LMB click = no
+    // shot": if a 'change gained=false' lands while held=[2] (or [1,2]),
+    // the OS/browser dropped the capture under the held button and no
+    // in-game code can see the click that followed.
+    document.addEventListener('pointerlockchange', () => {
+      this.locks.push({
+        kind: 'change',
+        gained: !!document.pointerLockElement,
+        held: [...this.heldButtons].sort((a, b) => a - b),
+        t: Date.now()
+      });
+      if (this.locks.length > LOCK_RING) this.locks.shift();
+    });
+    document.addEventListener('pointerlockerror', () => {
+      this.locks.push({
+        kind: 'error',
+        gained: false,
+        held: [...this.heldButtons].sort((a, b) => a - b),
+        t: Date.now()
+      });
+      if (this.locks.length > LOCK_RING) this.locks.shift();
     });
   }
 
@@ -75,6 +122,18 @@ class InputProbeImpl {
   /** Ring of the most recent raw pointerdown events (oldest first). */
   pointerLog(): PointerProbe[] {
     return [...this.pointers];
+  }
+
+  /** Ring of the most recent capture change/refusal events (oldest first). */
+  lockLog(): LockProbe[] {
+    return [...this.locks];
+  }
+
+  /** One-line human summary of a capture event (admin panel readout). */
+  describeLock(l: LockProbe): string {
+    const what = l.kind === 'error' ? 'refused' : (l.gained ? 'gained' : 'LOST');
+    const held = l.held.length ? ` held=[${l.held.join(',')}]` : '';
+    return `${what}${held} @ ${new Date(l.t).toLocaleTimeString()}`;
   }
 
   /** One-line human summary (admin panel readout). */
