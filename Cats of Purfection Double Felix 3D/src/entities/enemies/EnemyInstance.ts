@@ -127,6 +127,10 @@ export class EnemyInstance extends EnemyBase {
     // decay timer fires — the dummy lifecycle
     this.destructible.collapseOnDeath = true;
     this.destructible.onFullyDestroyed = () => this.purgeCorpse();
+    // per-part death rule (user 2026-12-04: "two of any parts = death and
+    // head shot = death") — every tier, incl. bosses; the numbers are
+    // GameConfig.gore.partDeath for tuning
+    this.wirePartDeath();
     this.buildJoints();
 
     this.brain = new EnemyBrain(def, opts.pathfinder, this.position.clone(), opts.getPrimary ?? null);

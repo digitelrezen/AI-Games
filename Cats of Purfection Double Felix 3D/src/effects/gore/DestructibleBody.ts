@@ -65,6 +65,25 @@ export class DestructibleBody {
    *  could blow the rest off the ground). */
   private torsoGoneAtDeath = false;
 
+  /** Per-part death rule (2026-12-04, user: "two of any parts = death
+   *  and head shot = death"). Owners opt in (all enemy tiers + dummies):
+   *  the body then tracks the LOST COARSE segments — the head alone kills,
+   *  otherwise `GameConfig.gore.partDeath.partsToKill` lost parts kill.
+   *  The kill runs through the owner's NORMAL death path (via
+   *  onPartDeathRule), so collapse/ragdoll + EntityDied fire exactly as
+   *  for an HP kill. Fine sub-parts never count — they ride with their
+   *  limb (severing a hand off an intact arm is gore, not a part lost). */
+  partDeathRule = false;
+  /** Fired ONCE when the rule is satisfied — the owner kills itself. */
+  onPartDeathRule: (() => void) | null = null;
+  private lostParts = new Set<SegmentName>();
+  private partDeathFired = false;
+
+  /** Coarse segments lost so far (for readouts / tuning). */
+  get lostPartNames(): SegmentName[] {
+    return [...this.lostParts];
+  }
+
   constructor(
     readonly body: SegmentedBody,
     private gore: GoreSystem,
@@ -125,6 +144,25 @@ export class DestructibleBody {
       owner: this.body.key,
       onLand: (p) => this.gore.spawnBloodPool(p, 0.3)
     });
+    this.trackPartLoss(part);
+  }
+
+  /** Per-part death rule: count a LOST COARSE segment toward the kill.
+   *  The head kills on its own; otherwise partsToKill lost parts do.
+   *  Pre-death only — a collapsed corpse stays governed by the existing
+   *  purge logic (torso-torn / all-gone / decay), never re-killed. */
+  private trackPartLoss(part: PartName): void {
+    if (!this.partDeathRule || this.partDeathFired || this.destroyed || this.postMortem) return;
+    if (!(SEGMENT_NAMES as string[]).includes(part as string)) return; // fine parts don't count
+    const p = part as SegmentName;
+    if (this.lostParts.has(p)) return;
+    this.lostParts.add(p);
+    const rule = GameConfig.gore.partDeath;
+    const headKills = rule.headKills && p === 'head';
+    if (headKills || this.lostParts.size >= rule.partsToKill) {
+      this.partDeathFired = true;
+      this.onPartDeathRule?.();
+    }
   }
 
   /**
@@ -231,6 +269,8 @@ export class DestructibleBody {
     this.postMortem = false;
     this.corpseDone = false;
     this.torsoGoneAtDeath = false;
+    this.lostParts.clear();
+    this.partDeathFired = false;
   }
 
   /** Dev console: force a unit off. */

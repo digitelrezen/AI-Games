@@ -3,6 +3,7 @@ import {
   Color3,
   Mesh,
   MeshBuilder,
+  Node,
   Quaternion,
   Ray,
   Scene,
@@ -150,7 +151,19 @@ export class HitscanWeapon extends WeaponBase {
     // are shared by the clone, so the originals can stay inert.
     for (const n of container.rootNodes) {
       const cl = n.clone(`glb_${this.def.id}_${n.name}`, content);
-      if (cl) cl.setEnabled(true);
+      if (!cl) continue;
+      cl.setEnabled(true);
+      // isPickable is a MESH property, not geometry — the clone shares
+      // buffers with the original but keeps the DEFAULT isPickable=true.
+      // Without flipping the clones, the first-person gun eats its own
+      // hitscan ray: every shot picked the barrel 0.27 m in front of the
+      // muzzle and no-op'd (found 2026-12-04: every GLB weapon was
+      // unshunnable — the ray died on the viewmodel).
+      const unpick = (node: Node): void => {
+        if (node instanceof Mesh) node.isPickable = false;
+        for (const c of node.getChildren()) unpick(c);
+      };
+      unpick(cl);
     }
     for (const m of container.meshes) m.isPickable = false;
 

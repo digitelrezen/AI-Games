@@ -92,6 +92,10 @@ export class TestDummy extends EnemyBase {
     this.destructible = new DestructibleBody(this.body, gore, this.maxHealth);
     this.destructible.collapseOnDeath = true;
     this.destructible.onFullyDestroyed = () => this.purgeCorpse();
+    // per-part death rule (user 2026-12-04: "two of any parts = death and
+    // head shot = death") — dummies get it too, so the rule is directly
+    // playable (chop head = instant, chop two limbs = death)
+    this.wirePartDeath();
 
     if (registry && ref.skin && ref.skin !== 'none') {
       applySkinPackTo(this.avatar, this.body, ref.skin, registry, this.skinSink);

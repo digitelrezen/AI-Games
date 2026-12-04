@@ -1287,8 +1287,8 @@ export class Game {
     });
     reg.registerCommand('Enemies', {
       name: 'chop',
-      usage: 'chop <part>',
-      desc: 'chop a body part off a dummy (gore test) — head/torso/arms/legs/tail or the fine parts shoulder/elbow/hand/hip/knee/foot (L/R)',
+      usage: 'chop <part> [dummy|enemy]',
+      desc: 'chop a body part off a dummy (default) or the nearest live enemy (gore test) — head/torso/arms/legs/tail or the fine parts shoulder/elbow/hand/hip/knee/foot (L/R). Rule: head = death, two coarse parts = death.',
       run: (args) => {
         // case-insensitive match against the part names ('armL' typed any-case
         // — the old toLowerCase() broke them)
@@ -1297,12 +1297,25 @@ export class Game {
         if (!seg) {
           return `part must be one of: ${PART_NAMES.join(', ')}`;
         }
-        const dummy = this.enemies.find((e) => e.destructible && e.segmentBody);
-        if (!dummy || !dummy.destructible) {
-          return 'no segmented dummy present — spawn one first (dummy 1)';
+        const which = (args[1] ?? '').toLowerCase();
+        const segmented = this.enemies.filter((e) => e.destructible && e.segmentBody);
+        // the entity `name` is the display id ('TestDummy' / 'enemy_x_N');
+        // the ROOT name carries the dummy_/enemy_ prefix
+        const dummies = segmented.filter((e) => e.root.name.startsWith('dummy_'));
+        const foes = segmented.filter((e) => !e.root.name.startsWith('dummy_'));
+        const pool = which === 'enemy' ? foes : which === 'dummy' ? dummies : dummies.length ? dummies : foes;
+        // nearest to the player (ties broken by list order)
+        let target = null;
+        let bestD = Infinity;
+        for (const e of pool) {
+          const d = e.position.subtract(this.player.position).lengthSquared();
+          if (d < bestD) { bestD = d; target = e; }
         }
-        dummy.destructible.chop(seg, dummy.root.position.clone());
-        return `chopped ${seg} off ${dummy.name} — it flies off and sprays; dclear wipes everything`;
+        if (!target || !target.destructible) {
+          return 'no segmented target present — spawn one first (dummy 1 / enemy <id>)';
+        }
+        target.destructible.chop(seg, target.root.position.clone());
+        return `chopped ${seg} off ${target.name} — lost parts: ${target.destructible.lostPartNames.join(', ') || 'none'}${target.isDead ? ' — IT DIED (part rule)' : ''}; dclear wipes everything`;
       }
     });
     reg.registerReadout('Enemies', { name: 'dummies', get: () => `${this.enemies.length}` });

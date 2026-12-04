@@ -636,7 +636,18 @@ export const GameConfig = {
     /** Gravity for particles/debris (m/s²). */
     gravity: 19.6,
     /** Chunk count for a death/kill gut burst. */
-    gutsChunks: 24
+    gutsChunks: 24,
+    /** Per-part death rule (user 2026-12-04, verbatim: "two of any parts
+     *  = death and head shot = death"). A "part" = one of the 7 COARSE
+     *  segments (head/torso/arms/legs/tail) — the fine sub-parts ride
+     *  with their limb and never count. Entities opt in via
+     *  EnemyBase.partDeathRule (all enemy tiers + the dummies). */
+    partDeath: {
+      /** The head is severed = instant death. */
+      headKills: true,
+      /** Losing this many parts = death. */
+      partsToKill: 2
+    }
   },
   /** Loot drops (task 11): visible rarity orbs at the kill point. */
   loot: {

@@ -57,6 +57,46 @@ export abstract class EnemyBase extends EntityBase implements Combatant {
     return false;
   }
 
+  /**
+   * Per-part death rule (2026-12-04, user: "two of any parts = death and
+   *  head shot = death"). When on, the destructible body kills this
+   *  entity the moment it loses parts (head alone, or partsToKill lost)
+   *  instead of waiting for total HP — ALL enemy tiers and the dummies
+   *  opt in; the player keeps the down/revive model (Actor, not here).
+   */
+  partDeathRule = true;
+  /** Once-guard so the rule kill and an HP kill on the SAME hit run
+   *  die() exactly once (either path can reach it first). */
+  private deathFired = false;
+
+  /** Idempotent death entry: the lethal-hit check and the part-rule
+   *  callback both funnel through here. */
+  protected finalizeDeath(): void {
+    if (this.deathFired) return;
+    this.deathFired = true;
+    this.health = 0;
+    this.die();
+  }
+
+  /** Part-rule kill (two parts lost / head severed) — the normal death
+   *  path, exactly once. No-op if the entity already died (post-mortem
+   *  corpses keep their existing purge logic). */
+  partDeathKill(): void {
+    this.finalizeDeath();
+  }
+
+  /** Connect the per-part death rule to this entity's body (if it has
+   *  one). The body reports a satisfied rule once; the kill then flows
+   *  through partDeathKill → finalizeDeath → die(). */
+  wirePartDeath(): void {
+    if (!this.destructible || !this.partDeathRule) return;
+    this.destructible.partDeathRule = true;
+    this.destructible.onPartDeathRule = () => {
+      if (this.isDead) return; // already dead (HP kill first / post-mortem)
+      this.partDeathKill();
+    };
+  }
+
   /** Last hit point (world) — set by takeDamage, used by death events (task 7). */
   protected lastHitPoint: Vector3 | null = null;
 
@@ -84,7 +124,10 @@ export abstract class EnemyBase extends EntityBase implements Combatant {
       return;
     }
     this.health -= amount;
-    // task 7: per-segment HP + gore, resolved by the hit mesh
+    // task 7: per-segment HP + gore, resolved by the hit mesh. A hit can
+    // both drain the body's total HP AND sever the part that satisfies
+    // the part-death rule — either path funnels into finalizeDeath, which
+    // runs die() exactly once.
     if (this.destructible && point && this.segmentBody) {
       const dir = point.subtract(this.root.position);
       if (dir.lengthSquared() < 0.0001) dir.set(0, 1, 0);
@@ -98,8 +141,7 @@ export abstract class EnemyBase extends EntityBase implements Combatant {
       point: this.lastHitPoint
     });
     if (this.health <= 0) {
-      this.health = 0;
-      this.die();
+      this.finalizeDeath();
     }
   }
 

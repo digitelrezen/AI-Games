@@ -53,7 +53,7 @@ export class DamagePipeline {
         const entity = this.registry.resolve(p.mesh);
         if (!entity) return;
         const enemy = entity instanceof EnemyBase ? entity : null;
-        if (enemy && enemy.enabled) enemy.takeDamage(p.damage, p.point, p.attacker ?? undefined);
+        if (enemy && enemy.enabled) enemy.takeDamage(p.damage, p.point, p.attacker ?? undefined, p.mesh);
       })
     );
     this.disposers.push(
