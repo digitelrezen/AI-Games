@@ -413,6 +413,22 @@ export const AUDIO: GameAudioConfig = {
 
 export const GameConfig = {
   version: '0.2.0',
+  /**
+   * Passive input telemetry (2026-12-04): the game records a compact log of
+   * what the OS/browser actually delivered (pointer buttons + the `buttons`
+   * bitmask, pointer-lock gain/loss/refusal, blur/focus/visibility, fire
+   * attempts with the gate that blocked them) and POSTs it to a LAN
+   * collector every `flushMs` (no-cors — the collector just writes the body
+   * to a file; a dead collector never touches gameplay). `inputLogUrl`
+   * empty = telemetry off. Why it exists: the "RMB held + LMB click = no
+   * shot on every weapon" report could not be reproduced in the relay and
+   * the user could not run the dev console — the diagnosis has to come back
+   * from a NORMAL play session without any user effort.
+   */
+  telemetry: {
+    inputLogUrl: 'http://192.168.1.8:8765/inputlog',
+    flushMs: 4000
+  },
   /** class presets (see CLASSES) — creation screen composes a profile from one */
   classes: CLASSES,
 
@@ -585,6 +601,17 @@ export const GameConfig = {
     mouseSensitivity: 0.0022,
     maxPitch: Math.PI / 2 - 0.05,
     collisionRadius: 0.45,
+    /** Hard caps on the EFFECTIVE stat value, applied in PlayerStats.stat()
+     *  AFTER all additive/multiplicative mods (loot, leveling). Without
+     *  these the localStorage inventory stacks forever: two days of waves
+     *  = hundreds of items, jumpVelocity ≈ 80 → jump apex ≈ 170 m → the
+     *  player leaps clean over the 6 m perimeter wall and ends up in the
+     *  void (user 2026-12-04: "gravity got out of wack i can easily jump
+     *  out of the map"). jumpVelocity 12 keeps apex + eye UNDER the wall:
+     *  12²/40 = 3.6 m + 1.7 eye = 5.3 m < 6 m. Speed caps keep bunny hop
+     *  from getting silly; damage/hp/regen are intentionally uncapped
+     *  (more of those is the point of leveling). */
+    statCaps: { jumpVelocity: 12, walkSpeed: 10, sprintSpeed: 13 },
     maxHp: 100,
     /** Seconds after the last damage taken before HP regen starts. */
     regenDelay: 4.0,

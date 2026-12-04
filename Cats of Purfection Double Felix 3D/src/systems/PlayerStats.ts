@@ -15,10 +15,14 @@ interface StatModifiers {
 export class PlayerStats {
   private base: Record<string, number>;
   private mods: Record<string, StatModifiers>;
+  /** Hard caps on the effective value (GameConfig.player.statCaps) —
+   *  stacked loot must never break physics or game feel. */
+  private caps: Record<string, number>;
 
-  constructor(base: Record<string, number>) {
+  constructor(base: Record<string, number>, caps: Record<string, number> = {}) {
     this.base = { ...base };
     this.mods = {};
+    this.caps = { ...caps };
   }
 
   setBase(name: string, value: number): void {
@@ -45,12 +49,15 @@ export class PlayerStats {
     this.mods = {};
   }
 
-  /** Effective (base + additive) * (1 + multiplicative) value. */
+  /** Effective (base + additive) * (1 + multiplicative) value, clamped to
+   *  the hard caps (2026-12-04: uncapped loot stacking launched the player
+   *  out of the map — see GameConfig.player.statCaps). */
   stat(name: string): number {
     const b = this.base[name] ?? 0;
     const m = this.mods[name];
-    if (!m) return b;
-    return (b + m.additive) * (1 + m.multiplicative);
+    const v = m ? (b + m.additive) * (1 + m.multiplicative) : b;
+    const cap = this.caps[name];
+    return cap !== undefined ? Math.min(v, cap) : v;
   }
 
   /** All effective values (dev panel / run-over / save). */

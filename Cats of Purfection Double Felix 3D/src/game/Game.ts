@@ -101,6 +101,8 @@ export class Game {
    *  capture was down — that click re-captures the lock, and the round it
    *  was meant to fire goes out the frame the lock lands (0 = none). */
   private pendingRecaptureShot = 0;
+  /** Last frame's ADS state (edge detection for telemetry). */
+  private prevAds = false;
   /** True after the first pointer/key gesture (audio unlock happened). */
   private audioUnlocked = false;
   /** First-gesture unlock (window-level; registered in the constructor). */
@@ -538,6 +540,12 @@ export class Game {
     this.canvas.addEventListener('contextmenu', this.onContextMenu);
 
     this.lan.onStatusChanged(() => this.eventBus.emit(GameEvents.LanStatusChanged, this.lan.status));
+
+    // Passive input telemetry (2026-12-04): start recording BEFORE the run
+    // begins so the first boot events are in the log — the diagnosis for
+    // "RMB held + LMB click = no shot" comes back from a normal play
+    // session, no dev console needed (see GameConfig.telemetry).
+    inputProbe.configureTelemetry(GameConfig.telemetry.inputLogUrl, GameConfig.telemetry.flushMs);
 
     // boot flow (task 3): existing profile → straight into the run;
     // no profile → creation screen (name + class) over the live arena
@@ -1627,6 +1635,27 @@ export class Game {
         return lines.length ? lines.join('\n') : 'no input captured yet — press the button, run keytest again';
       }
     });
+    // Remote input telemetry control (2026-12-04): the log is sent to the
+    // LAN collector by default (GameConfig.telemetry) so a normal play
+    // session diagnoses input mysteries without this panel.
+    reg.registerCommand('System', {
+      name: 'tel',
+      desc: 'input telemetry on|off|status (remote log)',
+      usage: 'tel [on|off|status]',
+      run: (args: string[]) => {
+        const a = (args[0] ?? 'status').toLowerCase();
+        if (a === 'on') {
+          inputProbe.configureTelemetry(GameConfig.telemetry.inputLogUrl, GameConfig.telemetry.flushMs);
+          inputProbe.flush();
+          return `telemetry ON → ${GameConfig.telemetry.inputLogUrl}`;
+        }
+        if (a === 'off') {
+          inputProbe.disableTelemetry();
+          return 'telemetry OFF';
+        }
+        return `telemetry ${inputProbe.telemetryEnabled ? 'ON' : 'off'} · build ${inputProbe.buildTag()} · flushes ${inputProbe.telFlushes} (${inputProbe.telLastStatus})`;
+      }
+    });
   }
 
   /**
@@ -1645,7 +1674,10 @@ export class Game {
     // controller's down flag; inputEnabled alone can't carry it —
     // Game.update overwrites it every frame)
     if (e.button !== 0) return;
-    if (this.player.isDowned || this.player.isDead) return;
+    if (this.player.isDowned || this.player.isDead) {
+      inputProbe.note({ e: 'fire', ok: false, why: 'downed' });
+      return;
+    }
     if (!this.player.controller.isLocked) {
       // The trigger click that lands while the capture is DOWN is the
       // re-capture click itself (the canvas click handler requests the
@@ -1656,6 +1688,7 @@ export class Game {
       // is a dead click after a capture drop and the gun feels broken
       // (2026-12-04: "right mouse held... clicking left click to shoot"
       // → no shot on AK/shotgun/MG).
+      inputProbe.note({ e: 'fire', ok: false, why: '!locked' });
       this.pendingRecaptureShot = performance.now();
       return;
     }
@@ -1669,6 +1702,9 @@ export class Game {
     const dir = this.player.controller.forward;
     if (weapon?.fire(origin, dir)) {
       this.player.controller.addRecoil(0.006);
+      inputProbe.note({ e: 'fire', ok: true, w: weapon?.name ?? 'none', ads: this.player.controller.isAds });
+    } else {
+      inputProbe.note({ e: 'fire', ok: false, why: weapon ? '!canfire' : 'no-weapon', ads: this.player.controller.isAds });
     }
   };
 
@@ -1744,6 +1780,28 @@ export class Game {
     this.player.controller.inputEnabled = !(this.hud.mapOpen || this.consoleOpen || this.creation !== null || this.settingsScreen !== null || this.inventoryScreen !== null || this.builderScreen !== null || this.mainMenu !== null);
 
     this.player.update(dt);
+    // ADS edge telemetry (2026-12-04): log aim-state transitions so the
+    // remote record shows exactly when the user raised/dropped the aim —
+    // controller.update ran above, so isAds is fresh.
+    const nowAds = this.player.controller.isAds;
+    if (nowAds !== this.prevAds) {
+      this.prevAds = nowAds;
+      inputProbe.note({ e: 'ads', v: nowAds });
+    }
+    // Containment net (2026-12-04): if the player ever ends up OUTSIDE the
+    // arena — jumped over the perimeter wall (pre-fix builds had uncapped
+    // loot stats), a bug, whatever — bring them straight back to the safe
+    // spot. groundY=0 is an infinite floor, so without this the void is a
+    // prison with no way back (user: "jump out of the map" → "end up
+    // closing the window").
+    {
+      const p = this.player;
+      const half = GameConfig.arena.size / 2 + 2;
+      if (Math.abs(p.position.x) > half || Math.abs(p.position.z) > half || p.position.y < -5) {
+        p.teleportTo(p.respawnPoint);
+        inputProbe.note({ e: 'oob', x: p.position.x, y: p.position.y, z: p.position.z });
+      }
+    }
     this.squad.update(dt);
     this.pvpTeam.update(dt); // no-op while parked; runs the bot team in PvP
     this.modeManager.update(dt);
@@ -1852,6 +1910,7 @@ export class Game {
         this.player.isDowned || this.player.isDead ||
         performance.now() - this.pendingRecaptureShot > 3000
       ) {
+        inputProbe.note({ e: 'recap', ok: false, why: this.player.isDowned || this.player.isDead ? 'downed' : 'ttl' });
         this.pendingRecaptureShot = 0;
       } else if (ctrl.inputEnabled && ctrl.isLocked) {
         this.pendingRecaptureShot = 0;
@@ -1859,7 +1918,12 @@ export class Game {
         if (w && w.canFire) {
           if (w.fire(w.muzzlePosition(), ctrl.forward)) {
             ctrl.addRecoil(0.006);
+            inputProbe.note({ e: 'recap', ok: true });
+          } else {
+            inputProbe.note({ e: 'recap', ok: false, why: '!canfire' });
           }
+        } else {
+          inputProbe.note({ e: 'recap', ok: false, why: w ? '!canfire' : 'no-weapon' });
         }
       }
     }

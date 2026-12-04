@@ -10,6 +10,15 @@
  * NOTHING arrives at all, the remap is dead on the OS side (iCUE profile /
  * game mode) and no in-game change can fix it.
  *
+ * 2026-12-04 addition: REMOTE TELEMETRY. The user reported "RMB held + LMB
+ * click = no shot" on ALL weapons and could not run the dev console — the
+ * diagnosis had to come back WITHOUT user effort. So the probe also records
+ * a compact event log (every pointer/lock/focus/visibility event + fire
+ * attempts with the gate that blocked them) and POSTs it to a LAN collector
+ * (GameConfig.telemetry.inputLogUrl) every few seconds. `mode:'no-cors'`
+ * means the response is opaque and never read — the bytes still arrive; a
+ * dead collector must never touch gameplay.
+ *
  * The probe is read-only: it never preventDefaults, never blocks, never
  * drives game state — Keybinds is still the only input authority.
  */
@@ -46,6 +55,7 @@ export interface LockProbe {
 
 const RING = 8;
 const LOCK_RING = 16;
+const TEL_CAP = 6000;
 
 class InputProbeImpl {
   private keys: KeyProbe[] = [];
@@ -54,7 +64,28 @@ class InputProbeImpl {
   /** Buttons currently held, tracked passively from the same raw events. */
   private heldButtons = new Set<number>();
 
+  /** Per-page session id (one file per tab load on the collector). */
+  readonly sid: string;
+  /** Pending telemetry lines (JSON, one event per line). */
+  private tel: string[] = [];
+  /** '' = telemetry disabled. */
+  private telUrl = '';
+  private telTimer: number | null = null;
+  /** How many flushes actually landed (best effort; opaque in no-cors). */
+  telFlushes = 0;
+  /** Last flush outcome if the mode ever allows reading it (mostly 'opaque'). */
+  telLastStatus: string = 'idle';
+
   constructor() {
+    let sid = '';
+    try {
+      sid = (crypto as Crypto & { randomUUID?: () => string }).randomUUID?.() ??
+        Math.random().toString(36).slice(2) + Date.now().toString(36);
+    } catch {
+      sid = Math.random().toString(36).slice(2);
+    }
+    this.sid = sid;
+
     window.addEventListener('keydown', (e: KeyboardEvent) => {
       this.keys.push({
         code: e.code,
@@ -63,6 +94,10 @@ class InputProbeImpl {
         trusted: e.isTrusted
       });
       if (this.keys.length > RING) this.keys.shift();
+      this.note({ e: 'kd', c: e.code, k: e.key, tr: e.isTrusted });
+    });
+    window.addEventListener('keyup', (e: KeyboardEvent) => {
+      this.note({ e: 'ku', c: e.code, tr: e.isTrusted });
     });
     window.addEventListener('pointerdown', (e: PointerEvent) => {
       this.heldButtons.add(e.button);
@@ -72,38 +107,113 @@ class InputProbeImpl {
         trusted: e.isTrusted
       });
       if (this.pointers.length > RING) this.pointers.shift();
+      // `btn` = the raw `buttons` bitmask — the collector can tell which
+      // buttons were ALREADY held when this one landed (the RMB+LMB combo).
+      this.note({ e: 'pd', b: e.button, btn: e.buttons, tr: e.isTrusted, ty: e.pointerType });
     });
     // A held button is gone when the OS says so — up OR cancel (a pointer
     // lock release cancels every held button, so cancel is the event that
     // tells us the hand state went quiet mid-ADS).
-    const release = (e: PointerEvent): void => {
+    const release = (tag: string) => (e: PointerEvent): void => {
       this.heldButtons.delete(e.button);
+      this.note({ e: tag, b: e.button, btn: e.buttons, tr: e.isTrusted });
     };
-    window.addEventListener('pointerup', release);
-    window.addEventListener('pointercancel', release);
+    window.addEventListener('pointerup', release('pu'));
+    window.addEventListener('pointercancel', release('pc'));
     // 2026-12-04: log capture gain/loss/refusal with the buttons that were
     // held at the moment — the diagnostic for "RMB held + LMB click = no
     // shot": if a 'change gained=false' lands while held=[2] (or [1,2]),
     // the OS/browser dropped the capture under the held button and no
     // in-game code can see the click that followed.
     document.addEventListener('pointerlockchange', () => {
-      this.locks.push({
-        kind: 'change',
-        gained: !!document.pointerLockElement,
-        held: [...this.heldButtons].sort((a, b) => a - b),
-        t: Date.now()
-      });
+      const gained = !!document.pointerLockElement;
+      const held = [...this.heldButtons].sort((a, b) => a - b);
+      this.locks.push({ kind: 'change', gained, held, t: Date.now() });
       if (this.locks.length > LOCK_RING) this.locks.shift();
+      this.note({ e: 'lock', g: gained, held, vis: document.visibilityState });
     });
     document.addEventListener('pointerlockerror', () => {
-      this.locks.push({
-        kind: 'error',
-        gained: false,
-        held: [...this.heldButtons].sort((a, b) => a - b),
-        t: Date.now()
-      });
+      const held = [...this.heldButtons].sort((a, b) => a - b);
+      this.locks.push({ kind: 'error', gained: false, held, t: Date.now() });
       if (this.locks.length > LOCK_RING) this.locks.shift();
+      this.note({ e: 'lockerr', held });
     });
+    // Window focus + page visibility: a capture loss that coincides with a
+    // blur/hidden transition points at the OS (another app, sleep, the
+    // browser itself); a loss with focus intact points at Chrome's lock.
+    window.addEventListener('blur', () => this.note({ e: 'blur' }));
+    window.addEventListener('focus', () => this.note({ e: 'focus' }));
+    document.addEventListener('visibilitychange', () => {
+      this.note({ e: 'vis', v: document.visibilityState });
+      if (document.visibilityState === 'hidden') this.flush();
+    });
+    window.addEventListener('pagehide', () => this.flush());
+  }
+
+  /** Enable remote telemetry. No-op when already enabled or url empty. */
+  configureTelemetry(url: string, flushMs: number): void {
+    if (!url || this.telTimer !== null) return;
+    this.telUrl = url;
+    this.note({
+      e: 'boot',
+      build: this.buildTag(),
+      href: location.href,
+      vis: document.visibilityState,
+      ua: navigator.userAgent.slice(0, 120),
+      ts: new Date().toISOString()
+    });
+    this.telTimer = window.setInterval(() => this.flush(), flushMs);
+  }
+
+  /** Disable remote telemetry (dev console `tel off`). */
+  disableTelemetry(): void {
+    if (this.telTimer !== null) window.clearInterval(this.telTimer);
+    this.telTimer = null;
+    this.telUrl = '';
+    this.tel = [];
+  }
+
+  get telemetryEnabled(): boolean {
+    return this.telUrl !== '';
+  }
+
+  /** Name of the loaded index bundle (which build is actually running). */
+  buildTag(): string {
+    try {
+      const names = (performance.getEntriesByType('resource') as PerformanceResourceTiming[])
+        .map(r => r.name);
+      const idx = names.find(n => /index-[A-Za-z0-9_-]+\.js$/.test(n));
+      return idx ? idx.split('/').pop()! : 'unknown';
+    } catch {
+      return 'unknown';
+    }
+  }
+
+  /** Append one compact event (no-op while telemetry is off). */
+  note(ev: Record<string, unknown>): void {
+    if (!this.telUrl) return;
+    this.tel.push(JSON.stringify({ ...ev, t: Date.now(), sid: this.sid }));
+    if (this.tel.length > TEL_CAP) this.tel.splice(0, this.tel.length - TEL_CAP);
+  }
+
+  /** POST the pending log to the collector (best effort, never throws). */
+  flush(): void {
+    if (!this.telUrl || this.tel.length === 0) return;
+    const body = this.tel.join('\n') + '\n';
+    this.tel = [];
+    try {
+      fetch(this.telUrl, { method: 'POST', mode: 'no-cors', body }).then(
+        () => {
+          this.telFlushes++;
+          this.telLastStatus = 'opaque-ok';
+        },
+        () => {
+          this.telLastStatus = 'failed';
+        }
+      );
+    } catch {
+      this.telLastStatus = 'threw';
+    }
   }
 
   get lastKey(): KeyProbe | null {

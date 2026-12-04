@@ -139,13 +139,16 @@ export class Actor {
     this.team = opts.team ?? 'red';
 
     const preset = GameConfig.classes[opts.classId];
-    this.stats = new PlayerStats({
-      maxHp: preset.stats.maxHp,
-      walkSpeed: preset.stats.walkSpeed,
-      sprintSpeed: preset.stats.sprintSpeed,
-      jumpVelocity: preset.stats.jumpVelocity,
-      damage: preset.stats.damage
-    });
+    this.stats = new PlayerStats(
+      {
+        maxHp: preset.stats.maxHp,
+        walkSpeed: preset.stats.walkSpeed,
+        sprintSpeed: preset.stats.sprintSpeed,
+        jumpVelocity: preset.stats.jumpVelocity,
+        damage: preset.stats.damage
+      },
+      GameConfig.player.statCaps
+    );
 
     // Bots get a brain; the player gets Keybinds (the controller default).
     const brain = opts.isPlayer

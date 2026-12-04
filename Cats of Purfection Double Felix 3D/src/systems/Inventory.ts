@@ -2,6 +2,11 @@ import { PlayerStats } from './PlayerStats';
 import type { ItemData } from '../loot/LootTable';
 
 const STORAGE_KEY = 'cop.inventory.v1';
+/** Storage cap: keep only the strongest N items (by total |mod|). Older
+ *  builds never cleared this list and it persists in localStorage, so two
+ *  days of waves stacked hundreds of item mods onto one player — the
+ *  PlayerStats caps keep that harmless, and the trim keeps the file small. */
+const MAX_ITEMS = 200;
 
 /**
  * Player inventory (0.2.0): data items + localStorage persistence.
@@ -25,8 +30,22 @@ export class Inventory {
 
   add(item: ItemData): void {
     this.items.push(item);
+    this.trim();
     this.applyAll();
     this.persist();
+  }
+
+  /** Keep only the MAX_ITEMS strongest items (total |mod| descending). */
+  private trim(): void {
+    if (this.items.length <= MAX_ITEMS) return;
+    this.items.sort((a, b) => this.power(b) - this.power(a));
+    this.items.length = MAX_ITEMS;
+  }
+
+  private power(item: ItemData): number {
+    let total = 0;
+    for (const v of Object.values(item.mods)) total += Math.abs(v);
+    return total;
   }
 
   clear(): void {
@@ -66,6 +85,7 @@ export class Inventory {
       if (raw) {
         const parsed = JSON.parse(raw) as ItemData[];
         this.items = Array.isArray(parsed) ? parsed.filter((i) => i && i.name && i.mods) : [];
+        this.trim();
       }
     } catch {
       this.items = [];
