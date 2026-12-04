@@ -3,3 +3,12 @@ dist/
 *.log
 .DS_Store
 server.pid
+
+# Game audio IS source (AudioBank glob over src/assets/audio) — the repo's
+# media rule (*.mp3/*.wav) is a blanket policy for everything else; re-include
+# this tree only.
+!src/assets/audio/
+!src/assets/audio/*.mp3
+!src/assets/audio/**/*.mp3
+!src/assets/audio/*.wav
+!src/assets/audio/**/*.wav
