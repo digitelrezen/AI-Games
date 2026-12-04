@@ -77,6 +77,7 @@ export class HitscanWeapon extends WeaponBase {
     super(scene, eventBus, def.displayName, def.fireRate, def.damage);
     this.def = def;
     this.setAuto(def.auto === true);
+    this.setAmmo(def.magSize, def.reloadTime);
 
     const tracer = hexColor(def.tracer ?? '#fbbf24');
 
@@ -497,8 +498,9 @@ export class HitscanWeapon extends WeaponBase {
   }
 
   fire(origin: Vector3, direction: Vector3): boolean {
-    if (!this.canFire) return false;
-    this.cooldown = 1 / this.fireRate;
+    // magazine + fire-rate gate (2026-12-04 reload): consumeRound sets the
+    // cooldown AND decrements the mag (auto-reloading on an empty one).
+    if (!this.consumeRound()) return false;
 
     // force the chain OUTER→INNER in the right order: root → muzzle →
     // flash (the flash is a CHILD of the muzzle). The flash used to be

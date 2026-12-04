@@ -119,6 +119,8 @@ export const WEAPONS: Record<string, WeaponDef> = {
     fireRate: 6,
     damage: 25,
     range: 200,
+    magSize: 12,
+    reloadTime: 1.6,
     tracer: '#fbbf24',
     model: 'pistol',
     modelGlb: '/assets/weapons/k-weapon-pistol.glb',
@@ -132,6 +134,8 @@ export const WEAPONS: Record<string, WeaponDef> = {
     auto: true,
     damage: 19,
     range: 160,
+    magSize: 16,
+    reloadTime: 1.8,
     spread: 0.006,
     ads: { fov: 0.96, pos: [0.06, -0.10, 0.42], spread: 0.5 },
     tracer: '#a3e635',
@@ -147,6 +151,8 @@ export const WEAPONS: Record<string, WeaponDef> = {
     auto: true,
     damage: 13,
     range: 150,
+    magSize: 30,
+    reloadTime: 2.2,
     spread: 0.01,
     ads: { fov: 0.87, pos: [0.08, -0.11, 0.44], spread: 0.35 },
     tracer: '#67e8f9',
@@ -165,6 +171,8 @@ export const WEAPONS: Record<string, WeaponDef> = {
     auto: true,
     damage: 16,
     range: 200,
+    magSize: 30,
+    reloadTime: 2.4,
     spread: 0.008,
     ads: { fov: 0.73, pos: [0.09, -0.12, 0.42], spread: 0.3 },
     tracer: '#fcd34d',
@@ -183,6 +191,8 @@ export const WEAPONS: Record<string, WeaponDef> = {
     auto: true,
     damage: 17,
     range: 220,
+    magSize: 30,
+    reloadTime: 2.4,
     spread: 0.008,
     ads: { fov: 0.73, pos: [0.09, -0.12, 0.42], spread: 0.3 },
     tracer: '#e2e8f0',
@@ -201,6 +211,8 @@ export const WEAPONS: Record<string, WeaponDef> = {
     damage: 9,
     pellets: 10,
     range: 70,
+    magSize: 8,
+    reloadTime: 3.0,
     spread: 0.05,
     ads: { fov: 1.05, pos: [0.10, -0.13, 0.46], spread: 0.8 },
     tracer: '#f59e0b',
@@ -216,6 +228,8 @@ export const WEAPONS: Record<string, WeaponDef> = {
     fireRate: 0.75,
     damage: 95,
     range: 400,
+    magSize: 5,
+    reloadTime: 3.2,
     spread: 0.001,
     ads: { fov: 0.31, pos: [0.02, -0.06, 0.36], spread: 0.1 },
     tracer: '#c4b5fd',
@@ -232,6 +246,8 @@ export const WEAPONS: Record<string, WeaponDef> = {
     auto: true,
     damage: 9,
     range: 170,
+    magSize: 100,
+    reloadTime: 5.0,
     spread: 0.012,
     ads: { fov: 0.78, pos: [0.09, -0.12, 0.44], spread: 0.35 },
     tracer: '#fb7185',
@@ -248,6 +264,8 @@ export const WEAPONS: Record<string, WeaponDef> = {
     fireRate: 0.8,
     damage: 90,
     range: 250,
+    magSize: 1,
+    reloadTime: 2.5,
     spread: 0.004,
     ads: { fov: 0.92, pos: [0.05, -0.08, 0.42], spread: 0.5 },
     tracer: '#fb923c',
@@ -678,6 +696,16 @@ export const GameConfig = {
     size: 80,
     wallHeight: 6,
     wallThickness: 1
+  },
+  /** Boot map (2026-12-04, user: "we need a less annoying sandbox for
+   *  testing all this" — high walls, cover boxes, trucks, a 10–70 m range
+   *  with two rows of destructible targets that re-erect in 2 s).
+   *  'arena' = the wave gameplay map (default); 'range' = the test
+   *  sandbox. The dev console's `gamemap <name>` swaps live AND persists
+   *  the choice (localStorage) so a reboot lands on the same map. */
+  map: {
+    default: 'arena' as 'arena' | 'range',
+    storageKey: 'cop.map.v1'
   },
   /** weapon roster (task 5, decisions 12/16) — weapons are data */
   weapons: WEAPONS,

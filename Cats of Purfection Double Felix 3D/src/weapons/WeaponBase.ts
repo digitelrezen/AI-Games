@@ -23,6 +23,53 @@ export abstract class WeaponBase {
   /** Is the fire button currently held down (any weapon; melee ignores). */
   protected triggerHeld = false;
 
+  // --- magazine / reload (2026-12-04, user: "weapons need to reload..
+  //     Press R to Reload") — magSize 0 = no mag (melee / magless future
+  //     weapons): the gates below pass straight through. ---
+  protected magSize = 0;
+  protected mag = 0;
+  protected reloadTime = 2;
+  protected reloading = false;
+  protected reloadTimer = 0;
+
+  /** Configure the magazine from the weapon def (HitscanWeapon ctor). */
+  setAmmo(magSize: number | undefined, reloadTime: number | undefined): void {
+    this.magSize = magSize ?? 0;
+    this.reloadTime = reloadTime ?? 2;
+    this.mag = this.magSize;
+    this.reloading = false;
+    this.reloadTimer = 0;
+  }
+
+  get currentMag(): number {
+    return this.mag;
+  }
+
+  get magSizePublic(): number {
+    return this.magSize;
+  }
+
+  get isReloading(): boolean {
+    return this.reloading;
+  }
+
+  /** 0..1 reload progress (HUD). 0 when not reloading. */
+  get reloadProgress(): number {
+    if (!this.reloading || this.reloadTime <= 0) return 0;
+    return 1 - this.reloadTimer / this.reloadTime;
+  }
+
+  /** Begin a reload (R). Only when the mag isn't full and one isn't
+   *  already running. An EMPTY mag also auto-starts one after the last
+   *  round (the gun never sits dry waiting for R). */
+  startReload(): void {
+    if (this.magSize <= 0) return; // no mag = nothing to reload
+    if (this.reloading) return;
+    if (this.mag >= this.magSize) return;
+    this.reloading = true;
+    this.reloadTimer = this.reloadTime;
+  }
+
   get auto(): boolean {
     return this.isAuto;
   }
@@ -85,7 +132,20 @@ export abstract class WeaponBase {
   }
 
   get canFire(): boolean {
-    return this.cooldown <= 0;
+    return this.cooldown <= 0 && !this.reloading && (this.magSize <= 0 || this.mag > 0);
+  }
+
+  /** Consume one round (fire-rate cooldown + magazine). Subclass fire()
+   *  calls this FIRST instead of setting the cooldown by hand. Auto-
+   *  restarts a reload when the mag empties. */
+  protected consumeRound(): boolean {
+    if (!this.canFire) return false;
+    this.cooldown = 1 / this.fireRate;
+    if (this.magSize > 0) {
+      this.mag--;
+      if (this.mag <= 0) this.startReload();
+    }
+    return true;
   }
 
   get currentDamage(): number {
@@ -97,6 +157,14 @@ export abstract class WeaponBase {
 
   update(dt: number): void {
     this.cooldown = Math.max(0, this.cooldown - dt);
+    if (this.reloading) {
+      this.reloadTimer -= dt;
+      if (this.reloadTimer <= 0) {
+        this.reloadTimer = 0;
+        this.reloading = false;
+        this.mag = this.magSize;
+      }
+    }
   }
 
   dispose(): void {

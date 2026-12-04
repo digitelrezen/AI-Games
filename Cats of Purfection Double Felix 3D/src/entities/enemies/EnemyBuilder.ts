@@ -57,6 +57,13 @@ export class EnemyBuilder {
     this.store = new EnemyDataStore(null);
   }
 
+  /** Re-point the pathfinding grid (map hot-swap, 2026-12-04): instances
+   *  created AFTER this pick the new grid up (the spawn site reads
+   *  `this.pathfinder` live). */
+  setPathfinder(pf: IPathfinder): void {
+    this.pathfinder = pf;
+  }
+
   /** Fetch the builder data file and merge it (defaults stay as fallback).
    *  Returns the number of definitions after the merge. */
   async loadFromDataFile(): Promise<number> {

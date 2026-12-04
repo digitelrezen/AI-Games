@@ -3,6 +3,8 @@ import { EventBus, GameEvents } from '../events/EventBus';
 import { EntityRegistry } from './EntityRegistry';
 import { StatsSystem } from './StatsSystem';
 import { EnemyBase } from '../entities/enemies/EnemyBase';
+import { RangeTarget } from '../entities/range/RangeTarget';
+import { inputProbe } from '../input/InputProbe';
 import type { Actor } from '../entities/actors/Actor';
 import type { GoreSystem } from '../effects/gore/GoreSystem';
 
@@ -51,9 +53,24 @@ export class DamagePipeline {
         const p = e as WeaponHitPayload;
         if (!p.mesh) return;
         const entity = this.registry.resolve(p.mesh);
-        if (!entity) return;
+        if (!entity) {
+          // No entity (wall / floor / backdrop) — for accuracy tuning the
+          // IMPACT POINT is the data: where a shot that missed every target
+          // lands tells the tuning session how the spread cone actually
+          // opens (2026-12-04 shooting range).
+          inputProbe.note({ e: 'impact', x: p.point.x, y: p.point.y, z: p.point.z });
+          return;
+        }
         const enemy = entity instanceof EnemyBase ? entity : null;
-        if (enemy && enemy.enabled) enemy.takeDamage(p.damage, p.point, p.attacker ?? undefined, p.mesh);
+        if (enemy && enemy.enabled) {
+          enemy.takeDamage(p.damage, p.point, p.attacker ?? undefined, p.mesh);
+          // Range targets ride their station distance into the remote log
+          // (the accuracy-tuning dataset: shot → distance + part).
+          if (enemy instanceof RangeTarget) {
+            const part = (p.mesh?.name ?? '').replace(/^rt_/, '');
+            inputProbe.note({ e: 'hit', t: 'range', d: enemy.stationDistance, part, dmg: p.damage });
+          }
+        }
       })
     );
     this.disposers.push(

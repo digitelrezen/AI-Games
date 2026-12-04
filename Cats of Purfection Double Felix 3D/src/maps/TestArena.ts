@@ -23,6 +23,16 @@ export class TestArena extends MapBase {
     super(scene, 'TestArena');
   }
 
+  /** Run spawn (the historic default: the red-pad side, looking down the
+   *  arena). */
+  readonly playerSpawn = new Vector3(0, 0, 12);
+
+  /** Containment net: the arena is a size×size box centred on the origin. */
+  outOfBounds(p: Vector3): boolean {
+    const half = GameConfig.arena.size / 2 + 2;
+    return Math.abs(p.x) > half || Math.abs(p.z) > half || p.y < -5;
+  }
+
   /** Team spawn pads (task 8 PvP) — opposite corners of the arena. */
   private teamSpawns: Record<TeamId, Vector3> = {
     red: new Vector3(),

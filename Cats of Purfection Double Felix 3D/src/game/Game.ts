@@ -10,6 +10,10 @@ import { GameConfig, TeamId, normalizeLoadout } from './GameConfig';
 import { EventBus, GameEvents } from '../events/EventBus';
 import { GoreSystem } from '../effects/gore/GoreSystem';
 import { TestArena } from '../maps/TestArena';
+import { RangeMap } from '../maps/RangeMap';
+import { MapBase, type ColliderBox } from '../maps/MapBase';
+import { resolveCollision } from '../maps/collision';
+import { RangeTarget } from '../entities/range/RangeTarget';
 import { Player } from '../entities/player/Player';
 import { Squad } from '../entities/actors/Squad';
 import { TestDummy } from '../entities/enemies/TestDummy';
@@ -61,7 +65,11 @@ export class Game {
   readonly eventBus = new EventBus();
   readonly lan = new LanHooks();
   private canvas: HTMLCanvasElement;
-  private map!: TestArena;
+  private map!: MapBase;
+  /** Range targets (2026-12-04): one per station, spawned on the
+   *  RangeMap — a separate list (NOT `enemies`): no waves, no loot, no
+   *  XP; they re-erect themselves (see RangeTarget). */
+  private rangeTargets: RangeTarget[] = [];
   private player!: Player;
   private squad!: Squad;
   /** PvP team (task 8): bots-only squad, parked while PvE. */
@@ -295,6 +303,9 @@ export class Game {
     // decays.
     this.eventBus.on(GameEvents.EntityDied, (e) => {
       const p = e as { entity: EnemyBase };
+      // range targets self-manage (2 s re-erect on the SAME station — the
+      // respawn reuses the same meshes), so they must STAY registered.
+      if (p.entity instanceof RangeTarget) return;
       // a collapsed corpse (dummy OR built enemy) stays in the list +
       // registry — it remains a shootable target until torn apart or it
       // decays (purgeCorpse → onPurged does the removal)
@@ -358,8 +369,10 @@ export class Game {
     // indexed at build time — the registry just serves them at runtime
     this.assets = new AssetRegistry(this.scene);
 
-    // map
-    this.map = new TestArena(this.scene);
+    // map (2026-12-04): arena = the wave gameplay map; range = the
+    // weapon-tuning sandbox. The boot choice is persisted (GameConfig.map)
+    // so a reboot lands where the user last was.
+    this.map = this.loadMapChoice() === 'range' ? new RangeMap(this.scene) : new TestArena(this.scene);
     this.map.build();
 
     // pathfinding (task 10): 1 m A* grid from the arena's collider boxes —
@@ -379,11 +392,15 @@ export class Game {
     void this.enemyBuilder.loadFromDataFile(); // merges public/assets/enemies/enemies.json (defaults are the fallback)
 
     // player
-    const spawn = new Vector3(0, GameConfig.player.eyeHeight, 12);
+    const spawn = this.map.playerSpawn.clone();
+    spawn.y = GameConfig.player.eyeHeight;
     this.player = new Player(this.scene, this.eventBus, this.canvas, this.map.getColliders(), spawn, this.gore);
     // footsteps ride the shared SFX engine (task 16); squad bots stay
     // silent (no 3D panning yet)
     this.player.controller.sfx = this.audio;
+    // the historic spawn faces +z (the arena's red-pad side / the range's
+    // 10 m stations — both sit at +z from their firing line)
+    this.player.controller.setLookDir(new Vector3(0, 0, 1));
 
     // target dummies (player copies) are spawned by beginRun — the run
     // start is the single spawn point, so a first boot with a saved
@@ -469,6 +486,7 @@ export class Game {
       this.canvas,
       this.eventBus,
       () => this.weapons.currentWeapon?.name ?? '—',
+      () => this.ammoString(),
       this.player,
       () => [this.squad.aliveCount(), this.squad.slots.length],
       () => this.mapData()
@@ -982,7 +1000,9 @@ export class Game {
     this.spawner.reset();
     this.stats.reset();
     this.killStreak = 0;
-    if (GameConfig.waves.autoStart) this.spawner.start();
+    // range mode (2026-12-04): NO wave spawner — the sandbox stays quiet
+    // so weapon tuning is not fought for. Arena runs auto-start as before.
+    if (GameConfig.waves.autoStart && !this.isRange()) this.spawner.start();
     this.profileDirty = false;
     this.profileSaveTimer = 0;
     ProfileStore.save(profile);
@@ -995,8 +1015,11 @@ export class Game {
     if (this.squadBots) this.squad.fill();
     // target dummies (player copies) reappear on every run — cleanupRun
     // tore them down for the restart/class-select, so a fresh run spawns
-    // a fresh row (same count as the first boot)
-    this.spawnDummy(GameConfig.enemy.dummy.count);
+    // a fresh row (same count as the first boot). On the RANGE the
+    // destructible station targets persist instead (spawnRangeTargets is
+    // idempotent — they were built with the map, not the run).
+    if (this.isRange()) this.spawnRangeTargets();
+    else this.spawnDummy(GameConfig.enemy.dummy.count);
     this.eventBus.emit(GameEvents.GameStarted);
   }
 
@@ -1042,8 +1065,11 @@ export class Game {
     return `pos ${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)} | squad ${this.squad.aliveCount()}/${this.squad.slots.length} | hp ${Math.ceil(this.player.hp)}/${this.player.maxHp}${state} | ${who}`;
   }
 
-  /** World positions for the HUD map/radar (task 4). */
+  /** World positions for the HUD map/radar (task 4). The range is a
+   *  120×150 sheet centred at z=55, so its radar frame differs from the
+   *  square arena's (same HudMapData shape — size drives the scale). */
   private mapData(): HudMapData {
+    const range = this.map instanceof RangeMap;
     return {
       playerPos: this.player.controller.position,
       squad: this.squad.slots
@@ -1051,8 +1077,8 @@ export class Game {
         .map((a) => ({ name: a.name, pos: a.controller.position })),
       enemies: this.enemies.map((e) => ({ pos: e.position })),
       safePos: this.player.respawnPoint,
-      arenaCenter: new Vector3(0, 0, 0),
-      arenaSize: GameConfig.arena.size
+      arenaCenter: range ? new Vector3(0, 0, 55) : new Vector3(0, 0, 0),
+      arenaSize: range ? 150 : GameConfig.arena.size
     };
   }
 
@@ -1149,6 +1175,144 @@ export class Game {
     const idx = this.enemies.indexOf(d);
     if (idx >= 0) this.enemies.splice(idx, 1);
     this.registry.unregister(d);
+  }
+
+  // ------------------------------------------------- shooting range (2026-12-04)
+
+  /** Boot map choice (persisted — `gamemap <name>` writes it): 'arena'
+   *  (default) or 'range' (the sandbox). */
+  private loadMapChoice(): 'arena' | 'range' {
+    try {
+      const v = localStorage.getItem(GameConfig.map.storageKey);
+      if (v === 'range' || v === 'arena') return v;
+    } catch {
+      /* storage unavailable (private mode) — fall back to the config */
+    }
+    return GameConfig.map.default;
+  }
+
+  private saveMapChoice(name: 'arena' | 'range'): void {
+    try {
+      localStorage.setItem(GameConfig.map.storageKey, name);
+    } catch {
+      /* ignore — the swap still applies for this session */
+    }
+  }
+
+  /** True while the range sandbox is the active map. */
+  private isRange(): boolean {
+    return this.map instanceof RangeMap;
+  }
+
+  /** One target per range station (idempotent — a run re-entry on the
+   *  range must not double-spawn). */
+  private spawnRangeTargets(): void {
+    if (this.rangeTargets.length) return;
+    const map = this.map;
+    if (!(map instanceof RangeMap)) return;
+    for (const s of map.stations) {
+      const t = new RangeTarget(this.scene, this.eventBus, s.x, s.z, s.distance);
+      t.setGore(this.gore);
+      this.registry.register(t);
+      this.rangeTargets.push(t);
+    }
+  }
+
+  /** Tear down the targets (map hot-swap / game dispose). */
+  private clearRangeTargets(): void {
+    for (const t of this.rangeTargets) {
+      this.registry.unregister(t);
+      t.dispose();
+    }
+    this.rangeTargets = [];
+  }
+
+  /** `range reset`: re-erect every killed target immediately (skip 2 s). */
+  private reErectRangeTargets(): string {
+    let n = 0;
+    for (const t of this.rangeTargets) {
+      if (t.isDead) {
+        t.respawn();
+        n++;
+      }
+    }
+    return `${n} target(s) re-erected — ${this.rangeTargets.length - n} were still standing`;
+  }
+
+  /** HUD ammo readout (2026-12-04 reload): '' = no mag to show (melee /
+   *  magless). Shown on the weapon line: "AK47   27/30" /
+   *  "AK47   RELOADING 40%". */
+  private ammoString(): string {
+    const w = this.weapons.currentWeapon;
+    if (!w || w.magSizePublic <= 0) return '';
+    if (w.isReloading) return `RELOADING ${Math.round(w.reloadProgress * 100)}%`;
+    return `${w.currentMag}/${w.magSizePublic}`;
+  }
+
+  /**
+   * Live map hot-swap (2026-12-04, user: "we need a less annoying sandbox
+   * for testing all this"). Disposes the old map's geometry, builds the
+   * new one, re-points every collider consumer (their controllers close
+   * over the OLD colliders array — setCollisionCheck fixes that), rebuilds
+   * the pathfinder, moves the player to the new map's spawn and faces the
+   * range. The range is QUIET (spawner reset, no auto-start; a live PvP
+   * mode is stopped — its pads belonged to the old map).
+   */
+  private swapMap(toRange: boolean): string {
+    const name = toRange ? 'range' : 'arena';
+    if (this.map instanceof RangeMap === toRange) return `already on the ${name} map`;
+
+    // 1. clear entities that live on the OLD map (dummies, wave enemies,
+    //    loot orbs, range targets) — they would float in the void
+    if (this.map instanceof RangeMap) this.clearRangeTargets();
+    for (const e of [...this.enemies]) {
+      const idx = this.enemies.indexOf(e);
+      if (idx >= 0) this.enemies.splice(idx, 1);
+      this.registry.unregister(e);
+      e.dispose();
+    }
+    for (const d of [...this.lootDrops]) {
+      const idx = this.lootDrops.indexOf(d);
+      if (idx >= 0) this.lootDrops.splice(idx, 1);
+      d.dispose();
+    }
+
+    // 2. swap the map itself (dispose frees ra_*/wall/ground/... meshes)
+    this.map.dispose();
+    this.map = toRange ? new RangeMap(this.scene) : new TestArena(this.scene);
+    this.map.build();
+    this.saveMapChoice(name);
+
+    // 3. pathfinding for the next wave / enemy spawn
+    this.pathfinder = new PathGrid(GameConfig.arena.size, 1.0, this.map.getColliders());
+    this.enemyBuilder.setPathfinder(this.pathfinder);
+
+    // 4. re-point the collision resolvers (player + squad bots + pvp team)
+    const colliders = this.map.getColliders();
+    const check = (pos: Vector3) => resolveCollision(pos, colliders, GameConfig.player.collisionRadius);
+    this.player.controller.setCollisionCheck(check);
+    for (const a of this.squad.slots) if (a) a.controller.setCollisionCheck(check);
+    for (const a of this.pvpTeam.actors()) a.controller.setCollisionCheck(check);
+
+    // 5. player: new respawn point, move, face down the range
+    const spawn = this.map.playerSpawn.clone();
+    spawn.y = GameConfig.player.eyeHeight;
+    this.player.setRespawnPoint(spawn);
+    this.player.controller.teleport(spawn);
+    this.player.controller.setLookDir(new Vector3(0, 0, 1));
+
+    // 6. wave/mode gating: the range is quiet; the arena resumes waves for
+    //    an active run (autoStart) and a live PvP mode stops on either swap
+    if (this.modeManager.active) this.modeManager.stop();
+    this.spawner.reset();
+    if (!toRange && this.profile && GameConfig.waves.autoStart) this.spawner.start();
+
+    // 7. the range's destructible targets
+    if (toRange) this.spawnRangeTargets();
+
+    return toRange
+      ? `on the RANGE — ${this.rangeTargets.length} targets at 10–70 m (two rows), 2 s re-erect; waves OFF. 'gamemap arena' goes back`
+      : 'on the ARENA — waves resume, dummies reappear at the next run start';
   }
 
   /** Living squad members (player + bots) — the enemy brains' target list
@@ -1533,6 +1697,30 @@ export class Game {
       }
     });
     reg.registerCommand('World', {
+      name: 'gamemap',
+      usage: 'gamemap <arena|range>',
+      desc: 'hot-swap the map (persisted — a reboot lands on it). arena = waves; range = the 10–70 m weapon-tuning sandbox (quiet: no waves)',
+      run: (args) => {
+        const v = (args[0] ?? '').toLowerCase();
+        if (v !== 'arena' && v !== 'range') return 'usage: gamemap <arena|range>';
+        return this.swapMap(v === 'range');
+      }
+    });
+    reg.registerCommand('World', {
+      name: 'range',
+      usage: 'range reset',
+      desc: 'range sandbox tools — reset: re-erect every target immediately (skip the 2 s)',
+      run: (args) => {
+        if ((args[0] ?? '').toLowerCase() !== 'reset') return 'usage: range reset';
+        return this.reErectRangeTargets();
+      }
+    });
+    reg.registerReadout('World', {
+      name: 'map',
+      get: () =>
+        `${this.map.name}${this.isRange() ? ' (sandbox — no waves)' : ''} · targets ${this.rangeTargets.length} · ${this.player.respawnPoint.x.toFixed(0)},${this.player.respawnPoint.z.toFixed(0)}`
+    });
+    reg.registerCommand('World', {
       name: 'mode',
       usage: 'mode <tdm|ctf|tpc|pve>',
       desc: 'switch the live game mode',
@@ -1745,6 +1933,13 @@ export class Game {
       else if (kb.pressed('weapon2')) this.weapons.switchTo(1);
       else if (kb.pressed('weapon3')) this.weapons.switchTo(2);
     }
+    // reload (2026-12-04, user: "weapons need to reload.. Press R to
+    // Reload"): the R edge starts a mag swap on the active weapon. An
+    // empty mag also auto-starts one after the last round, so a fired-out
+    // gun never sits dry waiting for R.
+    if (kb && this.profile && !this.hud.mapOpen && !this.inventoryScreen && !this.settingsScreen && !this.consoleOpen && !this.builderScreen) {
+      if (kb.pressed('reload')) this.weapons.currentWeapon?.startReload();
+    }
     // melee (2026-12-03, task 15 slice 1): edge-triggered from the `melee`
     // keybind (default Digit9/KeyV), same screen gates as the weapon swap.
     // The punch telegraphs for `windup`, then fans short rays across the
@@ -1796,10 +1991,10 @@ export class Game {
     // closing the window").
     {
       const p = this.player;
-      const half = GameConfig.arena.size / 2 + 2;
-      if (Math.abs(p.position.x) > half || Math.abs(p.position.z) > half || p.position.y < -5) {
-        p.teleportTo(p.respawnPoint);
+      if (this.map.outOfBounds(p.position)) {
+        // log BEFORE the teleport (the net's value is the escape vector)
         inputProbe.note({ e: 'oob', x: p.position.x, y: p.position.y, z: p.position.z });
+        p.teleportTo(p.respawnPoint);
       }
     }
     this.squad.update(dt);
@@ -1808,6 +2003,8 @@ export class Game {
     // enemies (task 10): dummies are static no-ops; built enemies run their
     // brains (wander/chase/attack over the pathfinder)
     for (const e of this.enemies) e.update(dt);
+    // range targets (2026-12-04): death → 2 s → re-erect (self-managed)
+    for (const t of this.rangeTargets) t.update(dt);
     // PvE wave loop (task 11): the spawner ticks ONLY while no PvP mode is
     // running (a TDM match must not be fed by the wave spawner). The row
     // mirrors the live state; the moment banners ride the bus events.
@@ -1948,6 +2145,8 @@ export class Game {
     this.settingsScreen?.dispose();
     this.inventoryScreen?.dispose();
     this.mainMenu?.dispose();
+    for (const t of this.rangeTargets) t.dispose();
+    this.rangeTargets = [];
     this.player.dispose();
     this.weapons.dispose();
     this.melee.dispose();

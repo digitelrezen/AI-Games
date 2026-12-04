@@ -88,8 +88,12 @@ export const DEFAULT_KEYBINDS: KeybindConfig = {
   // 3=heavy. Edge-triggered by the Game via pressed(); rebindable.
   weapon1: { keys: ['Digit1'], mode: 'hold' },
   weapon2: { keys: ['Digit2'], mode: 'hold' },
-  weapon3: { keys: ['Digit3'], mode: 'hold' }
-  // task 9: ability1/ability2/ability3, interact, reload, ...
+  weapon3: { keys: ['Digit3'], mode: 'hold' },
+  // Reload (2026-12-04, user: "weapons need to reload.. Press R to Reload").
+  // Edge-triggered by the Game via pressed() (hold mode, like map/inventory
+  // — the press edge is what matters); rebindable like everything else.
+  reload: { keys: ['KeyR'], mode: 'hold' }
+  // task 9: ability1/ability2/ability3, interact, ...
 };
 
 const STORAGE_KEY = 'cop.keybinds.v1';

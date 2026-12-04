@@ -223,6 +223,13 @@ export class PlayerController {
     this.pitch = 0;
   }
 
+  /** Re-point the collision resolver (map hot-swap, 2026-12-04): the
+   *  resolver closes over the OLD map's colliders array, so a map swap
+   *  must hand the actor the new map's live array. */
+  setCollisionCheck(fn: (pos: Vector3) => Vector3): void {
+    this.collisionCheck = fn;
+  }
+
   teleport(pos: Vector3): void {
     this.position.copyFrom(pos);
     this.velocity.set(0, 0, 0);

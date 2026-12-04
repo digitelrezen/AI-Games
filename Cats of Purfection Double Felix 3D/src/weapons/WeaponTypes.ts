@@ -54,6 +54,11 @@ export interface WeaponDef {
   pellets?: number;
   /** tracer/flash color (hex) */
   tracer?: string;
+  /** Magazine size in rounds (2026-12-04, user: "weapons need to reload,
+   *  press R to reload"). undefined = no mag (melee / future). */
+  magSize?: number;
+  /** Seconds a reload takes (R). undefined = 2.0 default. */
+  reloadTime?: number;
   /** procedural viewmodel variant (placeholder art; also the behavior key) */
   model: WeaponModel;
   /**

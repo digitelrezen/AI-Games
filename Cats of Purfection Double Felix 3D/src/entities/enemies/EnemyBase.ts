@@ -85,6 +85,12 @@ export abstract class EnemyBase extends EntityBase implements Combatant {
     this.finalizeDeath();
   }
 
+  /** Clear the once-guard (RangeTarget respawn: the same entity dies and
+   *  re-erects many times on one station). */
+  resetDeath(): void {
+    this.deathFired = false;
+  }
+
   /** Connect the per-part death rule to this entity's body (if it has
    *  one). The body reports a satisfied rule once; the kill then flows
    *  through partDeathKill → finalizeDeath → die(). */

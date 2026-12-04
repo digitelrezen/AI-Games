@@ -46,6 +46,8 @@ export class HUD {
   /** Seconds left on an auto-hiding banner (wave/level moments). */
   private bannerTimer = 0;
   private getWeaponName: () => string;
+  /** '' = hide the row (melee / magless weapon). */
+  private getAmmo: () => string;
 
   // map panel (top-left)
   private mapPanel: Rectangle;
@@ -181,11 +183,13 @@ export class HUD {
     canvas: HTMLCanvasElement,
     eventBus: EventBus,
     getWeaponName: () => string,
+    getAmmo: () => string,
     player: Actor,
     squadStats: () => [number, number],
     mapData: () => HudMapData
   ) {
     this.getWeaponName = getWeaponName;
+    this.getAmmo = getAmmo;
     this.player = player;
     this.squadStats = squadStats;
     this.mapData = mapData;
@@ -255,7 +259,7 @@ export class HUD {
     // on its own (the full list stays one Esc away in the KEYBINDS page).
     const hint = new TextBlock(
       'hint',
-      'WASD move · RMB aim · 1/2/3 weapons · 9 melee · C crouch · Space jump · Esc menu'
+      'WASD move · RMB aim · 1/2/3 weapons · R reload · 9 melee · C crouch · Space jump · Esc menu'
     );
     hint.fontSize = 14;
     hint.color = '#ffffff88';
@@ -642,7 +646,11 @@ export class HUD {
     }
 
     this.updateMap();
-    this.weaponText.text = this.getWeaponName();
+    // weapon + ammo on one line (2026-12-04 reload): "AK47  28/30" or
+    // "AK47  RELOADING 45%" — one line because Babylon v8 TextBlock has no
+    // bottomInPixels, so a second bottom-anchored row can't offset.
+    const ammo = this.getAmmo();
+    this.weaponText.text = ammo ? `${this.getWeaponName()}   ${ammo}` : this.getWeaponName();
   }
 
   /** Refresh the map/radar dots from world positions. */
