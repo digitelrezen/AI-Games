@@ -69,6 +69,13 @@ export class HUD {
   private chBot: Rectangle;
   private chLeft: Rectangle;
   private chRight: Rectangle;
+  /** "Mouse not captured" notice (2026-12-04, user: "i keep losing mouse
+   *  focus.. i slide hold shift and then left click i get a file manager
+   *  window opening" — the lock had been lost, the free-mouse click
+   *  leaked to the desktop). Shown while in gameplay with input enabled
+   *  but the pointer UN-locked, so the user re-captures instead of
+   *  shooting into the OS. */
+  private lockNotice: TextBlock;
   /** Control-hint life: seconds left visible before the 2 s fade starts.
    *  Reset by showHint() on every run start (Game.beginRun). */
   private hintTimer = 10;
@@ -137,6 +144,8 @@ export class HUD {
     this.weaponText.heightInPixels = this.sx(28);
     const hint = this.texture.getControlByName('hint') as TextBlock;
     if (hint) hint.fontSize = this.sx(14);
+    this.lockNotice.fontSize = this.sx(18);
+    this.lockNotice.topInPixels = -this.sx(90);
     // reticle geometry (base 1080p values, scaled like everything else)
     const ret = [
       [this.chDot, 0, 0, 3, 3],
@@ -254,6 +263,21 @@ export class HUD {
     hint.verticalAlignment = Control.VERTICAL_ALIGNMENT_BOTTOM;
     hint.isPointerBlocker = false;
     this.texture.addControl(hint);
+
+    // "mouse not captured" notice — sits above the reticle, amber so it
+    // reads as a warning, dead-quiet when the lock is held (update()).
+    this.lockNotice = new TextBlock(
+      'lockNotice',
+      'MOUSE NOT CAPTURED — CLICK TO CAPTURE'
+    );
+    this.lockNotice.fontSize = this.sx(18);
+    this.lockNotice.color = '#ffd166';
+    this.lockNotice.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+    this.lockNotice.verticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
+    this.lockNotice.topInPixels = -this.sx(90); // above the reticle
+    this.lockNotice.isPointerBlocker = false;
+    this.lockNotice.isVisible = false;
+    this.texture.addControl(this.lockNotice);
 
     // reticle (2026-12-04 — replaces the single "+" TextBlock; user:
     // "ADS should give you a better crosshair"): a centre dot + four
@@ -543,6 +567,18 @@ export class HUD {
     const [alive, total] = this.squadStats();
     this.squadText.text = `SQUAD ${alive}/${total}`;
     if (!this.player.isOutOfAction) this.hpText.text = `HP ${Math.max(0, Math.ceil(this.player.hp))}/${this.player.maxHp}`;
+
+    // "mouse not captured" notice (2026-12-04): in gameplay, input
+    // enabled, pointer UN-locked (lock lost / re-capture refused) — the
+    // user's clicks would leak to the desktop, so make the state LOUD
+    // instead. Suppressed while downed (the down overlay owns the screen)
+    // and while GUI screens hold the mouse (inputEnabled false covers it).
+    {
+      const c = this.player.controller;
+      const wantNotice = !!(c && c.inputEnabled && !c.isLocked) &&
+        !this.player.isDowned && !this.player.isOutOfAction;
+      this.lockNotice.isVisible = wantNotice;
+    }
 
     // auto-hiding banner (task 11): wave/level announcements clear after a
     // few seconds — but NOT when the player went down meanwhile, because

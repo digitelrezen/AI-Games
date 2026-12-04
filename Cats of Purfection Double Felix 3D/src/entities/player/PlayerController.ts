@@ -140,6 +140,7 @@ export class PlayerController {
 
     canvas.addEventListener('click', this.onCanvasClick);
     document.addEventListener('pointerlockchange', this.onLockChange);
+    document.addEventListener('pointerlockerror', this.onLockError);
     document.addEventListener('mousemove', this.onMouseMove);
   }
 
@@ -351,6 +352,16 @@ export class PlayerController {
     // FOV and slow the movement while the bound button is held. Never
     // active during a slide (the slide owns the body) or in preview.
     this.ads = this.inputEnabled && this.input.isDown('ads') && !this.isSliding;
+    // Auto re-capture: after a REFUSED lock request, retry once Chrome's
+    // ~1.25 s cooldown has expired — no perfect click required (a click
+    // still works and is more reliable). The HUD shows the "mouse not
+    // captured" notice until this succeeds.
+    if (
+      this.inputEnabled && !this.isLocked && this.lockFailedAt > 0 &&
+      performance.now() - this.lockFailedAt > 1400
+    ) {
+      this.requestLock(true);
+    }
     const baseSpeed =
       (sprinting ? this.stat('sprintSpeed', cfg.sprintSpeed) : this.stat('walkSpeed', cfg.walkSpeed)) *
       (this.crouching ? mv.crouch.speedScale : 1) *
@@ -483,15 +494,58 @@ export class PlayerController {
 
   // ------------------------------------------------------------------ input
 
+  // Pointer-lock state machine. Chrome blocks a PROGRAMMATIC re-request
+  // for ~1.25 s after the lock is released, and every FAILED request
+  // restarts that cooldown — so a user rapidly re-clicking after an
+  // Esc/menu can fail the lock FOREVER (user 2026-12-04: "sometimes i
+  // cannot get back in after going to the menu"). Rules: requests are
+  // throttled to one per 1.3 s (never re-triggering the cooldown), a
+  // refused request (pointerlockerror) is retried ONCE the cooldown has
+  // expired, and losing the lock clears every held button so nothing
+  // (sprint/ADS) can latch.
+  private lastLockRequestAt = 0;
+  private lockFailedAt = 0;
+  private unlockedAt = 0;
+  /** True for ~1.5 s after ANY lock loss — lets Game open-menu logic
+   *  tell "Esc while playing" from "menu opened from a GUI screen". */
+  get recentlyUnlocked(): boolean {
+    return this.unlockedAt > 0 && performance.now() - this.unlockedAt < 1500;
+  }
+
+  /** Request pointer lock, gated + throttled (see above). `force` bypasses
+   *  the throttle for deliberate re-captures (menu RESUME). */
+  requestLock(force = false): void {
+    if (this.isLocked || !this.inputEnabled) return;
+    const now = performance.now();
+    if (!force && now - this.lastLockRequestAt < 1300) return;
+    this.lastLockRequestAt = now;
+    this.canvas.requestPointerLock();
+  }
+
+  private onLockError = (): void => {
+    // Request refused (cooldown / no user activation). Record it — the
+    // update loop retries after the cooldown; drop held buttons (we can't
+    // trust the hand state after a refused capture).
+    this.lockFailedAt = performance.now();
+    this.input.clearHeld();
+  };
+
   private onCanvasClick = (): void => {
     // gated: while the creation screen (or console) is up, clicks must NOT
     // capture the pointer — the GUI needs a free mouse
-    if (!this.isLocked && this.inputEnabled) this.canvas.requestPointerLock();
+    if (!this.isLocked && this.inputEnabled) this.requestLock();
   };
 
   private onLockChange = (): void => {
-    // Losing pointer lock (Esc) drops all held keys so nothing sticks.
-    if (!this.isLocked) this.input.clearHeld();
+    if (this.isLocked) {
+      this.unlockedAt = 0;
+      this.lockFailedAt = 0;
+      this.lastLockRequestAt = 0;
+    } else {
+      // Losing pointer lock (Esc) drops all held keys so nothing sticks.
+      this.unlockedAt = performance.now();
+      this.input.clearHeld();
+    }
   };
 
   private onMouseMove = (e: MouseEvent): void => {
@@ -505,6 +559,7 @@ export class PlayerController {
   dispose(): void {
     this.canvas.removeEventListener('click', this.onCanvasClick);
     document.removeEventListener('pointerlockchange', this.onLockChange);
+    document.removeEventListener('pointerlockerror', this.onLockError);
     document.removeEventListener('mousemove', this.onMouseMove);
     this.input.dispose();
     this.camera.dispose();

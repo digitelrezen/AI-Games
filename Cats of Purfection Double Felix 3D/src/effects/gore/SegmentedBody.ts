@@ -84,6 +84,29 @@ export const COARSE_CASCADE: Record<SegmentName, SegmentName[]> = {
   tail: []
 };
 
+/** Fine-part damage cascade (2026-12-04, user: "i shot the thigh out..
+ * the calf and foot were still moving towards me even though i shot
+ * the calf out"). A limb's fine units are FLAT siblings under the coarse
+ * limb node (thigh/calf/foot each hang off the leg node directly), so
+ * severing one does NOT structurally take the ones below it — the damage
+ * layer must sever them explicitly. A blown-out upper part takes
+ * everything further down the same limb: no dangling feet/hands left
+ * swinging on the gait. */
+export const FINE_CHAIN: Record<LimbPart, LimbPart[]> = {
+  shoulderL: ['elbowL', 'handL'],
+  elbowL: ['handL'],
+  handL: [],
+  shoulderR: ['elbowR', 'handR'],
+  elbowR: ['handR'],
+  handR: [],
+  hipL: ['kneeL', 'footL'],
+  kneeL: ['footL'],
+  footL: [],
+  hipR: ['kneeR', 'footR'],
+  kneeR: ['footR'],
+  footR: []
+};
+
 const ALL_PARTS: Record<string, PartName> = Object.fromEntries(
   PART_NAMES.map((p) => [p, p])
 );

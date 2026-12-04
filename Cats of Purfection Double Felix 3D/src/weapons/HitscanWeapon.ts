@@ -56,6 +56,8 @@ export class HitscanWeapon extends WeaponBase {
 
   /** World-space muzzle point (fire origin — see WeaponBase). */
   override muzzlePosition(): Vector3 {
+    // force the chain: the root may have moved THIS frame (ADS lerp) and
+    // v9's cached world matrix would lag a frame (see fire())
     this.muzzle.computeWorldMatrix(true);
     return this.muzzle.getAbsolutePosition();
   }
@@ -83,6 +85,15 @@ export class HitscanWeapon extends WeaponBase {
     this.flash = MeshBuilder.CreateSphere(`hm_flashmesh_${def.id}`, { diameter: 0.09 }, scene);
     this.flash.material = this.flashMat;
     this.flash.parent = this.muzzle;
+    // NON-IDENTITY local transform on purpose (v9.38): a child whose local
+    // matrix is the identity hits Matrix.multiplyToRef's identity fast
+    // path, which can leave its WORLD matrix stale on the GPU while the
+    // parent moves — the flash froze at the hip-fire spot while ADS
+    // raised the gun (user 2026-12-04: "the muzzle flash is center bottom
+    // of screen not the end of the barrel" while aiming). The muzzle node
+    // carries no rotation, so its +Z is the barrel axis: the small forward
+    // offset both defeats the fast path and reads as gas leaving the tip.
+    this.flash.position = new Vector3(0, 0, 0.035);
     this.flash.setEnabled(false);
   }
 
@@ -446,8 +457,11 @@ export class HitscanWeapon extends WeaponBase {
     if (!this.canFire) return false;
     this.cooldown = 1 / this.fireRate;
 
-    // muzzle flash
+    // muzzle flash — force a fresh world matrix the same frame the root
+    // moved (ADS): without it the flash rendered at the hip-fire spot
+    // (identity-local fast path + v9 matrix caching).
     this.flash.setEnabled(true);
+    this.flash.computeWorldMatrix(true);
     this.flashTimer = 0.05;
 
     // hitscan raycast (viewmodel meshes are isPickable=false)
@@ -455,6 +469,10 @@ export class HitscanWeapon extends WeaponBase {
     // independently, each hit routes through the normal DamagePipeline —
     // extra pellets landing on a dead target keep tearing the corpse apart.
     const pellets = this.def.pellets ?? 1;
+    // force the chain: the root may have moved THIS frame (ADS lerp) and
+    // the cached world matrix would put the tracers one frame behind the
+    // visible muzzle.
+    this.muzzle.computeWorldMatrix(true);
     const muzzlePos = this.muzzle.getAbsolutePosition();
     for (let i = 0; i < pellets; i++) {
       const dir = direction.clone();

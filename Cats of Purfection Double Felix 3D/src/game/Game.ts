@@ -114,6 +114,11 @@ export class Game {
   private inventoryScreen: InventoryScreen | null = null;
   /** Paused main menu (2026-12-03, Esc) — lazily created, one at a time. */
   private mainMenu: MainMenuScreen | null = null;
+  /** True when the pause menu was opened from LOCKED gameplay (user Esc
+   *  while playing) — RESUME then re-captures the mouse itself, instead
+   *  of waiting for the next canvas click (user 2026-12-04: "sometimes i
+   *  cannot get back in after going to the menu"). */
+  private menuWasLocked = false;
   /** Console visibility at menu-open time (restored on close). */
   private menuWasConsole = false;
   /** Creation panel up at menu-open time (parked; restored on close). */
@@ -570,6 +575,11 @@ export class Game {
    */
   openMainMenu(): void {
     if (this.mainMenu || this.settingsScreen || this.inventoryScreen || this.builderScreen) return;
+    // Capture the lock state BEFORE releasing it (Esc releases the lock
+    // on the same keypress — Chrome may or may not have applied it by the
+    // time our handler runs, hence the controller's short recent-loss
+    // window): a menu opened from locked gameplay re-captures on RESUME.
+    this.menuWasLocked = this.player.controller.isLocked || this.player.controller.recentlyUnlocked;
     if (document.pointerLockElement) document.exitPointerLock();
     this.player.controller.inputEnabled = false;
     this.menuWasConsole = this.devConsole.isVisible;
@@ -592,8 +602,13 @@ export class Game {
     this.mainMenu.open();
   }
 
-  /** Close the menu and restore the world to the state it had. */
-  closeMainMenu(): void {
+  /** Close the menu and restore the world to the state it had.
+   *  `restoreLock` (RESUME only): when the menu was opened from locked
+   *  gameplay, re-capture the mouse right away — this runs inside the
+   *  RESUME click's user activation, so Chrome accepts the request and
+   *  the player is aiming on the first frame back instead of hunting
+   *  for the canvas with a free mouse. */
+  closeMainMenu(restoreLock = true): void {
     if (!this.mainMenu) return;
     this.mainMenu.dispose();
     this.mainMenu = null;
@@ -608,6 +623,8 @@ export class Game {
     this.menuWasCreation = false;
     this.player.controller.inputEnabled = true;
     this.canvas.focus();
+    if (restoreLock && this.menuWasLocked) this.player.controller.requestLock(true);
+    this.menuWasLocked = false;
   }
 
   /** ADMIN PANEL from the menu: the dev console itself (same ADT). Its own
@@ -626,7 +643,7 @@ export class Game {
    */
   private returnToSelect(): void {
     if (!this.profile) return;
-    this.closeMainMenu();
+    this.closeMainMenu(false); // class select needs a free mouse
     if (document.pointerLockElement) document.exitPointerLock();
     this.player.controller.inputEnabled = false;
     this.player.controller.preview = true;
@@ -639,7 +656,7 @@ export class Game {
   /** RESTART: same character, fresh run (waves/score reset, profile kept). */
   private restartRun(): void {
     if (!this.profile) return;
-    this.closeMainMenu();
+    this.closeMainMenu(false); // the fresh run re-locks on the first canvas click
     if (document.pointerLockElement) document.exitPointerLock();
     this.player.controller.inputEnabled = false;
     this.player.controller.preview = true;
@@ -651,7 +668,7 @@ export class Game {
   /** EXIT: close the tab (browsers may block scripted close — the user
    *  then closes it by hand). */
   private exitToDesktop(): void {
-    this.closeMainMenu();
+    this.closeMainMenu(false);
     window.close();
   }
 
@@ -1303,8 +1320,8 @@ export class Game {
     });
     reg.registerCommand('Enemies', {
       name: 'chop',
-      usage: 'chop <part> [dummy|enemy]',
-      desc: 'chop a body part off a dummy (default) or the nearest live enemy (gore test) — head/torso/arms/legs/tail or the fine parts shoulder/elbow/hand/hip/knee/foot (L/R). Rule: head = death, two coarse parts = death.',
+      usage: 'chop <part> [dummy|enemy|<name>] — name e.g. enemy_scrapper_3 (or scrapper_3)',
+      desc: 'chop a body part off a dummy (default), the nearest live enemy, or a named enemy — head/torso/arms/legs/tail or the fine parts shoulder/elbow/hand/hip/knee/foot (L/R). Rule: head = death, two coarse parts = death. Upper fine parts cascade down the limb (thigh -> calf -> foot).',
       run: (args) => {
         // case-insensitive match against the part names ('armL' typed any-case
         // — the old toLowerCase() broke them)
@@ -1319,7 +1336,20 @@ export class Game {
         // the ROOT name carries the dummy_/enemy_ prefix
         const dummies = segmented.filter((e) => e.root.name.startsWith('dummy_'));
         const foes = segmented.filter((e) => !e.root.name.startsWith('dummy_'));
-        const pool = which === 'enemy' ? foes : which === 'dummy' ? dummies : dummies.length ? dummies : foes;
+        // target: 'dummy' / 'enemy' pools, or a NAME — exact display-id match
+        // ('enemy_scrapper_3') or suffix match ('scrapper_3'); anything else
+        // falls back to the dummy pool (the historic default).
+        let pool = segmented;
+        if (which === 'enemy') pool = foes.filter((e) => !e.isDead); // never chop corpses
+        else if (which === 'dummy') pool = dummies;
+        else if (which) {
+          pool = segmented.filter(
+            (e) => e.name.toLowerCase() === which || e.name.toLowerCase().endsWith('_' + which)
+          );
+          if (pool.length === 0) pool = dummies.length ? dummies : foes;
+        } else {
+          pool = dummies.length ? dummies : foes;
+        }
         // nearest to the player (ties broken by list order)
         let target = null;
         let bestD = Infinity;

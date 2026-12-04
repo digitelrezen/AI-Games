@@ -160,6 +160,15 @@ export class Keybinds implements MovementSource {
       mb.keys = [...DEFAULT_KEYBINDS.melee.keys];
       this.persist();
     }
+    // 2026-12-04: ADS must be HOLD (user: "you should have to hold the
+    // right click to ADS.. and when you let go it goes back to Hip
+    // Fire"). A saved binding that is exactly the default key in TOGGLE
+    // mode is upgraded; a customized binding keeps the user's choice.
+    const ab = this.config.ads;
+    if (ab && ab.mode === 'toggle' && ab.keys.length === 1 && ab.keys[0] === 'Mouse3') {
+      ab.mode = 'hold';
+      this.persist();
+    }
     // 2026-12-03 (second row): the settings UI shows exactly KEY + ALT, so
     // the defaults were trimmed to two keys each. A saved binding whose
     // keys are all inside the LEGACY union for that action (old 3-key
@@ -185,6 +194,10 @@ export class Keybinds implements MovementSource {
     // buttons + touch; window-level so pointer-lock state doesn't matter.
     window.addEventListener('pointerdown', this.onPointerDown);
     window.addEventListener('pointerup', this.onPointerUp);
+    // pointercancel reuses onPointerUp: the OS cancels a pointer operation
+    // (button released outside the window / lock loss mid-press) without
+    // a pointerup — without this a stuck RMB left ADS latched forever
+    // (user 2026-12-04: ADS felt like a toggle).
     window.addEventListener('pointercancel', this.onPointerUp);
     window.addEventListener('blur', this.onBlur);
   }

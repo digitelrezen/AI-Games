@@ -5,6 +5,8 @@ import {
   LIMB_PARTS,
   PART_NAMES,
   COARSE_CASCADE,
+  FINE_CHAIN,
+  type LimbPart,
   type SegmentedBody,
   type PartName,
   type SegmentName
@@ -153,15 +155,18 @@ export class DestructibleBody {
       });
     }
     this.trackPartLoss(part);
-    // Sever cascade (2026-12-04: "shouldnt be able to blow the body out and
-    // still have arms connected") — the upper parts are siblings under the
-    // spine, so without this the torso flies off and the head/arms/tail are
-    // left floating where the body was. Everything physically attached to
-    // the severed unit comes off with it.
-    const cascade: SegmentName[] =
+    // Sever cascade (2026-12-04: "shouldnt be able to blow the body out
+    // and still have arms connected" + "i shot the thigh out.. the calf
+    // and foot were still moving towards me"): everything physically
+    // attached to the severed unit comes off with it. Coarse parts take
+    // their spine siblings (torso -> head/arms/tail); FINE parts take
+    // the parts further down their limb (thigh -> calf -> foot,
+    // shoulder -> forearm -> hand) — the flat-sibling structure means
+    // none of this happens on its own.
+    const cascade: PartName[] =
       (SEGMENT_NAMES as string[]).includes(part as string)
         ? COARSE_CASCADE[part as SegmentName]
-        : [];
+        : FINE_CHAIN[part as LimbPart] ?? [];
     for (const child of cascade) {
       if (this.body.isSevered(child)) continue;
       const cn = this.body.sever(child);
@@ -171,7 +176,10 @@ export class DestructibleBody {
       } else {
         this.gore.spawnBloodSpray(point, dir, 1.5);
         this.gore.spawnBloodPool(point, 0.25);
-        this.gore.launchDebris(cn, point, dir, impulseScale * 0.8, {
+        // fine cascades (calf/foot, hand) are small pieces — lighter
+        // impulse so they scatter with the parent instead of rocketing
+        const isFine = !(SEGMENT_NAMES as string[]).includes(child as string);
+        this.gore.launchDebris(cn, point, dir, impulseScale * (isFine ? 0.55 : 0.8), {
           owner: this.body.key,
           onLand: (p) => this.gore.spawnBloodPool(p, 0.3)
         });
