@@ -13,7 +13,7 @@ export type WeaponRole = 'primary' | 'special' | 'heavy';
 
 export const WEAPON_ROLES: WeaponRole[] = ['primary', 'special', 'heavy'];
 
-export type WeaponModel = 'pistol' | 'smg' | 'mg' | 'launcher';
+export type WeaponModel = 'pistol' | 'smg' | 'mg' | 'shotgun' | 'compact' | 'ak47' | 'm16' | 'sniper' | 'launcher';
 
 export interface WeaponDef {
   id: string;
@@ -27,6 +27,14 @@ export interface WeaponDef {
   range: number;
   /** aim spread in radians (hitscan jitter) */
   spread?: number;
+  /**
+   * Pellets per trigger (1/undefined = a single ray). `damage` is ALWAYS
+   * per ray/pellet — a shotgun is 10 pellets × its damage, each ray
+   * spreading independently, each hit routed through the normal
+   * DamagePipeline (extra pellets on a dead target keep tearing the corpse
+   * apart — the blow-apart spectacle).
+   */
+  pellets?: number;
   /** tracer/flash color (hex) */
   tracer?: string;
   /** procedural viewmodel variant (placeholder art; also the behavior key) */

@@ -191,17 +191,32 @@ export class HitscanWeapon extends WeaponBase {
     }
     if (hasBox) {
       // center the model on the root origin, then aim + scale it — both act
-      // about that origin, so the center stays put
-      content.position.set(-(minX + maxX) / 2, -(minY + maxY) / 2, -(minZ + maxZ) / 2);
+      // about that origin, so the center stays put.
+      //
+      // v9.38 TRS pitfall (traced 2026-12-04 in transformNode.pure.js):
+      // field writes (`node.rotation.y = x`) never set the value-object
+      // _isDirty flags, so `_isSynchronized()` keeps returning true and the
+      // world matrix is never recomposed — the model renders in its authored
+      // orientation forever. Object-assignment setters (the exact API the
+      // glTF loader's _LoadTransform uses: `node.position = v`,
+      // `node.rotationQuaternion = q`) call `_markAsDirtyInternal()`, and a
+      // node that has not rendered yet composes them on its first
+      // computeWorldMatrix. These assignments therefore run ONCE here at
+      // load time, before the node's first frame; mutating these nodes
+      // after they have rendered is unreliable in v9.
+      content.position = new Vector3(-(minX + maxX) / 2, -(minY + maxY) / 2, -(minZ + maxZ) / 2);
       const longest = Math.max(maxX - minX, maxY - minY, maxZ - minZ);
       const s = fit.scale ?? (longest > 0 ? 0.42 / longest : 1);
-      root.scaling.set(s, s, s);
-      root.rotation.x = fit.rotX ?? 0;
-      root.rotation.y = fit.rotY ?? 0;
-      root.rotation.z = fit.rotZ ?? 0;
-      root.position.set(...(fit.pos ?? [0, 0, 0]));
+      root.scaling = new Vector3(s, s, s);
+      const rotY = fit.rotY ?? 0;
+      const rotX = fit.rotX ?? 0;
+      const rotZ = fit.rotZ ?? 0;
+      if (rotX || rotY || rotZ) {
+        root.rotationQuaternion = Quaternion.RotationYawPitchRoll(rotY, rotX, rotZ);
+      }
+      root.position = new Vector3(...(fit.pos ?? [0, 0, 0]));
     } else {
-      root.position.set(...(fit.pos ?? [0, 0, 0]));
+      root.position = new Vector3(...(fit.pos ?? [0, 0, 0]));
     }
     // NO container.dispose(): v9.38 AssetContainer.dispose() disposes EVERY
     // entry in container.rootNodes — i.e. the whole model we just
@@ -271,6 +286,56 @@ export class HitscanWeapon extends WeaponBase {
         this.muzzle.position.set(0, 0.015, 0.5);
         break;
       }
+      case 'compact': {
+        // small pistol (user 2026-12-03: "something that is small")
+        box('slide', 0.045, 0.05, 0.2, '#2b2f36', [0, 0, 0]);
+        box('frame', 0.04, 0.04, 0.15, '#3a4048', [0, -0.04, 0.02]);
+        box('grip', 0.04, 0.1, 0.055, '#1d2026', [0, -0.1, -0.07], 0.25);
+        box('sil', 0.028, 0.028, 0.12, '#14171c', [0, 0.012, 0.16]);
+        this.muzzle.position.set(0, 0.012, 0.22);
+        break;
+      }
+      case 'ak47': {
+        // auto rifle (user 2026-12-04: "ass ak 47 and m16 to primay as auto rifles")
+        box('body', 0.055, 0.08, 0.3, '#3a3227', [0, 0, 0]);
+        box('barrel', 0.03, 0.03, 0.26, '#2a241d', [0, 0.01, 0.27]);
+        box('mag', 0.045, 0.15, 0.06, '#4d4436', [0, -0.11, 0.04], 0.45);
+        box('stock', 0.05, 0.07, 0.18, '#4d4436', [0, -0.01, -0.24]);
+        box('grip', 0.04, 0.11, 0.05, '#2a241d', [0, -0.09, -0.06], 0.2);
+        this.muzzle.position.set(0, 0.01, 0.4);
+        break;
+      }
+      case 'm16': {
+        // auto rifle, crisper than the AK
+        box('body', 0.05, 0.075, 0.3, '#232b33', [0, 0, 0]);
+        box('barrel', 0.028, 0.028, 0.3, '#1b2229', [0, 0.01, 0.3]);
+        box('mag', 0.04, 0.14, 0.055, '#2f3a45', [0, -0.1, 0.04], -0.1);
+        box('stock', 0.05, 0.075, 0.18, '#2f3a45', [0, -0.005, -0.24]);
+        box('grip', 0.04, 0.11, 0.05, '#1b2229', [0, -0.09, -0.05], 0.2);
+        box('handle', 0.025, 0.04, 0.08, '#2b333d', [0, 0.065, -0.02]);
+        this.muzzle.position.set(0, 0.01, 0.45);
+        break;
+      }
+      case 'shotgun': {
+        // the special shotgun (user 2026-12-03)
+        box('body', 0.065, 0.09, 0.34, '#2e2620', [0, 0, 0]);
+        box('barrel', 0.05, 0.05, 0.3, '#1f1a15', [0, 0.015, 0.32]);
+        box('pump', 0.06, 0.05, 0.14, '#4d4034', [0, -0.035, 0.12]);
+        box('stock', 0.055, 0.09, 0.18, '#4d4034', [0, -0.015, -0.26]);
+        box('grip', 0.045, 0.1, 0.06, '#1f1a15', [0, -0.09, -0.08], 0.2);
+        this.muzzle.position.set(0, 0.015, 0.47);
+        break;
+      }
+      case 'sniper': {
+        // the special sniper rifle (user 2026-12-04: "we will need special sniper rilfe")
+        box('body', 0.05, 0.07, 0.4, '#232b33', [0, 0, 0]);
+        box('barrel', 0.026, 0.026, 0.44, '#1b2229', [0, 0.012, 0.4]);
+        box('scope', 0.04, 0.045, 0.24, '#14171c', [0, 0.075, 0.05]);
+        box('stock', 0.05, 0.08, 0.2, '#2f3a45', [0, -0.01, -0.3]);
+        box('grip', 0.04, 0.11, 0.05, '#1b2229', [0, -0.09, -0.1], 0.2);
+        this.muzzle.position.set(0, 0.012, 0.62);
+        break;
+      }
       case 'launcher': {
         cyl('tube', 0.14, 0.62, '#3a2f28', [0, 0, 0.05]);
         box('body', 0.1, 0.12, 0.3, '#241d18', [0, -0.07, -0.05]);
@@ -292,32 +357,35 @@ export class HitscanWeapon extends WeaponBase {
     this.flashTimer = 0.05;
 
     // hitscan raycast (viewmodel meshes are isPickable=false)
-    const range = this.def.range;
-    const dir = direction.clone();
-    const spread = this.def.spread ?? 0;
-    if (spread > 0) {
-      dir.x += (Math.random() * 2 - 1) * spread;
-      dir.y += (Math.random() * 2 - 1) * spread;
-      dir.z += (Math.random() * 2 - 1) * spread;
-      dir.normalize();
-    }
-    const ray = new Ray(origin, dir, range);
-    const hit = this.scene.pickWithRay(ray);
-
+    // Pellets (shotgun): `damage` is PER ray/pellet; each pellet spreads
+    // independently, each hit routes through the normal DamagePipeline —
+    // extra pellets landing on a dead target keep tearing the corpse apart.
+    const pellets = this.def.pellets ?? 1;
     const muzzlePos = this.muzzle.getAbsolutePosition();
-    const end = hit && hit.pickedPoint ? hit.pickedPoint : origin.add(dir.scale(range));
-    this.spawnTracer(muzzlePos, end);
-
-    if (hit && hit.pickedPoint) {
-      this.spawnImpact(hit.pickedPoint);
-      // mesh must be the picked Mesh INSTANCE — EntityRegistry resolves
-      // instance keys (a name string never matches the Map<Mesh, entity>).
-      this.eventBus.emit(GameEvents.WeaponHit, {
-        point: hit.pickedPoint,
-        mesh: hit.pickedMesh ?? null,
-        damage: this.damage,
-        attacker: this.owner
-      });
+    for (let i = 0; i < pellets; i++) {
+      const dir = direction.clone();
+      const spread = this.def.spread ?? 0;
+      if (spread > 0) {
+        dir.x += (Math.random() * 2 - 1) * spread;
+        dir.y += (Math.random() * 2 - 1) * spread;
+        dir.z += (Math.random() * 2 - 1) * spread;
+        dir.normalize();
+      }
+      const ray = new Ray(origin, dir, this.def.range);
+      const hit = this.scene.pickWithRay(ray);
+      const end = hit && hit.pickedPoint ? hit.pickedPoint : origin.add(dir.scale(this.def.range));
+      this.spawnTracer(muzzlePos, end);
+      if (hit && hit.pickedPoint) {
+        this.spawnImpact(hit.pickedPoint);
+        // mesh must be the picked Mesh INSTANCE — EntityRegistry resolves
+        // instance keys (a name string never matches the Map<Mesh, entity>).
+        this.eventBus.emit(GameEvents.WeaponHit, {
+          point: hit.pickedPoint,
+          mesh: hit.pickedMesh ?? null,
+          damage: this.damage,
+          attacker: this.owner
+        });
+      }
     }
     this.eventBus.emit(GameEvents.WeaponFired, { weapon: this.name });
     return true;

@@ -64,7 +64,7 @@ export const CLASSES: Record<ClassId, ClassPreset> = {
     emissive: '#38bdf8',
     stats: { maxHp: 150, walkSpeed: 4.8, sprintSpeed: 7.5, jumpVelocity: 6.8, damage: 0.9 },
     abilities: ['ironGuard', 'seismicSlam'],
-    loadout: { primary: 'pistol', special: 'mg', heavy: 'launcher' }
+    loadout: { primary: 'pistol', special: 'shotgun', heavy: 'launcher' }
   },
   warlock: {
     id: 'warlock',
@@ -78,7 +78,7 @@ export const CLASSES: Record<ClassId, ClassPreset> = {
     emissive: '#f0abfc',
     stats: { maxHp: 80, walkSpeed: 5.0, sprintSpeed: 8.0, jumpVelocity: 7.5, damage: 1.3 },
     abilities: ['hexBolt', 'soulDrain'],
-    loadout: { primary: 'pistol', special: 'mg', heavy: 'launcher' }
+    loadout: { primary: 'pistol', special: 'shotgun', heavy: 'launcher' }
   },
   hunter: {
     id: 'hunter',
@@ -92,7 +92,7 @@ export const CLASSES: Record<ClassId, ClassPreset> = {
     emissive: '#facc15',
     stats: { maxHp: 100, walkSpeed: 5.5, sprintSpeed: 9.0, jumpVelocity: 7.5, damage: 1.1 },
     abilities: ['quickShot', 'trapLine'],
-    loadout: { primary: 'smg', special: 'mg', heavy: 'launcher' }
+    loadout: { primary: 'smg', special: 'shotgun', heavy: 'launcher' }
   }
 };
 
@@ -102,8 +102,14 @@ export const CLASSES: Record<ClassId, ClassPreset> = {
  * structurally typed. Every class-preset loadout id must resolve here.
  * 2026-12-03: the Hex Staff was replaced by a Machine Gun (user: "no staffs
  * or swords for now.. hand guns.. auto rifles.. rocket launchers. machine
- * guns.. common stuff") — the roster is now pistol / smg / mg / launcher.
- * Pre-rack profiles storing 'staff' migrate to the class default (mg).
+ * guns.. common stuff"). 2026-12-04 roster expansion (user: "that is the
+ * auto rifle. machine guns are bigger.. ass ak 47 and m16 to primay as auto
+ * rifles" + "we will need special sniper rilfe"): auto rifles (AK47/M16)
+ * sit in PRIMARY next to pistol/compact/smg; the HEAVY slot got the big
+ * machine gun (k-weapon-machinegunlauncher — the plain k-weapon-machinegun
+ * is an auto rifle and now feeds M16); SPECIAL is the shotgun + sniper.
+ * Pre-rack profiles storing 'staff' (or a now-role-mismatched 'mg' in
+ * special) migrate to the class default (shotgun).
  */
 export const WEAPONS: Record<string, WeaponDef> = {
   pistol: {
@@ -118,6 +124,19 @@ export const WEAPONS: Record<string, WeaponDef> = {
     modelGlb: '/assets/weapons/k-weapon-pistol.glb',
     description: 'The reliable sidearm. Steady fire, honest range.'
   },
+  compact: {
+    id: 'compact',
+    role: 'primary',
+    displayName: 'Compact',
+    fireRate: 7.5,
+    damage: 19,
+    range: 160,
+    spread: 0.006,
+    tracer: '#a3e635',
+    model: 'compact',
+    modelGlb: '/assets/weapons/k-weapon-pistolsilencer.glb',
+    description: 'The small one (user 2026-12-03: "something that is small"). Fast, light, quiet-looking — up close only.'
+  },
   smg: {
     id: 'smg',
     role: 'primary',
@@ -129,22 +148,86 @@ export const WEAPONS: Record<string, WeaponDef> = {
     tracer: '#67e8f9',
     model: 'smg',
     modelGlb: '/assets/weapons/q-guns50-submachinegun-1.glb',
+    // guns50 pack is authored barrel-along +X; +90° yaw turns +X into +Z
+    // (forward) — applied per glTF node at load time (see applyGlb).
+    glbFit: { muzzle: [0, 0.02, 0.3], rotY: Math.PI / 2 },
     description: 'Spray-and-purfect. Shreds up close, fades at range.'
+  },
+  ak47: {
+    id: 'ak47',
+    role: 'primary',
+    displayName: 'AK47',
+    fireRate: 8,
+    damage: 16,
+    range: 200,
+    spread: 0.008,
+    tracer: '#fcd34d',
+    model: 'ak47',
+    modelGlb: '/assets/weapons/q-guns50-assaultrifle-1.glb',
+    // guns50 pack is authored barrel-along +X; +90° yaw turns +X into +Z
+    // (forward) — applied per glTF node at load time (see applyGlb).
+    glbFit: { muzzle: [0, 0.02, 0.35], rotY: Math.PI / 2 },
+    description: 'The auto rifle that never misses the argument. Steady full-auto, hits like a hammer.'
+  },
+  m16: {
+    id: 'm16',
+    role: 'primary',
+    displayName: 'M16',
+    fireRate: 7.5,
+    damage: 17,
+    range: 220,
+    spread: 0.008,
+    tracer: '#e2e8f0',
+    model: 'm16',
+    modelGlb: '/assets/weapons/k-weapon-machinegun.glb',
+    // k-weapon pack is authored barrel-along +Z (forward) — no rotation
+    // needed. (Do NOT add rotY: it would swing this sideways.)
+    glbFit: { muzzle: [0, 0.02, 0.45] },
+    description: 'The other auto rifle (user 2026-12-04: "that is the auto rifle"). Crisp bursts, longer reach than the AK.'
+  },
+  shotgun: {
+    id: 'shotgun',
+    role: 'special',
+    displayName: 'Shotgun',
+    fireRate: 1.8,
+    damage: 9,
+    pellets: 10,
+    range: 70,
+    spread: 0.05,
+    tracer: '#f59e0b',
+    model: 'shotgun',
+    modelGlb: '/assets/weapons/k-weapon-shotgun.glb',
+    glbFit: { muzzle: [0, 0.03, 0.5] },
+    description: 'The special shotgun (user 2026-12-03). Ten pellets in a cone — point-blank it ends the conversation.'
+  },
+  sniper: {
+    id: 'sniper',
+    role: 'special',
+    displayName: 'Sniper',
+    fireRate: 0.75,
+    damage: 95,
+    range: 400,
+    spread: 0.001,
+    tracer: '#c4b5fd',
+    model: 'sniper',
+    modelGlb: '/assets/weapons/k-weapon-sniper.glb',
+    glbFit: { muzzle: [0, 0.02, 0.7] },
+    description: 'The special sniper rifle (user 2026-12-04: "we will need special sniper rilfe"). One shot, long way, big hit.'
   },
   mg: {
     id: 'mg',
-    role: 'special',
-    displayName: 'Machine Gun',
+    role: 'heavy',
+    displayName: 'Heavy MG',
     fireRate: 12,
     damage: 9,
     range: 170,
     spread: 0.012,
     tracer: '#fb7185',
     model: 'mg',
-    modelGlb: '/assets/weapons/k-weapon-machinegun.glb',
-    glbFit: { muzzle: [0, 0.02, 0.45] },
+    modelGlb: '/assets/weapons/k-weapon-machinegunlauncher.glb',
+    glbFit: { muzzle: [0, 0.02, 0.55] },
     description:
-      'A wall of lead (replaced the Hex Staff — user 2026-12-03: no staffs or swords, common guns only). Hold it down.'
+      'The big machine gun (user 2026-12-04: "machine guns are bigger") — replaced the Hex Staff, now in the HEAVY slot. Hold it down.'
   },
   launcher: {
     id: 'launcher',
