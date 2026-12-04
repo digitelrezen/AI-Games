@@ -1,12 +1,19 @@
 /**
  * Player settings (0.2.0): persisted to localStorage, applied live through
  * the onChanged hook (Game wires it: sensitivity/fov → controller, volumes →
- * audio, gore → GoreSystem). The dev panel edits these.
+ * audio, gore → GoreSystem, music on/off → MusicPlayer). The dev panel
+ * edits these.
  */
 export interface GameSettings {
   mouseSensitivity: number;
   sfxVolume: number; // 0..1
   musicVolume: number; // 0..1
+  /** Music on/off (2026-12-04, user: "mute the music ... i just want
+   *  sound fx"). DEFAULT OFF — SFX-only out of the box; the admin panel's
+   *  `music <on|off>` command brings it back. Existing saves without this
+   *  key merge to the default (off), so an old profile doesn't surprise
+   *  the user with music. */
+  musicEnabled: boolean;
   fov: number; // radians
   gore: boolean;
 }
@@ -17,6 +24,9 @@ export const DEFAULT_SETTINGS: GameSettings = {
   mouseSensitivity: 0.0022,
   sfxVolume: 0.8,
   musicVolume: 0.5,
+  // 2026-12-04: music muted by DEFAULT. The volume stays (0.5) so
+  // re-enabling through the admin panel just works.
+  musicEnabled: false,
   fov: 1.05,
   gore: true
 };
@@ -25,6 +35,7 @@ const LIMITS: Record<keyof GameSettings, [number, number]> = {
   mouseSensitivity: [0.0002, 0.02],
   sfxVolume: [0, 1],
   musicVolume: [0, 1],
+  musicEnabled: [0, 1],
   fov: [0.6, 1.6],
   gore: [0, 1]
 };
@@ -47,13 +58,18 @@ export class SettingsSystem {
     return this.values[key];
   }
 
+  /** Typed boolean getter (gore, musicEnabled). */
+  getBool(key: 'musicEnabled' | 'gore'): boolean {
+    return !!this.values[key];
+  }
+
   get all(): GameSettings {
     return { ...this.values };
   }
 
   set(key: keyof GameSettings, value: number | boolean): void {
-    if (key === 'gore') {
-      this.values.gore = !!value;
+    if (key === 'gore' || key === 'musicEnabled') {
+      (this.values as unknown as Record<string, boolean>)[key] = !!value;
     } else {
       const [lo, hi] = LIMITS[key];
       const n = Number(value);

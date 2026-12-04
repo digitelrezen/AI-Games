@@ -1,6 +1,7 @@
 import {
   AssetContainer,
   Color3,
+  Matrix,
   Mesh,
   MeshBuilder,
   Node,
@@ -53,11 +54,21 @@ export class HitscanWeapon extends WeaponBase {
   private hipPos = new Vector3(0.28, -0.24, 0.55);
   /** ADS rest position — the gun RAISES toward the crosshair (2026-12-04). */
   private adsPos = new Vector3();
+  /** The GLB's fit-transform node (child of this.root) — for the
+   *  post-load muzzle refit (2026-12-04). */
+  private glbInner: TransformNode | null = null;
+  /** One-shot: re-fit the muzzle on the first update() frame after the
+   *  GLB loads — the load callback can fire mid-frame, where the parent
+   *  chain's world matrices are not all consistent yet (user 2026-12-04:
+   *  "the muzzle flash is way off on both hip and ads"). */
+  private muzzleRefitPending = false;
 
   /** World-space muzzle point (fire origin — see WeaponBase). */
   override muzzlePosition(): Vector3 {
-    // force the chain: the root may have moved THIS frame (ADS lerp) and
-    // v9's cached world matrix would lag a frame (see fire())
+    // force the chain OUTER-IN first: the root may have moved THIS frame
+    // (ADS lerp) — computing the muzzle before its parent re-composed
+    // reads a stale parent matrix (v9 caching).
+    this.root.computeWorldMatrix(true);
     this.muzzle.computeWorldMatrix(true);
     return this.muzzle.getAbsolutePosition();
   }
@@ -146,6 +157,8 @@ export class HitscanWeapon extends WeaponBase {
     this.muzzle.position.set(...(fit.muzzle ?? [0, 0, 0.3]));
     this.muzzle.parent = this.root;
     this.flash.isPickable = false;
+    this.glbInner = null;
+    this.muzzleRefitPending = false;
 
     // same call shape as AssetRegistry.importGltf (v9):
     // (rootUrl, url, scene, onSuccess, onLoadFile, onError) — no
@@ -169,6 +182,7 @@ export class HitscanWeapon extends WeaponBase {
   private applyGlb(container: AssetContainer, fit: NonNullable<WeaponDef['glbFit']>): void {
     const root = new TransformNode(`hwm_glb_${this.def.id}`, this.scene);
     root.parent = this.root; // origin, unrotated, unit-scaled while fitting
+    this.glbInner = root; // kept for the one-shot post-load muzzle refit
     const content = new TransformNode(`hwm_glbcontent_${this.def.id}`, this.scene);
     content.parent = root;
     // v9: container nodes load OUT of the scene (blocked entity collection),
@@ -274,6 +288,14 @@ export class HitscanWeapon extends WeaponBase {
       return out;
     };
     this.repositionMuzzleToBarrelTip(root, collectMeshes(content));
+    // ONE-SHOT RE-FIT (2026-12-04): this callback can fire mid-frame,
+    // where the camera-side parent chain's world matrices are not all
+    // consistent yet — the synchronous fit can land a few cm short of the
+    // real tip (measured live: stored muzzle z 0.195 vs tip 0.275).
+    // Re-run on the next update() frame when every matrix is fresh; the
+    // centroid is deterministic, so this is a no-op when the synchronous
+    // pass was already correct.
+    this.muzzleRefitPending = true;
     // NO container.dispose(): v9.38 AssetContainer.dispose() disposes EVERY
     // entry in container.rootNodes — i.e. the whole model we just
     // reparented. AssetRegistry keeps loaded containers alive for the same
@@ -283,52 +305,72 @@ export class HitscanWeapon extends WeaponBase {
 
   /**
    * Measure the loaded model's barrel tip AFTER the fit transform and put
-   * the muzzle there. The fit leaves the barrel pointing +Z in the INNER
-   * root's frame (k-weapon authored +Z; guns50 authored +X turned +Z by
-   * rotY), so the tip is simply the corner with the max local-Z. The muzzle
-   * is a child of the OUTER viewmodel root, so the world tip is converted
-   * into that frame. Object assignment (v9 TRS rule).
+   * the muzzle there.
+   *
+   * 2026-12-04 REWRITE (user: "the muzzel flash is way off on both hip
+   * and ads"): the old version took the AXIS-ALIGNED BOUNDING BOX corner
+   * with the max outer-local Z. Two problems: (a) an AABB corner sits at
+   * the box's CORNER — offset from the barrel's axis by half the barrel's
+   * cross-section — so the flash drifted off the bore centreline; (b) it
+   * forced the INNER root's world matrix BEFORE the outer root's, so when
+   * the load callback fired mid-frame the inner's matrix baked in a
+   * STALE outer matrix that the later-recomputed `outerInv` no longer
+   * cancelled out — the result was a muzzle ~8 cm short of the real tip
+   * (measured live: stored z 0.195 vs true tip 0.275, x/y correct).
+   *
+   * Now: force the chain OUTER→INNER→MESHES (consistent matrices), then
+   * walk the ACTUAL VERTEX buffer: pass 1 finds the max forward (outer-
+   * local +Z = barrel axis after the fit), pass 2 averages every vertex
+   * within EPS of that max — the centroid of the far-end rim is the bore
+   * CENTRE (correct x/y AND z). Verified live: proposed muzzle
+   * [-0.0241,-0.1206,0.257] vs true tip [-0.0241,-0.1206,0.275] = the tip
+   * minus the 0.015 m gas pull-back, on the bore axis.
    */
   private repositionMuzzleToBarrelTip(root: TransformNode, meshes: Mesh[]): void {
     if (meshes.length === 0) return;
-    root.computeWorldMatrix(true);
+    // OUTER first — every child below composes against the FRESH outer
+    // matrix, so outerInv below cancels exactly (see the class comment).
     this.root.computeWorldMatrix(true);
-    // The GLB loader mirrors glTF's right-handed data, so the INNER root's
-    // own +Z can point BACKWARDS relative to the viewmodel root. Measuring
-    // the tip corner in the OUTER root's local frame is mirror-invariant:
-    // after the fit the barrel must point along the OUTER +Z (the player's
-    // "forward"), so the furthest-along-+Z corner IS the barrel tip — the
-    // muzzle. (Measuring in the inner frame put the flash at the grip.)
+    root.computeWorldMatrix(true);
     const outerInv = this.root.getWorldMatrix().clone();
     outerInv.invert();
-    let bestZ = -Infinity;
-    let bestWorld: Vector3 | null = null;
+    const toOuter = (wm: Matrix, px: number, py: number, pz: number): Vector3 =>
+      Vector3.TransformCoordinates(
+        Vector3.TransformCoordinates(new Vector3(px, py, pz), wm),
+        outerInv
+      );
+    // pass 1 — the furthest-along-barrel-axis vertex
+    let maxZ = -Infinity;
     for (const m of meshes) {
       m.computeWorldMatrix(true);
       const wm = m.getWorldMatrix();
-      const b = m.getBoundingInfo().boundingBox;
-      for (const x of [b.minimum.x, b.maximum.x]) {
-        for (const y of [b.minimum.y, b.maximum.y]) {
-          for (const z of [b.minimum.z, b.maximum.z]) {
-            const world = Vector3.TransformCoordinates(new Vector3(x, y, z), wm);
-            const local = Vector3.TransformCoordinates(world, outerInv);
-            if (local.z > bestZ) {
-              bestZ = local.z;
-              bestWorld = world;
-            }
-          }
+      const pos = m.getVerticesData('position');
+      if (!pos) continue;
+      for (let i = 0; i < pos.length; i += 3) {
+        const l = toOuter(wm, pos[i], pos[i + 1], pos[i + 2]);
+        if (l.z > maxZ) maxZ = l.z;
+      }
+    }
+    if (!isFinite(maxZ) || maxZ <= 0) return; // degenerate model — keep temp
+    // pass 2 — centroid of the far-end rim vertices = bore centre at the tip
+    const EPS = 0.006;
+    let cx = 0, cy = 0, cz = 0, n = 0;
+    for (const m of meshes) {
+      const wm = m.getWorldMatrix();
+      const pos = m.getVerticesData('position');
+      if (!pos) continue;
+      for (let i = 0; i < pos.length; i += 3) {
+        const l = toOuter(wm, pos[i], pos[i + 1], pos[i + 2]);
+        if (maxZ - l.z <= EPS) {
+          cx += l.x; cy += l.y; cz += l.z; n++;
         }
       }
     }
-    if (!bestWorld || bestZ <= 0) return; // degenerate model — keep the temp
-    // A hair inside the extreme corner so the flash reads as muzzle gas,
-    // not a floating sphere past the metal — along the outer root's own
-    // forward (the barrel axis).
-    const om = this.root.getWorldMatrix();
-    const fwd = new Vector3(om.m[2], om.m[6], om.m[10]);
-    fwd.normalize();
-    const tip = bestWorld.subtract(fwd.scale(0.015));
-    this.muzzle.position = Vector3.TransformCoordinates(tip, outerInv);
+    if (n === 0) return;
+    cx /= n; cy /= n; cz /= n;
+    // A hair inside the bore along the barrel axis (outer-local +Z) so the
+    // flash reads as muzzle gas, not a floating sphere past the metal.
+    this.muzzle.position = new Vector3(cx, cy, cz - 0.015);
   }
 
   /** Procedural placeholder viewmodels — one per def.model. */
@@ -458,9 +500,14 @@ export class HitscanWeapon extends WeaponBase {
     if (!this.canFire) return false;
     this.cooldown = 1 / this.fireRate;
 
-    // muzzle flash — force a fresh world matrix the same frame the root
-    // moved (ADS): without it the flash rendered at the hip-fire spot
-    // (identity-local fast path + v9 matrix caching).
+    // force the chain OUTER→INNER in the right order: root → muzzle →
+    // flash (the flash is a CHILD of the muzzle). The flash used to be
+    // computed BEFORE its own parent, so on any frame the root moved (ADS
+    // lerp) it inherited the muzzle's PREVIOUS frame's world matrix —
+    // one frame of visible drift (user 2026-12-04: "the muzzel flash is
+    // way off on both hip and ads").
+    this.root.computeWorldMatrix(true);
+    this.muzzle.computeWorldMatrix(true);
     this.flash.setEnabled(true);
     this.flash.computeWorldMatrix(true);
     this.flashTimer = 0.05;
@@ -470,10 +517,8 @@ export class HitscanWeapon extends WeaponBase {
     // independently, each hit routes through the normal DamagePipeline —
     // extra pellets landing on a dead target keep tearing the corpse apart.
     const pellets = this.def.pellets ?? 1;
-    // force the chain: the root may have moved THIS frame (ADS lerp) and
-    // the cached world matrix would put the tracers one frame behind the
-    // visible muzzle.
-    this.muzzle.computeWorldMatrix(true);
+    // muzzle world matrix forced above — the tracers leave the muzzle the
+    // flash is rendered at (same frame, no lag).
     const muzzlePos = this.muzzle.getAbsolutePosition();
     for (let i = 0; i < pellets; i++) {
       const dir = direction.clone();
@@ -543,6 +588,24 @@ export class HitscanWeapon extends WeaponBase {
 
   update(dt: number): void {
     super.update(dt);
+
+    // one-shot post-GLB-load muzzle refit (see applyGlb): the load callback
+    // can fire mid-frame with a half-updated parent chain, so re-measure on
+    // the first frame when every matrix is fresh.
+    if (this.muzzleRefitPending) {
+      this.muzzleRefitPending = false;
+      if (this.glbInner) {
+        const meshes: Mesh[] = [];
+        const collect = (n: Node): void => {
+          for (const c of n.getChildren()) {
+            if (c instanceof Mesh) meshes.push(c);
+            collect(c);
+          }
+        };
+        collect(this.glbInner);
+        this.repositionMuzzleToBarrelTip(this.glbInner, meshes);
+      }
+    }
 
     // ADS raise (2026-12-04): lerp the viewmodel between the hip-fire rest
     // and the raised (look-down-sights) rest. Object assignment — the v9

@@ -177,6 +177,24 @@ export class Game {
     // player (menu/run loops from src/assets/audio/music).
     this.audio = new AudioEngine(this.settings);
     this.musicPlayer = new MusicPlayer(this.settings, this.eventBus, this.audio);
+    // LIVE SETTINGS (2026-12-04): this hook was dormant — dev-panel
+    // changes only took effect on the next play/load. Now: volumes →
+    // audio, music on/off → music player, sensitivity/fov → controller.
+    this.settings.onChanged = (s) => {
+      this.audio.applySettings(s);
+      this.musicPlayer.applySettings(s);
+      this.player?.controller.applySettings(s);
+      if (s.musicEnabled) {
+        this.musicPlayer.setEnabled(true);
+        // the last-queued track may not fit the current screen (boot
+        // queued the menu loop; the user enables music mid-run) —
+        // reselect; a matching track is left mid-song where it was.
+        const want = this.musicTrackForScreen();
+        if (this.musicPlayer.currentName !== want) this.musicPlayer.playByName(want);
+      } else {
+        this.musicPlayer.setEnabled(false);
+      }
+    };
     // Autoplay policy: the AudioContext can only start from a user
     // gesture — the FIRST pointer/key down unlocks it, pre-decodes the
     // hot samples (so the run's first shots land) and starts the music
@@ -194,12 +212,10 @@ export class Game {
         for (const f of v.files ?? []) warm.push(f);
       }
       this.audio.samples.warm(warm);
-      // music: in a run → the main loop; on a menu/creation screen → the
-      // menu loop (the boot flow decides which is true here); a suspended
-      // context queues it (the engine's onRunning starts it later)
-      this.musicPlayer.playByName(
-        this.profile && !this.creation ? GameConfig.audio.music.main : GameConfig.audio.music.menu
-      );
+      // music for the current screen (default: OFF — SFX only, 2026-12-04;
+      // a suspended context queues it, the engine's onRunning starts it
+      // later — and only if music is actually enabled)
+      this.musicPlayer.playByName(this.musicTrackForScreen());
       // A context created outside a user activation starts SUSPENDED —
       // don't declare the unlock done; the NEXT gesture (any click/key)
       // resumes it and the onRunning hooks start the queued audio.
@@ -662,6 +678,22 @@ export class Game {
     this.canvas.focus();
   }
 
+  /**
+   * The track for the current screen state: the MAIN loop while a run is
+   * live, the MENU loop on any menu/creation screen (2026-12-04: shared by
+   * boot, menu close and the music on/off settings transition).
+   */
+  private musicTrackForScreen(): string {
+    const inRun =
+      !!this.profile &&
+      !this.creation &&
+      !this.mainMenu &&
+      !this.settingsScreen &&
+      !this.builderScreen &&
+      !this.inventoryScreen;
+    return inRun ? AUDIO.music.main : AUDIO.music.menu;
+  }
+
   // ------------------------------------------------------------------ main menu
   /**
    * Open the paused main menu (2026-12-03, user spec: "Esc should take you
@@ -719,6 +751,8 @@ export class Game {
     this.mainMenu = null;
     this.adminFromMenu = false;
     this.settingsFromMenu = false;
+    // back to the track for the restored screen (was the menu loop)
+    this.musicPlayer.playByName(this.musicTrackForScreen());
     if (this.menuWasConsole) this.devConsole.setRootVisible(true);
     this.menuWasConsole = false;
     if (this.menuWasCreation && this.creation) {
@@ -1510,6 +1544,51 @@ export class Game {
       }
     });
     reg.registerReadout('World', { name: 'gore', get: () => (Boolean(this.settings.get('gore')) ? 'on' : 'off') });
+
+    // ── Audio (2026-12-04: "mute the music ... i just want sound fx") ──
+    reg.registerCommand('Audio', {
+      name: 'music',
+      usage: 'music <on|off>',
+      desc: 'music on/off (settings; OFF = SFX only, the default)',
+      run: (args) => {
+        const on = (args[0] ?? 'on').toLowerCase() === 'on';
+        this.settings.set('musicEnabled', on);
+        return `music ${on ? 'ON' : 'OFF'} (settings) — off = SFX only`;
+      }
+    });
+    reg.registerCommand('Audio', {
+      name: 'sfxvol',
+      usage: 'sfxvol <0..1>',
+      desc: 'SFX volume (settings)',
+      run: (args) => {
+        const n = Number(args[0]);
+        if (!Number.isFinite(n)) return 'usage: sfxvol <0..1>';
+        this.settings.set('sfxVolume', n);
+        return `sfx volume ${n}`;
+      }
+    });
+    reg.registerCommand('Audio', {
+      name: 'musicvol',
+      usage: 'musicvol <0..1>',
+      desc: 'music volume (settings)',
+      run: (args) => {
+        const n = Number(args[0]);
+        if (!Number.isFinite(n)) return 'usage: musicvol <0..1>';
+        this.settings.set('musicVolume', n);
+        return `music volume ${n}`;
+      }
+    });
+    reg.registerReadout('Audio', {
+      name: 'music',
+      get: () =>
+        this.settings.getBool('musicEnabled')
+          ? `on — ${this.musicPlayer.currentName ?? 'none'} (${this.musicPlayer.playing ? 'playing' : 'stopped'})`
+          : 'off (SFX only)'
+    });
+    reg.registerReadout('Audio', {
+      name: 'sfx volume',
+      get: () => `${Math.round(this.settings.getNumber('sfxVolume') * 100)}%`
+    });
 
     // ── Network ────────────────────────────────────────────────────────
     reg.registerCommand('Network', {

@@ -43,6 +43,11 @@ export class MusicPlayer {
   private settings: SettingsSystem;
   private bus: EventBus;
   private index = -1;
+  /** Music on/off (2026-12-04, user: "mute the music for now ... i just
+   *  want sound fx"). Default OFF (SettingsSystem.musicEnabled = false);
+   *  Game flips it through setEnabled (admin panel `music <on|off>`).
+   *  While off no track starts and any playing track stops. */
+  private enabled = true;
   playing = false;
   status: MusicStatusPayload['status'] = TRACKS.length > 0 ? 'ready' : 'none';
 
@@ -52,10 +57,12 @@ export class MusicPlayer {
     this.settings = settings;
     this.bus = bus;
     this.engine = engine;
+    this.enabled = this.settings.getBool('musicEnabled');
     // When the context leaves 'suspended' (a real user gesture / later
-    // auto-resume), start the track that was queued in the meantime.
+    // auto-resume), start the track that was queued in the meantime —
+    // only when music is actually ON (the default is off).
     this.engine.onRunning(() => {
-      if (this.index >= 0 && !this.playing && this.status === 'ready') {
+      if (this.enabled && this.index >= 0 && !this.playing && this.status === 'ready') {
         this.play(this.index);
       }
     });
@@ -94,8 +101,25 @@ export class MusicPlayer {
     return this.index >= 0 ? TRACKS[this.index].name : null;
   }
 
+  /** Set the music on/off switch. Off stops any playing track; on starts
+   *  the current (or last-queued) track when the context is running — a
+   *  still-suspended context is picked up by the onRunning hook. */
+  setEnabled(on: boolean): void {
+    this.enabled = !!on;
+    if (!this.enabled) {
+      this.stop();
+    } else if (this.index >= 0) {
+      this.play(this.index);
+    }
+  }
+
+  get isEnabled(): boolean {
+    return this.enabled;
+  }
+
   /** Start playing (index optional; defaults to first or current track). */
   play(index?: number): void {
+    if (!this.enabled) return; // music is muted — SFX-only mode
     if (TRACKS.length === 0) return;
     this.engine.unlock();
     const i = index ?? (this.index < 0 ? 0 : this.index);
