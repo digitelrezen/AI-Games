@@ -80,6 +80,9 @@ export class PlayerController {
   get isAds(): boolean {
     return this.ads;
   }
+  /** Per-weapon ADS FOV in radians (Game sets it from the current weapon's
+   *  `ads.fov`; null = fall back to settings fov × GameConfig.ads.fovScale). */
+  adsFov: number | null = null;
   /** Last preview sway angle (radians) — drives previewOffset(). */
   private previewSide = new Vector3();
   /**
@@ -443,7 +446,9 @@ export class PlayerController {
     this.position.copyFrom(this.collisionCheck(next));
 
     // --- ADS fov zoom (smooth toward the zoomed/base fov) ---
-    const targetFov = this.ads ? this.baseFov * cfg.ads.fovScale : this.baseFov;
+    // Per-weapon FOV (sniper zooms hard, shotgun barely) when the weapon
+    // defines one; the legacy global scale is the fallback.
+    const targetFov = this.ads ? (this.adsFov ?? this.baseFov * cfg.ads.fovScale) : this.baseFov;
     this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * cfg.ads.zoomRate);
 
     // --- apply to camera ---

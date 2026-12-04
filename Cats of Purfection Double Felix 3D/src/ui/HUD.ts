@@ -61,6 +61,18 @@ export class HUD {
   private downSub: TextBlock;
   private downRevive: TextBlock;
 
+  // reticle (2026-12-04): centre dot + four ticks; the ADS state tightens
+  // the tick gap and cools the colour (display only — the controller owns
+  // the aim state).
+  private chDot: Rectangle;
+  private chTop: Rectangle;
+  private chBot: Rectangle;
+  private chLeft: Rectangle;
+  private chRight: Rectangle;
+  /** Control-hint life: seconds left visible before the 2 s fade starts.
+   *  Reset by showHint() on every run start (Game.beginRun). */
+  private hintTimer = 10;
+
   private player: Actor;
   private squadStats: () => [number, number];
   private mapData: () => HudMapData;
@@ -125,8 +137,31 @@ export class HUD {
     this.weaponText.heightInPixels = this.sx(28);
     const hint = this.texture.getControlByName('hint') as TextBlock;
     if (hint) hint.fontSize = this.sx(14);
-    const cross = this.texture.getControlByName('crosshair') as TextBlock;
-    if (cross) cross.fontSize = this.sx(28);
+    // reticle geometry (base 1080p values, scaled like everything else)
+    const ret = [
+      [this.chDot, 0, 0, 3, 3],
+      [this.chTop, 0, -19, 2, 10],
+      [this.chBot, 0, 19, 2, 10],
+      [this.chLeft, -19, 0, 10, 2],
+      [this.chRight, 19, 0, 10, 2]
+    ] as [Rectangle, number, number, number, number][];
+    for (const [c, dx, dy, w, h] of ret) {
+      c.leftInPixels = this.sx(dx);
+      c.topInPixels = this.sx(dy);
+      c.widthInPixels = this.sx(w);
+      c.heightInPixels = this.sx(h);
+    }
+  }
+
+  /** (Re)show the control hint — Game calls it on every run start so a
+   *  fresh run re-teaches the controls, then it fades out on its own. */
+  showHint(): void {
+    this.hintTimer = 10;
+    const hint = this.texture.getControlByName('hint') as TextBlock;
+    if (hint) {
+      hint.isVisible = true;
+      hint.color = '#ffffff88';
+    }
   }
 
   /**
@@ -205,9 +240,13 @@ export class HUD {
     this.weaponText.isPointerBlocker = false;
     this.texture.addControl(this.weaponText);
 
+    // Control hint (2026-12-04 rework — the old permanent wall of
+    // "|" separators read as ugly center-screen text in playtest). Now a
+    // short, quiet strip that shows at the start of a run and fades out
+    // on its own (the full list stays one Esc away in the KEYBINDS page).
     const hint = new TextBlock(
       'hint',
-      'WASD move | Shift / Mouse 4 sprint (tap = toggle) | RMB aim | 9 melee | Ctrl/C crouch/slide | Space jump | LMB fire | 1/2/3 weapons | M map | ` admin panel'
+      'WASD move · RMB aim · 1/2/3 weapons · 9 melee · C crouch · Space jump · Esc menu'
     );
     hint.fontSize = 14;
     hint.color = '#ffffff88';
@@ -216,14 +255,30 @@ export class HUD {
     hint.isPointerBlocker = false;
     this.texture.addControl(hint);
 
-    // crosshair (screen center, under the overlay rows)
-    const cross = new TextBlock('crosshair', '+');
-    cross.fontSize = 28;
-    cross.color = '#ffffffcc';
-    cross.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
-    cross.verticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
-    cross.isPointerBlocker = false;
-    this.texture.addControl(cross);
+    // reticle (2026-12-04 — replaces the single "+" TextBlock; user:
+    // "ADS should give you a better crosshair"): a centre dot + four
+    // ticks. Hip-fire the ticks sit wide; ADS pulls them in tight and
+    // cools the colour. The v8 idiom: CENTER alignment re-anchors the
+    // pixel offsets from the texture CENTER, so (0,0) is dead centre and
+    // ±offsets place the ticks around it.
+    const tick = (name: string, dx: number, dy: number, w: number, h: number): Rectangle => {
+      const c = new Rectangle(name);
+      c.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+      c.verticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
+      c.leftInPixels = dx;
+      c.topInPixels = dy;
+      c.widthInPixels = w;
+      c.heightInPixels = h;
+      c.background = '#ffffffcc';
+      c.isPointerBlocker = false;
+      this.texture.addControl(c);
+      return c;
+    };
+    this.chDot = tick('chDot', 0, 0, 3, 3);
+    this.chTop = tick('chTop', 0, -19, 2, 10);
+    this.chBot = tick('chBot', 0, 19, 2, 10);
+    this.chLeft = tick('chLeft', -19, 0, 10, 2);
+    this.chRight = tick('chRight', 19, 0, 10, 2);
 
     // ---- events (death model + squad) ------------------------------------
     eventBus.on(GameEvents.HpChanged, (payload) => {
@@ -500,13 +555,43 @@ export class HUD {
       }
     }
 
-    // ADS crosshair (2026-12-03): tightens + cools while the aim button is
-    // held (the controller owns the state; this is display only).
+    // reticle (2026-12-04): hip-fire = wide ticks + warm white; ADS = tight
+    // ticks + cool cyan (the "look down sights" read; display only — the
+    // controller owns the aim state).
     const ads = this.player.controller?.isAds ?? false;
-    const cross = this.texture.getControlByName('crosshair') as TextBlock;
-    if (cross) {
-      cross.fontSize = this.sx(ads ? 14 : 28);
-      cross.color = ads ? '#7dd3fccc' : '#ffffffcc';
+    const gap = this.sx(ads ? 5 : 14);
+    const half = this.sx(5);
+    const dot = this.sx(ads ? 2 : 3);
+    const tickW = this.sx(2);
+    const tickL = this.sx(10);
+    const col = ads ? '#7dd3fccc' : '#ffffffcc';
+    const place = (c: Rectangle, dx: number, dy: number, w: number, h: number): void => {
+      c.leftInPixels = dx;
+      c.topInPixels = dy;
+      c.widthInPixels = w;
+      c.heightInPixels = h;
+      c.background = col;
+    };
+    place(this.chDot, 0, 0, dot, dot);
+    place(this.chTop, 0, -(gap + half), tickW, tickL);
+    place(this.chBot, 0, gap + half, tickW, tickL);
+    place(this.chLeft, -(gap + half), 0, tickL, tickW);
+    place(this.chRight, gap + half, 0, tickL, tickW);
+
+    // control hint — visible for the first seconds of a run, then fades
+    // out on its own (2 s) instead of sitting on screen forever.
+    if (this.hintTimer > 0) {
+      this.hintTimer -= dt;
+      const hint = this.texture.getControlByName('hint') as TextBlock;
+      if (hint) {
+        if (this.hintTimer <= 0) {
+          hint.isVisible = false;
+        } else {
+          hint.isVisible = true;
+          const a = this.hintTimer < 2 ? Math.max(0, this.hintTimer / 2) : 1;
+          hint.color = '#ffffff' + Math.round(0x88 * a).toString(16).padStart(2, '0');
+        }
+      }
     }
 
     // live down overlay lines

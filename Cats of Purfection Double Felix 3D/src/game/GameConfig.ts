@@ -132,6 +132,7 @@ export const WEAPONS: Record<string, WeaponDef> = {
     damage: 19,
     range: 160,
     spread: 0.006,
+    ads: { fov: 0.96, pos: [0.06, -0.10, 0.42], spread: 0.5 },
     tracer: '#a3e635',
     model: 'compact',
     modelGlb: '/assets/weapons/k-weapon-pistolsilencer.glb',
@@ -145,12 +146,13 @@ export const WEAPONS: Record<string, WeaponDef> = {
     damage: 13,
     range: 150,
     spread: 0.01,
+    ads: { fov: 0.87, pos: [0.08, -0.11, 0.44], spread: 0.35 },
     tracer: '#67e8f9',
     model: 'smg',
     modelGlb: '/assets/weapons/q-guns50-submachinegun-1.glb',
     // guns50 pack is authored barrel-along +X; +90° yaw turns +X into +Z
     // (forward) — applied per glTF node at load time (see applyGlb).
-    glbFit: { muzzle: [0, 0.02, 0.3], rotY: Math.PI / 2 },
+    glbFit: { rotY: Math.PI / 2 },
     description: 'Spray-and-purfect. Shreds up close, fades at range.'
   },
   ak47: {
@@ -161,12 +163,13 @@ export const WEAPONS: Record<string, WeaponDef> = {
     damage: 16,
     range: 200,
     spread: 0.008,
+    ads: { fov: 0.73, pos: [0.09, -0.12, 0.42], spread: 0.3 },
     tracer: '#fcd34d',
     model: 'ak47',
     modelGlb: '/assets/weapons/q-guns50-assaultrifle-1.glb',
     // guns50 pack is authored barrel-along +X; +90° yaw turns +X into +Z
     // (forward) — applied per glTF node at load time (see applyGlb).
-    glbFit: { muzzle: [0, 0.02, 0.35], rotY: Math.PI / 2 },
+    glbFit: { rotY: Math.PI / 2 },
     description: 'The auto rifle that never misses the argument. Steady full-auto, hits like a hammer.'
   },
   m16: {
@@ -177,12 +180,13 @@ export const WEAPONS: Record<string, WeaponDef> = {
     damage: 17,
     range: 220,
     spread: 0.008,
+    ads: { fov: 0.73, pos: [0.09, -0.12, 0.42], spread: 0.3 },
     tracer: '#e2e8f0',
     model: 'm16',
     modelGlb: '/assets/weapons/k-weapon-machinegun.glb',
     // k-weapon pack is authored barrel-along +Z (forward) — no rotation
     // needed. (Do NOT add rotY: it would swing this sideways.)
-    glbFit: { muzzle: [0, 0.02, 0.45] },
+    glbFit: {},
     description: 'The other auto rifle (user 2026-12-04: "that is the auto rifle"). Crisp bursts, longer reach than the AK.'
   },
   shotgun: {
@@ -194,10 +198,11 @@ export const WEAPONS: Record<string, WeaponDef> = {
     pellets: 10,
     range: 70,
     spread: 0.05,
+    ads: { fov: 1.05, pos: [0.10, -0.13, 0.46], spread: 0.8 },
     tracer: '#f59e0b',
     model: 'shotgun',
     modelGlb: '/assets/weapons/k-weapon-shotgun.glb',
-    glbFit: { muzzle: [0, 0.03, 0.5] },
+    glbFit: {},
     description: 'The special shotgun (user 2026-12-03). Ten pellets in a cone — point-blank it ends the conversation.'
   },
   sniper: {
@@ -208,10 +213,11 @@ export const WEAPONS: Record<string, WeaponDef> = {
     damage: 95,
     range: 400,
     spread: 0.001,
+    ads: { fov: 0.31, pos: [0.02, -0.06, 0.36], spread: 0.1 },
     tracer: '#c4b5fd',
     model: 'sniper',
     modelGlb: '/assets/weapons/k-weapon-sniper.glb',
-    glbFit: { muzzle: [0, 0.02, 0.7] },
+    glbFit: {},
     description: 'The special sniper rifle (user 2026-12-04: "we will need special sniper rilfe"). One shot, long way, big hit.'
   },
   mg: {
@@ -222,10 +228,11 @@ export const WEAPONS: Record<string, WeaponDef> = {
     damage: 9,
     range: 170,
     spread: 0.012,
+    ads: { fov: 0.78, pos: [0.09, -0.12, 0.44], spread: 0.35 },
     tracer: '#fb7185',
     model: 'mg',
     modelGlb: '/assets/weapons/k-weapon-machinegunlauncher.glb',
-    glbFit: { muzzle: [0, 0.02, 0.55] },
+    glbFit: {},
     description:
       'The big machine gun (user 2026-12-04: "machine guns are bigger") — replaced the Hex Staff, now in the HEAVY slot. Hold it down.'
   },
@@ -237,6 +244,7 @@ export const WEAPONS: Record<string, WeaponDef> = {
     damage: 90,
     range: 250,
     spread: 0.004,
+    ads: { fov: 0.92, pos: [0.05, -0.08, 0.42], spread: 0.5 },
     tracer: '#fb923c',
     model: 'launcher',
     description: 'One shot ends arguments. Take the shot, then make it count.'
@@ -361,6 +369,7 @@ export const GameConfig = {
     fireCooldown: 0.75,
     /** Aim inaccuracy (radians, uniform spread). */
     spread: 0.03,
+    ads: { fov: 0.92, pos: [0.05, -0.08, 0.42], spread: 0.5 },
     /** Seconds a dead bot stays out before rejoining near the player.
      *  Bots do NOT go down — they just die and come back (user 2026-12-02). */
     botRespawnDelay: 5.0,

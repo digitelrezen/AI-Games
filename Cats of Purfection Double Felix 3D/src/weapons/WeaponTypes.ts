@@ -28,6 +28,16 @@ export interface WeaponDef {
   /** aim spread in radians (hitscan jitter) */
   spread?: number;
   /**
+   * Aim-down-sites tuning (user 2026-12-04: "ADS should give you a better
+   * crosshair, be more accurate, and feel like you raised the gun to look
+   * down sights"). `fov` = camera FOV in radians while aiming (falls back
+   * to settings fov × GameConfig.ads.fovScale); `pos` = viewmodel rest
+   * position in camera-local space while aiming (the gun RAISES toward the
+   * crosshair instead of staying hip-fire); `spread` = multiplier on the
+   * base spread while aiming (1 = unchanged, lower = more accurate).
+   */
+  ads?: { fov?: number; pos?: [number, number, number]; spread?: number };
+  /**
    * Pellets per trigger (1/undefined = a single ray). `damage` is ALWAYS
    * per ray/pellet — a shotgun is 10 pellets × its damage, each ray
    * spreading independently, each hit routed through the normal

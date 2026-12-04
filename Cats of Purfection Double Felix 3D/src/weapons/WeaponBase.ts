@@ -18,6 +18,13 @@ export abstract class WeaponBase {
   /** Owner (kill credit on hits) — the player for loadout weapons. */
   protected owner: Actor | null = null;
 
+  /**
+   * Optional ADS state source (Game wires it to the player controller).
+   * Weapons that raise their viewmodel while aiming read this every frame
+   * (user 2026-12-04: ADS should "feel like you raised the gun").
+   */
+  aimState: (() => boolean) | null = null;
+
   /** Set the damage owner (kill credit). */
   attachOwner(actor: Actor): void {
     this.owner = actor;

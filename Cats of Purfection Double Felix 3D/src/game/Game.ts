@@ -333,6 +333,13 @@ export class Game {
       for (const w of this.weapons.allEquipped()) w.detachFromCamera();
       const active = this.weapons.currentWeapon;
       if (active) active.attachToCamera(cam);
+      // ADS wiring (2026-12-04): per-weapon zoom FOV on the controller +
+      // the aim-state hook every weapon reads to raise its viewmodel.
+      const def = (active as unknown as { ads?: { fov?: number } } | null)?.ads;
+      this.player.controller.adsFov = def?.fov ?? null;
+      for (const w of this.weapons.allEquipped()) {
+        w.aimState = () => this.player.controller.isAds;
+      }
     });
 
     // ui + admin
@@ -847,6 +854,15 @@ export class Game {
     this.weapons.equipAll(built); // equipAll resets the active slot to primary...
     if (built[keep]) this.weapons.equip(keep, built[keep]); // ...restore the role that was active
     this.weapons.currentWeapon?.attachToCamera(cam);
+    // ADS wiring on run start (same as on switch, 2026-12-04): per-weapon
+    // zoom FOV on the controller + the aim-state hook every weapon reads
+    // to raise its viewmodel; the control hint re-teaches a fresh run.
+    const active = this.weapons.currentWeapon as HitscanWeapon | null;
+    this.player.controller.adsFov = active?.def.ads?.fov ?? null;
+    for (const w of this.weapons.allEquipped()) {
+      w.aimState = () => this.player.controller.isAds;
+    }
+    this.hud.showHint();
   }
 
   private debugInfo(): string {

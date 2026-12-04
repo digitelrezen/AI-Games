@@ -4,6 +4,7 @@ import {
   SEGMENT_NAMES,
   LIMB_PARTS,
   PART_NAMES,
+  COARSE_CASCADE,
   type SegmentedBody,
   type PartName,
   type SegmentName
@@ -140,11 +141,43 @@ export class DestructibleBody {
     if (!node) return;
     this.gore.spawnBloodSpray(point, dir, 2.5);
     this.gore.spawnBloodPool(point, 0.35);
-    this.gore.launchDebris(node, point, dir, impulseScale, {
-      owner: this.body.key,
-      onLand: (p) => this.gore.spawnBloodPool(p, 0.3)
-    });
+    if (part === 'head') {
+      // head = EXPLODE (2026-12-04: "head just fall off in a big block.. it
+      // should explode if you shoot them in the head") — shatter into chunks
+      // instead of launching the block.
+      this.gore.shatter(node, point, dir, this.body.key, impulseScale);
+    } else {
+      this.gore.launchDebris(node, point, dir, impulseScale, {
+        owner: this.body.key,
+        onLand: (p) => this.gore.spawnBloodPool(p, 0.3)
+      });
+    }
     this.trackPartLoss(part);
+    // Sever cascade (2026-12-04: "shouldnt be able to blow the body out and
+    // still have arms connected") — the upper parts are siblings under the
+    // spine, so without this the torso flies off and the head/arms/tail are
+    // left floating where the body was. Everything physically attached to
+    // the severed unit comes off with it.
+    const cascade: SegmentName[] =
+      (SEGMENT_NAMES as string[]).includes(part as string)
+        ? COARSE_CASCADE[part as SegmentName]
+        : [];
+    for (const child of cascade) {
+      if (this.body.isSevered(child)) continue;
+      const cn = this.body.sever(child);
+      if (!cn) continue;
+      if (child === 'head') {
+        this.gore.shatter(cn, point, dir, this.body.key, impulseScale * 0.8);
+      } else {
+        this.gore.spawnBloodSpray(point, dir, 1.5);
+        this.gore.spawnBloodPool(point, 0.25);
+        this.gore.launchDebris(cn, point, dir, impulseScale * 0.8, {
+          owner: this.body.key,
+          onLand: (p) => this.gore.spawnBloodPool(p, 0.3)
+        });
+      }
+      this.trackPartLoss(child);
+    }
   }
 
   /** Per-part death rule: count a LOST COARSE segment toward the kill.
@@ -192,10 +225,15 @@ export class DestructibleBody {
         const d = name === 'torso' ? dir.clone() : randRadial(dir);
         const amt = name === 'torso' ? 1.0 : 0.7 + Math.random() * 0.7;
         this.gore.spawnBloodSpray(origin, d, 2);
-        this.gore.launchDebris(node, origin, d, (g.deathImpulse / g.severImpulse) * amt, {
-          owner: this.body.key,
-          onLand: (p) => this.gore.spawnBloodPool(p, 0.35)
-        });
+        if (name === 'head') {
+          // death = the head EXPLODES too (not a block off the corpse)
+          this.gore.shatter(node, origin, d, this.body.key, (g.deathImpulse / g.severImpulse) * amt);
+        } else {
+          this.gore.launchDebris(node, origin, d, (g.deathImpulse / g.severImpulse) * amt, {
+            owner: this.body.key,
+            onLand: (p) => this.gore.spawnBloodPool(p, 0.35)
+          });
+        }
       }
       for (const limb of LIMB_PARTS) {
         if (this.body.isSevered(limb)) continue;

@@ -1,5 +1,5 @@
 import {
-  Color3, Color4, DynamicTexture, MeshBuilder, ParticleSystem, Scene, StandardMaterial, TransformNode, Vector3
+  Color3, Color4, DynamicTexture, Mesh, MeshBuilder, Node, ParticleSystem, Scene, StandardMaterial, TransformNode, Vector3
 } from '@babylonjs/core';
 import { GameConfig } from '../../game/GameConfig';
 
@@ -13,6 +13,14 @@ interface DebrisRecord {
   state: 'air' | 'rest' | 'sink';
   sink: number;
   onLand?: (point: Vector3) => void;
+  /** Shattered chunks (head shatter etc.): age at which the fade starts —
+   *  set means the record runs its OWN short life (fly → fade → dispose)
+   *  instead of the normal rest/TTL/sink path. */
+  life?: number;
+  /** Fresh per-chunk materials to fade + dispose with the chunk (never the
+   *  source material — it may be shared with the living body). */
+  mats?: StandardMaterial[];
+  fade?: number;
 }
 
 interface PoolRecord {
@@ -263,10 +271,89 @@ export class GoreSystem {
   purgeOwner(owner: string): void {
     for (let i = this.debris.length - 1; i >= 0; i--) {
       if (this.debris[i].owner === owner) {
-        this.debris[i].node.dispose(true);
+        const r = this.debris[i];
+        r.node.dispose(true);
+        for (const m of r.mats ?? []) m.dispose();
         this.debris.splice(i, 1);
       }
     }
+  }
+
+  /**
+   * Shatter a severed unit into a chunk burst (2026-12-04 playtest: "head
+   * just fall off in a big block.. it should explode if you shoot them in
+   * the head"). Every mesh of the unit becomes 2–3 small chunks on FRESH
+   * materials (diffuse cloned — the originals may be shared with the
+   * living body, a fade must never touch those), launched radially with a
+   * short life (fly → fade → dispose). The original unit is HIDDEN, not
+   * disposed — its TransformNode stays in the SegmentedBody's map so
+   * reattach/reset paths never touch a dead object.
+   */
+  shatter(node: TransformNode, point: Vector3, direction: Vector3, owner: string, impulseScale = 1): void {
+    if (!this.enabled) return;
+    const d = direction.clone();
+    if (d.lengthSquared() < 0.001) d.set(0, 1, 0);
+    d.normalize();
+    const up = new Vector3(0, 1, 0);
+    let side = Vector3.Cross(d, up);
+    if (side.lengthSquared() < 0.001) side.set(1, 0, 0);
+    side.normalize();
+
+    const meshes: Mesh[] = [];
+    const walk = (n: Node): void => {
+      for (const c of n.getChildren()) {
+        if (c instanceof Mesh) meshes.push(c);
+        walk(c);
+      }
+    };
+    walk(node);
+
+    let chunks = 0;
+    for (const m of meshes) {
+      if (chunks >= 14) break;
+      m.computeWorldMatrix(true);
+      const per = 2 + Math.floor(Math.random() * 2);
+      for (let k = 0; k < per && chunks < 14; k++) {
+        const src = m.material as StandardMaterial | null;
+        const mat = new StandardMaterial(`shatter_mat_${owner}_${chunks}`, this.scene);
+        mat.diffuseColor = src && src.diffuseColor ? src.diffuseColor.clone() : new Color3(0.55, 0.1, 0.1);
+        mat.specularColor = new Color3(0.15, 0.15, 0.15);
+        mat.alpha = 1;
+        const size = 0.04 + Math.random() * 0.05;
+        const holder = new TransformNode(`shatter_${owner}_${chunks}`, this.scene);
+        const chunk = MeshBuilder.CreateBox(`shatter_chunk_${owner}_${chunks}`, { size }, this.scene);
+        chunk.material = mat;
+        chunk.isPickable = false;
+        chunk.parent = holder;
+        holder.position = new Vector3(
+          m.getAbsolutePosition().x + (Math.random() - 0.5) * 0.08,
+          m.getAbsolutePosition().y + (Math.random() - 0.5) * 0.08,
+          m.getAbsolutePosition().z + (Math.random() - 0.5) * 0.08
+        );
+        const vel = d
+          .scale(this.cfg.severImpulse * impulseScale * (0.5 + Math.random() * 0.9))
+          .add(up.scale(1.4 + Math.random() * 2.4))
+          .add(side.scale((Math.random() * 2 - 1) * 2.2));
+        this.debris.push({
+          node: holder,
+          owner,
+          vel,
+          angVel: new Vector3(Math.random() * 10 - 5, Math.random() * 10 - 5, Math.random() * 10 - 5),
+          bounces: 0,
+          age: 0,
+          state: 'air',
+          sink: 0,
+          life: 0.8 + Math.random() * 0.5,
+          mats: [mat],
+          fade: 0
+        });
+        chunks++;
+      }
+    }
+    node.setEnabled(false);
+    // the head-shot splatter
+    this.spawnBloodSpray(point, d, 4);
+    this.spawnBloodPool(point, 0.5);
   }
 
   /** Clear every gore effect at once (dev dclear) — bursts, pools, debris. */
@@ -328,7 +415,10 @@ export class GoreSystem {
           r.onLand?.(r.node.position.clone());
           if (r.bounces >= 3 || r.vel.length() < 0.5) {
             r.state = 'rest';
-            r.age = 0; // the TTL clock runs from rest, not launch
+            // the TTL clock runs from rest, not launch — but shatter chunks
+            // keep their launch clock (their fade must not be postponed by
+            // a bounce)
+            if (r.life === undefined) r.age = 0;
           }
         }
       } else if (r.state === 'rest') {
@@ -339,6 +429,18 @@ export class GoreSystem {
         if (r.sink > 0.9) {
           r.node.dispose(true);
           this.debris.splice(i, 1);
+        }
+      }
+      // shatter chunks — fade + dispose at end of their short life
+      if (r.life !== undefined) {
+        if (r.age >= r.life) {
+          r.fade = Math.min(1, (r.fade ?? 0) + dt / 0.3);
+          for (const m of r.mats ?? []) m.alpha = Math.max(0, 1 - r.fade);
+          if (r.fade >= 1) {
+            r.node.dispose(true);
+            for (const m of r.mats ?? []) m.dispose();
+            this.debris.splice(i, 1);
+          }
         }
       }
     }

@@ -65,6 +65,25 @@ const LIMBS_OF: Record<SegmentName, LimbPart[]> = {
   legR: ['hipR', 'kneeR', 'footR']
 };
 
+/**
+ * Coarse parts that come OFF with a severed coarse part (2026-12-04
+ * playtest: "it is like the center body blows out and not like the arms..
+ * shouldnt be able to blow the body out and still have arms connected").
+ * The upper parts are SIBLINGS under the spine pivot, so tearing the torso
+ * out would leave the head/arms/tail floating where the body was — when a
+ * part's unit severs, everything physically attached to it severs with it.
+ * (Legs stay root-parented: a blown-out leg does not take the other leg.)
+ */
+export const COARSE_CASCADE: Record<SegmentName, SegmentName[]> = {
+  head: [],
+  torso: ['head', 'armL', 'armR', 'tail'],
+  armL: [],
+  armR: [],
+  legL: [],
+  legR: [],
+  tail: []
+};
+
 const ALL_PARTS: Record<string, PartName> = Object.fromEntries(
   PART_NAMES.map((p) => [p, p])
 );

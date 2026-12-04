@@ -42,25 +42,29 @@ export interface MeleeStats {
 
 /**
  * Melee attack (2026-12-03 — the first slice of the weapons module,
- * task 15). The `melee` KEYBIND (Digit9/KeyV, rebindable in settings)
- * has existed since the first-person pass; this is the ACTION behind it
- * (the user's "top row 9 does nothing" — it did: nothing was wired to it).
+ * task 15; 2026-12-04 rework per playtest: "the mele hand is always
+ * sticking out.. and when you use it it is limp wristed — the hand and
+ * arm are supposed to come out and swing").
  *
  * Deliberately NOT a weapon slot: it doesn't take a loadout role and never
  * fires on LMB — it fires from the keybind edge (Game reads
  * `keybinds.pressed('melee')`).
  *
+ * VIEWMODEL: the fist+forearm rig hangs BELOW the bottom screen edge at
+ * rest (invisible — it no longer "sticks out" next to the gun). A swing is
+ * a three-phase anim: the ARM RISES out of the bottom of the view to a
+ * cocked ready, the fist SNAPS through (wrist rotation + the whole arm
+ * pivots forward = the swing), then everything settles back below the
+ * screen. All transforms are object-assigned (the v9 TRS rule).
+ *
  * The strike = a short windup (punch telegraph), then a ray CONE: rays
  * spread across the arc in yaw, pitched `pitchDeg` below the view
  * direction so the punch lands on the enemy's body. Every UNIQUE mesh the
- * `WeaponHit` event the guns emit, so the DamagePipeline path is
- * identical: segment HP, sever, gore, kill credit, stats. The pipeline
- * ignores non-EnemyBase entities, so the fan clipping the player's own
- * avatar is a silent no-op — no self-damage protection needed.
- *
- * The viewmodel is procedural placeholder art (a plated cat fist) that
- * punches: viewmodel root rotation.x kicks forward on the windup and
- * springs back.
+ * fan touches takes one hit through the normal `WeaponHit` event the guns
+ * emit, so the DamagePipeline path is identical: segment HP, sever, gore,
+ * kill credit, stats. The pipeline ignores non-EnemyBase entities, so the
+ * fan clipping the player's own avatar is a silent no-op — no
+ * self-damage protection needed.
  */
 export class MeleeWeapon {
   readonly root: TransformNode;
@@ -68,17 +72,26 @@ export class MeleeWeapon {
   private eventBus: EventBus;
   private stats: MeleeStats;
 
+  /** Arm (shoulder) pivot — the whole forearm+fist swings about it. */
+  private arm: TransformNode;
+  /** Wrist pivot at the end of the forearm — the fist snaps about it. */
+  private fist: TransformNode;
+
   private cooldown = 0;
-  /** >0 while the windup is running; the strike fires as it crosses zero. */
-  private windupTimer = 0;
-  private recoverTimer = 0;
+  /** Animation phase (2026-12-04 rework). */
+  private phase: 'idle' | 'windup' | 'strike' | 'recover' = 'idle';
+  /** 0..1 progress within the current phase. */
+  private phaseT = 0;
+  /** The strike ray has fired this swing (once). */
+  private struck = false;
+  /** Duration of the strike (extension) phase, seconds. */
+  private strikeTime = 0.09;
+  /** Duration of the recover phase, seconds. */
+  private recoverTime = 0.18;
   private owner: Actor | null = null;
   private origin = new Vector3();
   private dir = new Vector3();
 
-  private restRotX = 0.12;
-  private punchRotX = -0.95;
-  private swingT = 0; // 0..1 within the current anim phase
   private impactMat: StandardMaterial;
   private impacts: { mesh: Mesh; life: number }[] = [];
   /** Called on the strike frame with the number of enemies struck (Game
@@ -94,25 +107,38 @@ export class MeleeWeapon {
    */
   excludeMesh: ((mesh: AbstractMesh) => boolean) | null = null;
 
+  /** Pose keyframes (camera-local). `arm`/`fist` are rotation.x in
+   *  radians; the rest keeps the whole rig below the bottom screen edge. */
+  private static readonly REST = { px: -0.30, py: -0.66, pz: 0.50, arm: -0.10, fist: 0.0 };
+  private static readonly COCKED = { px: -0.24, py: -0.36, pz: 0.48, arm: 0.42, fist: -0.60 };
+  private static readonly EXTEND = { px: -0.13, py: -0.27, pz: 0.33, arm: 1.02, fist: 0.15 };
+
   constructor(scene: Scene, eventBus: EventBus, stats: MeleeStats) {
     this.scene = scene;
     this.eventBus = eventBus;
     this.stats = stats;
     this.root = new TransformNode('melee_vm', scene);
 
+    this.arm = new TransformNode('melee_arm', scene);
+    this.arm.parent = this.root;
+    this.fist = new TransformNode('melee_fist', scene);
+    this.fist.parent = this.arm;
+
     this.impactMat = new StandardMaterial('melee_imp_mat', scene);
     this.impactMat.emissiveColor = new Color3(0.95, 0.55, 0.2);
     this.impactMat.disableLighting = true;
 
     this.buildFist();
-    this.root.rotation.x = this.restRotX;
+    this.applyPose(MeleeWeapon.REST);
   }
 
-  /** Parent the viewmodel to the camera (same idiom as the gun slots). */
+  /** Parent the viewmodel to the camera (same idiom as the gun slots).
+   *  The rest pose sits below the bottom screen edge so the fist is
+   *  INVISIBLE at rest (2026-12-04: "the mele hand is always sticking
+   *  out") — it only exists on screen while a swing is in progress. */
   attachToCamera(camera: Camera): void {
     this.root.parent = camera;
-    // bottom-centre-left, clear of the gun's bottom-right home
-    this.root.position.set(-0.28, -0.3, 0.5);
+    this.applyPose(MeleeWeapon.REST);
   }
 
   private mat(hex: string): StandardMaterial {
@@ -122,77 +148,125 @@ export class MeleeWeapon {
     return m;
   }
 
-  /** Procedural placeholder fist — every part isPickable=false so the
-   *  strike fan can never hit the player's own viewmodel. */
+  /** Procedural arm rig: a forearm angled up-forward out of the bottom of
+   *  the view, the fist (knuckles/fingers/thumb/core) at its tip on the
+   *  wrist pivot. Every part isPickable=false so the strike fan can never
+   *  hit the player's own viewmodel. */
   private buildFist(): void {
     const s = this.scene;
     const box = (name: string, w: number, h: number, d: number, hex: string,
-                 pos: [number, number, number], rotX = 0) => {
+                 parent: TransformNode, pos: [number, number, number], rotX = 0): Mesh => {
       const m = MeshBuilder.CreateBox(name, { width: w, height: h, depth: d }, s);
       m.position.set(...pos);
-      m.rotation.x = rotX;
+      if (rotX) m.rotationQuaternion = Quaternion.RotationAxis(new Vector3(1, 0, 0), rotX);
       m.material = this.mat(hex);
-      m.parent = this.root;
+      m.parent = parent;
       m.isPickable = false;
       return m;
     };
-    // forearm + knuckle plate + finger stubs + thumb
-    box('forearm', 0.07, 0.09, 0.16, '#3a4048', [0, -0.1, -0.08], 0.35);
-    box('knuckle', 0.11, 0.07, 0.09, '#8a93a3', [0, 0.02, 0.06], -0.3);
-    box('fingers', 0.1, 0.05, 0.06, '#6b7482', [0, 0.03, 0.13], -0.5);
-    box('thumb', 0.04, 0.05, 0.07, '#6b7482', [-0.08, -0.01, 0.05], -0.2);
+    // forearm — long enough to read as an ARM coming out, angled so the
+    // hand ends up ahead and above the shoulder pivot
+    box('melee_forearm', 0.07, 0.09, 0.34, '#3a4048', this.arm, [0, 0.02, 0.16], -0.35);
+    // elbow plate
+    box('melee_elbow', 0.08, 0.08, 0.08, '#2c3138', this.arm, [0, -0.02, 0.0], 0);
+    // fist on the wrist pivot
+    box('melee_knuckle', 0.11, 0.07, 0.09, '#8a93a3', this.fist, [0, 0.0, 0.04], -0.2);
+    box('melee_fingers', 0.1, 0.05, 0.06, '#6b7482', this.fist, [0, 0.01, 0.10], -0.45);
+    box('melee_thumb', 0.04, 0.05, 0.07, '#6b7482', this.fist, [-0.08, -0.01, 0.03], -0.2);
+    // wrist pivot sits at the forearm tip
+    this.fist.position.set(0, 0.05, 0.30);
     // glow accent (the cyborg bit)
     const core = MeshBuilder.CreateSphere('melee_core', { diameter: 0.045 }, s);
-    core.position.set(0, 0.045, 0.075);
+    core.position.set(0, 0.045, 0.06);
     const cm = new StandardMaterial('melee_core_mat', s);
     cm.emissiveColor = new Color3(0.2, 0.9, 0.9);
     cm.disableLighting = true;
     core.material = cm;
-    core.parent = this.root;
+    core.parent = this.fist;
     core.isPickable = false;
+  }
+
+  /** Object-assign a pose (v9 TRS rule: field writes never compose). */
+  private applyPose(p: { px: number; py: number; pz: number; arm: number; fist: number }): void {
+    this.root.position = new Vector3(p.px, p.py, p.pz);
+    this.arm.rotationQuaternion = Quaternion.RotationAxis(new Vector3(1, 0, 0), p.arm);
+    this.fist.rotationQuaternion = Quaternion.RotationAxis(new Vector3(1, 0, 0), p.fist);
+  }
+
+  private static lerpPose(
+    a: { px: number; py: number; pz: number; arm: number; fist: number },
+    b: { px: number; py: number; pz: number; arm: number; fist: number },
+    t: number
+  ): { px: number; py: number; pz: number; arm: number; fist: number } {
+    return {
+      px: a.px + (b.px - a.px) * t,
+      py: a.py + (b.py - a.py) * t,
+      pz: a.pz + (b.pz - a.pz) * t,
+      arm: a.arm + (b.arm - a.arm) * t,
+      fist: a.fist + (b.fist - a.fist) * t
+    };
   }
 
   /**
    * Start a swing (call on the `melee` keybind edge). Returns true when the
    * swing begins; false while still on cooldown / mid-swing. The strike
-   * lands after `stats.windup` (see onStrike for the hit count).
+   * lands during the extension phase (see onStrike for the hit count).
    */
   tryAttack(owner: Actor, origin: Vector3, forward: Vector3): boolean {
-    if (this.cooldown > 0 || this.windupTimer > 0) return false;
+    if (this.cooldown > 0 || this.phase !== 'idle') return false;
     this.owner = owner;
     this.origin.copyFrom(origin);
     this.dir.copyFrom(forward);
     if (this.dir.length() < 1e-6) this.dir.set(0, 0, 1);
     this.dir.normalize();
     this.cooldown = this.stats.cooldown;
-    this.windupTimer = this.stats.windup;
-    this.swingT = 0;
+    this.phase = 'windup';
+    this.phaseT = 0;
+    this.struck = false;
     return true;
   }
 
-  /** Per-frame: run the windup/strike/return animation + cooldown. */
+  /** Per-frame: idle rest / windup / strike / recover + cooldown. */
   update(dt: number): void {
     this.cooldown = Math.max(0, this.cooldown - dt);
 
-    if (this.windupTimer > 0) {
-      this.windupTimer -= dt;
-      this.swingT = Math.min(1, this.swingT + dt / this.stats.windup);
-      // ease-out punch forward
-      const e = 1 - (1 - this.swingT) * (1 - this.swingT);
-      this.root.rotation.x = this.restRotX + (this.punchRotX - this.restRotX) * e;
-      if (this.windupTimer <= 0) {
-        this.strike();
-        this.recoverTimer = 0.18;
+    switch (this.phase) {
+      case 'idle': {
+        this.applyPose(MeleeWeapon.REST);
+        break;
       }
-    } else if (this.recoverTimer > 0) {
-      this.recoverTimer -= dt;
-      const t = Math.max(0, this.recoverTimer) / 0.18;
-      // spring back (slight overshoot)
-      const e = t * t * (3 - 2 * t);
-      this.root.rotation.x = this.punchRotX + (this.restRotX - this.punchRotX) * e;
-      if (this.recoverTimer <= 0) this.root.rotation.x = this.restRotX;
-    } else if (this.root.rotation.x !== this.restRotX) {
-      this.root.rotation.x = this.restRotX;
+      case 'windup': {
+        this.phaseT = Math.min(1, this.phaseT + dt / this.stats.windup);
+        const e = 1 - (1 - this.phaseT) * (1 - this.phaseT); // ease-out rise
+        this.applyPose(MeleeWeapon.lerpPose(MeleeWeapon.REST, MeleeWeapon.COCKED, e));
+        if (this.phaseT >= 1) {
+          this.phase = 'strike';
+          this.phaseT = 0;
+        }
+        break;
+      }
+      case 'strike': {
+        this.phaseT = Math.min(1, this.phaseT + dt / this.strikeTime);
+        const e = 1 - (1 - this.phaseT) * (1 - this.phaseT) * (1 - this.phaseT); // fast ease-out snap
+        this.applyPose(MeleeWeapon.lerpPose(MeleeWeapon.COCKED, MeleeWeapon.EXTEND, e));
+        // the punch lands 35% into the extension — that is the strike frame
+        if (!this.struck && this.phaseT >= 0.35) {
+          this.struck = true;
+          this.strike();
+        }
+        if (this.phaseT >= 1) {
+          this.phase = 'recover';
+          this.phaseT = 0;
+        }
+        break;
+      }
+      case 'recover': {
+        this.phaseT = Math.min(1, this.phaseT + dt / this.recoverTime);
+        const e = this.phaseT * this.phaseT * (3 - 2 * this.phaseT); // smoothstep back
+        this.applyPose(MeleeWeapon.lerpPose(MeleeWeapon.EXTEND, MeleeWeapon.REST, e));
+        if (this.phaseT >= 1) this.phase = 'idle';
+        break;
+      }
     }
 
     for (let i = this.impacts.length - 1; i >= 0; i--) {
@@ -293,6 +367,6 @@ export class MeleeWeapon {
     for (const fx of this.impacts) fx.mesh.dispose();
     this.impacts = [];
     this.impactMat.dispose();
-    this.root.dispose();
+    this.root.dispose(true);
   }
 }

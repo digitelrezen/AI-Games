@@ -49,6 +49,10 @@ export class HitscanWeapon extends WeaponBase {
   private tracerMat: StandardMaterial;
   private impactMat: StandardMaterial;
   private flashMat: StandardMaterial;
+  /** Hip-fire rest position (captured after the variant builds). */
+  private hipPos = new Vector3(0.28, -0.24, 0.55);
+  /** ADS rest position — the gun RAISES toward the crosshair (2026-12-04). */
+  private adsPos = new Vector3();
 
   /** World-space muzzle point (fire origin — see WeaponBase). */
   override muzzlePosition(): Vector3 {
@@ -86,6 +90,17 @@ export class HitscanWeapon extends WeaponBase {
     // bottom-right of the player's view (camera-local; +z = in front)
     this.root.position.set(0.28, -0.24, 0.55);
     this.buildVariant();
+    // Capture the hip-fire rest (the GLB fit may have moved the root), then
+    // the ADS rest the gun raises to (user 2026-12-04: ADS should "feel
+    // like you raised the gun to look down sights"). Fallback when a def
+    // has no explicit pos: pull toward centre and slightly closer.
+    this.hipPos.copyFrom(this.root.position);
+    const adsPosCfg = this.def.ads?.pos;
+    this.adsPos.set(
+      adsPosCfg?.[0] ?? this.hipPos.x * 0.35,
+      adsPosCfg?.[1] ?? this.hipPos.y * 0.45,
+      adsPosCfg?.[2] ?? this.hipPos.z * 0.85
+    );
   }
 
   private mat(hex: string): StandardMaterial {
@@ -231,11 +246,77 @@ export class HitscanWeapon extends WeaponBase {
     } else {
       root.position = new Vector3(...(fit.pos ?? [0, 0, 0]));
     }
+    // Put the muzzle/flash on the ACTUAL barrel tip (measured after the
+    // centering + scale + fit rotation above), not a blind offset — the old
+    // fixed `[0, 0.02, 0.3]` sat by the grip for the rotated guns50 models,
+    // so the flash fired under the barrel and the tracers didn't leave the
+    // muzzle (user 2026-12-04). The CLONES (scene-parented under `content`)
+    // are the live geometry — the container originals sit out of the scene
+    // and have useless world matrices.
+    const collectMeshes = (n: Node): Mesh[] => {
+      const out: Mesh[] = [];
+      for (const c of n.getChildren()) {
+        if (c instanceof Mesh) out.push(c);
+        out.push(...collectMeshes(c));
+      }
+      return out;
+    };
+    this.repositionMuzzleToBarrelTip(root, collectMeshes(content));
     // NO container.dispose(): v9.38 AssetContainer.dispose() disposes EVERY
     // entry in container.rootNodes — i.e. the whole model we just
     // reparented. AssetRegistry keeps loaded containers alive for the same
     // reason (they're reference holders, not owners of the reparented
     // subtree).
+  }
+
+  /**
+   * Measure the loaded model's barrel tip AFTER the fit transform and put
+   * the muzzle there. The fit leaves the barrel pointing +Z in the INNER
+   * root's frame (k-weapon authored +Z; guns50 authored +X turned +Z by
+   * rotY), so the tip is simply the corner with the max local-Z. The muzzle
+   * is a child of the OUTER viewmodel root, so the world tip is converted
+   * into that frame. Object assignment (v9 TRS rule).
+   */
+  private repositionMuzzleToBarrelTip(root: TransformNode, meshes: Mesh[]): void {
+    if (meshes.length === 0) return;
+    root.computeWorldMatrix(true);
+    this.root.computeWorldMatrix(true);
+    // The GLB loader mirrors glTF's right-handed data, so the INNER root's
+    // own +Z can point BACKWARDS relative to the viewmodel root. Measuring
+    // the tip corner in the OUTER root's local frame is mirror-invariant:
+    // after the fit the barrel must point along the OUTER +Z (the player's
+    // "forward"), so the furthest-along-+Z corner IS the barrel tip — the
+    // muzzle. (Measuring in the inner frame put the flash at the grip.)
+    const outerInv = this.root.getWorldMatrix().clone();
+    outerInv.invert();
+    let bestZ = -Infinity;
+    let bestWorld: Vector3 | null = null;
+    for (const m of meshes) {
+      m.computeWorldMatrix(true);
+      const wm = m.getWorldMatrix();
+      const b = m.getBoundingInfo().boundingBox;
+      for (const x of [b.minimum.x, b.maximum.x]) {
+        for (const y of [b.minimum.y, b.maximum.y]) {
+          for (const z of [b.minimum.z, b.maximum.z]) {
+            const world = Vector3.TransformCoordinates(new Vector3(x, y, z), wm);
+            const local = Vector3.TransformCoordinates(world, outerInv);
+            if (local.z > bestZ) {
+              bestZ = local.z;
+              bestWorld = world;
+            }
+          }
+        }
+      }
+    }
+    if (!bestWorld || bestZ <= 0) return; // degenerate model — keep the temp
+    // A hair inside the extreme corner so the flash reads as muzzle gas,
+    // not a floating sphere past the metal — along the outer root's own
+    // forward (the barrel axis).
+    const om = this.root.getWorldMatrix();
+    const fwd = new Vector3(om.m[2], om.m[6], om.m[10]);
+    fwd.normalize();
+    const tip = bestWorld.subtract(fwd.scale(0.015));
+    this.muzzle.position = Vector3.TransformCoordinates(tip, outerInv);
   }
 
   /** Procedural placeholder viewmodels — one per def.model. */
@@ -377,7 +458,10 @@ export class HitscanWeapon extends WeaponBase {
     const muzzlePos = this.muzzle.getAbsolutePosition();
     for (let i = 0; i < pellets; i++) {
       const dir = direction.clone();
-      const spread = this.def.spread ?? 0;
+      // ADS accuracy (2026-12-04): while aiming the spread is multiplied
+      // by the def's `ads.spread` (sniper 0.1 = near-perfect; hip 1 = base).
+      const adsMul = this.aimState?.() ? (this.def.ads?.spread ?? 0.3) : 1;
+      const spread = (this.def.spread ?? 0) * adsMul;
       if (spread > 0) {
         dir.x += (Math.random() * 2 - 1) * spread;
         dir.y += (Math.random() * 2 - 1) * spread;
@@ -440,6 +524,21 @@ export class HitscanWeapon extends WeaponBase {
 
   update(dt: number): void {
     super.update(dt);
+
+    // ADS raise (2026-12-04): lerp the viewmodel between the hip-fire rest
+    // and the raised (look-down-sights) rest. Object assignment — the v9
+    // TRS rule: field writes on value objects never mark the matrix dirty.
+    const aiming = this.aimState?.() ?? false;
+    const t = aiming ? this.adsPos : this.hipPos;
+    const p = this.root.position;
+    if (Math.abs(p.x - t.x) > 1e-4 || Math.abs(p.y - t.y) > 1e-4 || Math.abs(p.z - t.z) > 1e-4) {
+      const k = Math.min(1, dt * 12);
+      this.root.position = new Vector3(
+        p.x + (t.x - p.x) * k,
+        p.y + (t.y - p.y) * k,
+        p.z + (t.z - p.z) * k
+      );
+    }
 
     if (this.flashTimer > 0) {
       this.flashTimer -= dt;
