@@ -1,14 +1,18 @@
 import {
+  AssetContainer,
   Color3,
   Mesh,
   MeshBuilder,
   Quaternion,
   Ray,
   Scene,
+  SceneLoader,
   StandardMaterial,
   TransformNode,
   Vector3
 } from '@babylonjs/core';
+import { GLTFFileLoader } from '@babylonjs/loaders';
+new GLTFFileLoader(); // idempotent — guarantees .glb support for SceneLoader
 import { EventBus, GameEvents } from '../events/EventBus';
 import { WeaponBase } from './WeaponBase';
 import type { WeaponDef } from './WeaponTypes';
@@ -90,8 +94,124 @@ export class HitscanWeapon extends WeaponBase {
     return m;
   }
 
-  /** Procedural placeholder viewmodels — one per def.model. */
+  /** Viewmodel builder: real GLB model when the def has one (Shooter
+   * Asset Library, see ASSETS.md), procedural placeholder art as fallback. */
   private buildVariant(): void {
+    if (this.def.modelGlb) {
+      this.buildGlbVariant();
+      return;
+    }
+    this.buildProceduralVariant();
+  }
+
+  /**
+   * Real glTF viewmodel (2026-12-03, asset stack ASSETS.md): the def's .glb
+   * is loaded into a container, centered + auto-scaled under a TransformNode,
+   * and parented to the viewmodel root. The muzzle is placed SYNCHRONOUSLY
+   * (before the async load settles) so early shots still originate
+   * correctly; on load failure the procedural art builds instead, so a bad
+   * or missing file never leaves the hands view empty.
+   */
+  private buildGlbVariant(): void {
+    const def = this.def;
+    const fit = def.glbFit ?? {};
+    this.muzzle.position.set(...(fit.muzzle ?? [0, 0, 0.3]));
+    this.muzzle.parent = this.root;
+    this.flash.isPickable = false;
+
+    // same call shape as AssetRegistry.importGltf (v9):
+    // (rootUrl, url, scene, onSuccess, onLoadFile, onError) — no
+    // pluginExtension, SceneLoader derives ".glb" from the URL
+    SceneLoader.LoadAssetContainer(
+      def.modelGlb!,
+      undefined,
+      this.scene,
+      (container) => this.applyGlb(container, fit),
+      undefined,
+      (_scene, message) => {
+        console.warn(
+          `[weapon ${def.id}] GLB viewmodel failed (${message}) — falling back to procedural art`
+        );
+        this.buildProceduralVariant();
+      }
+    );
+  }
+
+  /** Parent the loaded container, center it on the root origin, scale it. */
+  private applyGlb(container: AssetContainer, fit: NonNullable<WeaponDef['glbFit']>): void {
+    const root = new TransformNode(`hwm_glb_${this.def.id}`, this.scene);
+    root.parent = this.root; // origin, unrotated, unit-scaled while fitting
+    const content = new TransformNode(`hwm_glbcontent_${this.def.id}`, this.scene);
+    content.parent = root;
+    // v9: container nodes load OUT of the scene (blocked entity collection),
+    // and `node.parent = sceneNode` alone never moves them into the scene —
+    // only CLONE into a scene-parented node does (the exact pattern
+    // AssetRegistry.loadGltfPart uses for skin packs). Geometry/materials
+    // are shared by the clone, so the originals can stay inert.
+    for (const n of container.rootNodes) {
+      const cl = n.clone(`glb_${this.def.id}_${n.name}`, content);
+      if (cl) cl.setEnabled(true);
+    }
+    for (const m of container.meshes) m.isPickable = false;
+
+    // accumulate a world-space box over the model's meshes — with the root
+    // at the identity pose that IS the model's own space (no TransformNode
+    // bounding helpers exist in v9, so the 8 box corners are transformed
+    // by hand)
+    const corners: number[] = [];
+    for (const m of container.meshes) {
+      m.computeWorldMatrix(true);
+      const b = m.getBoundingInfo().boundingBox;
+      const wm = m.getWorldMatrix();
+      for (const x of [b.minimum.x, b.maximum.x]) {
+        for (const y of [b.minimum.y, b.maximum.y]) {
+          for (const z of [b.minimum.z, b.maximum.z]) {
+            const w = Vector3.TransformCoordinates(new Vector3(x, y, z), wm);
+            corners.push(w.x, w.y, w.z);
+          }
+        }
+      }
+    }
+    let hasBox = false;
+    let minX = 0, minY = 0, minZ = 0, maxX = 0, maxY = 0, maxZ = 0;
+    for (let i = 0; i < corners.length; i += 3) {
+      if (!hasBox) {
+        minX = maxX = corners[i];
+        minY = maxY = corners[i + 1];
+        minZ = maxZ = corners[i + 2];
+        hasBox = true;
+      } else {
+        minX = Math.min(minX, corners[i]);
+        maxX = Math.max(maxX, corners[i]);
+        minY = Math.min(minY, corners[i + 1]);
+        maxY = Math.max(maxY, corners[i + 1]);
+        minZ = Math.min(minZ, corners[i + 2]);
+        maxZ = Math.max(maxZ, corners[i + 2]);
+      }
+    }
+    if (hasBox) {
+      // center the model on the root origin, then aim + scale it — both act
+      // about that origin, so the center stays put
+      content.position.set(-(minX + maxX) / 2, -(minY + maxY) / 2, -(minZ + maxZ) / 2);
+      const longest = Math.max(maxX - minX, maxY - minY, maxZ - minZ);
+      const s = fit.scale ?? (longest > 0 ? 0.42 / longest : 1);
+      root.scaling.set(s, s, s);
+      root.rotation.x = fit.rotX ?? 0;
+      root.rotation.y = fit.rotY ?? 0;
+      root.rotation.z = fit.rotZ ?? 0;
+      root.position.set(...(fit.pos ?? [0, 0, 0]));
+    } else {
+      root.position.set(...(fit.pos ?? [0, 0, 0]));
+    }
+    // NO container.dispose(): v9.38 AssetContainer.dispose() disposes EVERY
+    // entry in container.rootNodes — i.e. the whole model we just
+    // reparented. AssetRegistry keeps loaded containers alive for the same
+    // reason (they're reference holders, not owners of the reparented
+    // subtree).
+  }
+
+  /** Procedural placeholder viewmodels — one per def.model. */
+  private buildProceduralVariant(): void {
     const s = this.scene;
     const pick: Mesh[] = [];
     const box = (name: string, w: number, h: number, d: number, hex: string,

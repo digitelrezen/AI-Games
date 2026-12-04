@@ -115,6 +115,7 @@ export const WEAPONS: Record<string, WeaponDef> = {
     range: 200,
     tracer: '#fbbf24',
     model: 'pistol',
+    modelGlb: '/assets/weapons/k-weapon-pistol.glb',
     description: 'The reliable sidearm. Steady fire, honest range.'
   },
   smg: {
@@ -127,6 +128,7 @@ export const WEAPONS: Record<string, WeaponDef> = {
     spread: 0.01,
     tracer: '#67e8f9',
     model: 'smg',
+    modelGlb: '/assets/weapons/q-guns50-submachinegun-1.glb',
     description: 'Spray-and-purfect. Shreds up close, fades at range.'
   },
   mg: {
@@ -139,6 +141,8 @@ export const WEAPONS: Record<string, WeaponDef> = {
     spread: 0.012,
     tracer: '#fb7185',
     model: 'mg',
+    modelGlb: '/assets/weapons/k-weapon-machinegun.glb',
+    glbFit: { muzzle: [0, 0.02, 0.45] },
     description:
       'A wall of lead (replaced the Hex Staff — user 2026-12-03: no staffs or swords, common guns only). Hold it down.'
   },

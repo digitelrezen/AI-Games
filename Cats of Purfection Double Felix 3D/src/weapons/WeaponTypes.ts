@@ -29,8 +29,33 @@ export interface WeaponDef {
   spread?: number;
   /** tracer/flash color (hex) */
   tracer?: string;
-  /** procedural viewmodel variant (placeholder art) */
+  /** procedural viewmodel variant (placeholder art; also the behavior key) */
   model: WeaponModel;
+  /**
+   * Optional REAL glTF weapon model (CC0, e.g.
+   * '/assets/weapons/k-weapon-pistol.glb' from the Shooter Asset Library).
+   * When set and loadable it REPLACES the procedural `model` art in the
+   * viewmodel; on load failure the procedural variant is the fallback, so
+   * the weapon never renders empty.
+   */
+  modelGlb?: string;
+  /** Fit for the GLB viewmodel (all values camera-local, meters/radians). */
+  glbFit?: {
+    /** uniform scale — default: auto-fit so the longest axis ≈ 0.42 m */
+    scale?: number;
+    /** yaw rotation for models whose forward is not +Z (the gun's barrel
+     * should aim down the camera's +Z) */
+    rotY?: number;
+    /** pitch flip — e.g. π for models authored grip-up (barrel also flips,
+     * so combine with rotY: π to keep the barrel forward) */
+    rotX?: number;
+    /** roll flip for sideways-authored models */
+    rotZ?: number;
+    /** offset from the viewmodel root (which sits at 0.28,-0.24,0.55) */
+    pos?: [number, number, number];
+    /** muzzle position relative to the viewmodel root */
+    muzzle?: [number, number, number];
+  };
   description: string;
 }
 
