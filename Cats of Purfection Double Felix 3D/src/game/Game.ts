@@ -1797,6 +1797,27 @@ export class Game {
         }
       }
     }
+    // SEMI RE-ARM ON ADS (user 2026-12-04: "the gun doesnt shoot when i
+    // ads"): holding the trigger, then raising or lowering the aim,
+    // produces NO new pointerdown — a semi-auto weapon would stay silent
+    // until the trigger is released and re-pressed (relay repro: pistol,
+    // LMB held + RMB 1.5 s = 0 extra shots; a fresh click fires fine).
+    // While the trigger is physically HELD, re-fire one round on the
+    // aim-state edge (controller.adsEdge, either direction). The cooldown
+    // gate still applies; auto weapons are excluded (their hold loop
+    // already covers the whole hold, edge or not).
+    if (
+      this.fireHeld && this.player.controller.inputEnabled && this.player.controller.isLocked &&
+      !this.player.isDowned && !this.player.isDead &&
+      this.player.controller.adsEdge
+    ) {
+      const w = this.weapons.currentWeapon;
+      if (w && !w.auto && w.canFire) {
+        if (w.fire(w.muzzlePosition(), this.player.controller.forward)) {
+          this.player.controller.addRecoil(0.006);
+        }
+      }
+    }
     this.stats.update(dt);
     this.gore.update(dt);
     this.hud.update(dt);

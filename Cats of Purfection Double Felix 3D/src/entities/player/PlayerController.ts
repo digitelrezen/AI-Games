@@ -78,6 +78,12 @@ export class PlayerController {
   private baseFov = 1.05;
   /** Aiming (ADS) right now — FOV zoomed, movement slowed. */
   private ads = false;
+  /** True for ONE frame when the ads binding transitions (either
+   *  direction) — captured in update() BEFORE input.endFrame() (the edge
+   *  detector's prevDown refreshes there, after which pressed() is
+   *  always false). Game uses it to re-fire a held semi when the aim
+   *  state flips (user 2026-12-04: "the gun doesnt shoot when i ads"). */
+  adsEdge = false;
   get isAds(): boolean {
     return this.ads;
   }
@@ -331,6 +337,7 @@ export class PlayerController {
       // does the work. (Legacy: the centered creation panel needed the cat
       // nudged aside; the panel now lives in the right column.)
       this.previewSide.set(0, 0, 0);
+      this.adsEdge = this.input.pressed('ads');
       this.input.endFrame();
       return;
     }
@@ -498,6 +505,8 @@ export class PlayerController {
     this.camera.position.copyFrom(this.position);
     this.camera.setTarget(this.position.clone().add(this.forward));
 
+    // capture the aim-state edge BEFORE endFrame refreshes prevDown
+    this.adsEdge = this.input.pressed('ads');
     this.input.endFrame();
   }
 
