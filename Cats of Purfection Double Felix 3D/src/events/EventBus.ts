@@ -55,6 +55,9 @@ export const GameEvents = {
   ReviveProgress: 'revive:progress',
   ReviveComplete: 'revive:complete',
   WeaponFired: 'weapon:fired',
+  /** a melee swing STARTS (payload { weapon }) — the whoosh; WeaponFired
+   * only fires on a landed swing (hits > 0) */
+  WeaponSwung: 'weapon:swung',
   WeaponHit: 'weapon:hit',
   WeaponSwitched: 'weapon:switched',
   ConsoleToggled: 'console:toggled',

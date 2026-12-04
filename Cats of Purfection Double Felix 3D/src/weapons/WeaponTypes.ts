@@ -21,6 +21,13 @@ export interface WeaponDef {
   displayName: string;
   /** shots per second */
   fireRate: number;
+  /**
+   * Full-auto trigger (user 2026-12-04: "guns that are fully automatic
+   * need to fire fully automatically"). HOLD the fire button to fire at
+   * `fireRate` (the internal cooldown gates the rhythm); undefined/false
+   * = semi — one shot per trigger press.
+   */
+  auto?: boolean;
   /** base damage (the owner's PlayerStats damage multiplier applies) */
   damage: number;
   /** max raycast range (m) */

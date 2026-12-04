@@ -877,13 +877,38 @@ additions land here the moment they're stated):
     no build index; the procedural art remains the automatic fallback
     (a broken asset degrades, never breaks, the viewmodel). Texture
     sets go in `public/assets/textures/<set>/` with the sRGB/linear rule
-    from ASSETS.md. Everything CC0 = no attribution burden, and the
-    user self-serves anything we can't fetch (their browser/machine is
-    the fallback source channel).
+    from ASSETS.md. Everything CC0 = no attribution burden, and the user self-serves anything we can't fetch (their browser/machine is
+the fallback source channel).
+
+23. **Full-auto fire + real audio (2026-12-04, task 16).** Weapons gain
+    `auto?: boolean` in `GameConfig` (SMG/compact/AK/M16/MG are
+    full-auto; pistol/shotgun/sniper/launcher stay semi). Fire input
+    splits in two: the press edge always fires one round (`pointerdown`
+    — **pointer events, not mousedown**, or CDP-synthesized clicks
+    never reach the handler), and while the trigger stays held
+    (`fireHeld`, cleared on `pointerup`, unlock, or the player going
+    down/dead) `Game.update` drives the auto weapon per frame through
+    its normal cooldown — so pacing is game-time `fireRate`, and the
+    loop self-pauses on any gate. **Downed/dead players cannot fire,
+    re-lock, or melee**: the controller's lock request, the fire handler
+    and the melee gate all check `player.isDowned || player.isDead`
+    (the down state outlives the lock loss — without the gate a downed
+    player re-captured the pointer and shot while "out of action").
+    Audio is bank-first: `AudioBank` (Vite `?url` glob over
+    `src/assets/audio/`) plays decoded `AudioBuffer`s with pitch jitter
+    and family rolls (`name1..9`); `AudioEngine` falls back to the
+    procedural synth so an event is never silent. `GameConfig.AUDIO` is
+    the semantic map (event → files/pitch + track names); the pack
+    itself has zero audio, so sources are Mixkit (SFX previews + music;
+    see ASSETS.md) and Kenney packs. Music: `MusicPlayer` (one
+    `HTMLAudioElement`, loops) with menu/main tracks switched on menu
+    open/close. Autoplay: `AudioEngine.onRunning` (context
+    `statechange`) restarts tracks queued while the context was
+    suspended; `Game.unlockAudio` only completes when the context is
+    actually `running`, so the next gesture retries everything.
 
 **Safe to placeholder for now:** per-segment animation polish (the
 destruction itself is the show), real cat animation rig (GLTF later),
-actual SFX/music files (user drops MP3s into `src/assets/audio/`),
 specific enemy/loot content, panel styling, class roster beyond the first
 presets (names/flavor are the user's to set), the F/B ability specifics
 (goal 27 — framework first, the user designs the powers), and the full

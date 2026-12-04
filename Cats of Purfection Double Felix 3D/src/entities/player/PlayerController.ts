@@ -1,5 +1,6 @@
 import { FreeCamera, Scene, Vector3 } from '@babylonjs/core';
-import { GameConfig } from '../../game/GameConfig';
+import { GameConfig, AUDIO } from '../../game/GameConfig';
+import type { AudioEngine } from '../../audio/AudioEngine';
 import { Keybinds } from '../../input/Keybinds';
 import type { MovementSource } from '../../input/MovementSource';
 
@@ -229,6 +230,16 @@ export class PlayerController {
   /** Last frame's movement-input state (sprint-toggle auto-release edge). */
   private wasMoving = false;
 
+  /** True while the actor is downed/dead — a downed player must NOT
+   *  re-capture the pointer (Game.update overwrites inputEnabled every
+   *  frame, so it cannot carry the down state). */
+  downed = false;
+  /** Optional SFX engine (Game wires the player's; bots stay silent —
+   *  no 3D panning yet, so bot steps would be indistinguishable). */
+  sfx: AudioEngine | null = null;
+  /** Distance walked since the last footstep SFX (m). */
+  private footstepAccum = 0;
+
   /**
    * Sprint TOGGLE (user spec 2026-12-03: "just tap it and it is on.. and
    * then tap it or stop moving to turn it off"): a latched sprint releases
@@ -456,6 +467,27 @@ export class PlayerController {
 
     this.position.copyFrom(this.collisionCheck(next));
 
+    // --- footstep SFX (task 16): distance-based ticks while grounded and
+    //     moving — sprint steps come faster (shorter distance) and a touch
+    //     lower (heavier); a slide scuffs the same way. Air time is silent.
+    if (this.sfx && !this.preview) {
+      const hSpeed = Math.hypot(this.velocity.x, this.velocity.z);
+      if (this.onGround && hSpeed > 0.5 && this.inputEnabled) {
+        this.footstepAccum += hSpeed * dt;
+        const stepDist = this.isSliding ? 3.2 : sprinting ? 2.6 : 2.0;
+        if (this.footstepAccum >= stepDist) {
+          this.footstepAccum = 0;
+          // merge the configured files with a per-mode pitch override
+          this.sfx.play('footstep', {
+            files: AUDIO.sfx.footstep.files,
+            pitch: sprinting || this.isSliding ? 0.85 : 1.0
+          });
+        }
+      } else {
+        this.footstepAccum = 0;
+      }
+    }
+
     // --- ADS fov zoom (smooth toward the zoomed/base fov) ---
     // Per-weapon FOV (sniper zooms hard, shotgun barely) when the weapon
     // defines one; the legacy global scale is the fallback.
@@ -515,7 +547,7 @@ export class PlayerController {
   /** Request pointer lock, gated + throttled (see above). `force` bypasses
    *  the throttle for deliberate re-captures (menu RESUME). */
   requestLock(force = false): void {
-    if (this.isLocked || !this.inputEnabled) return;
+    if (this.isLocked || !this.inputEnabled || this.downed) return;
     const now = performance.now();
     if (!force && now - this.lastLockRequestAt < 1300) return;
     this.lastLockRequestAt = now;

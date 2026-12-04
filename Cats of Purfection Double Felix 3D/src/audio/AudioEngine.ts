@@ -1,6 +1,11 @@
 import type { SettingsSystem } from '../systems/SettingsSystem';
+import { AudioBank } from './AudioBank';
 
-/** Procedural SFX names — the stable public API of the audio engine. */
+/**
+ * SFX names. Legacy procedural names (the 0.2.0 synth) and arbitrary
+ * bank file names — the bank is checked FIRST, the procedural synth is
+ * the fallback, so a missing/corrupt sample never silences an event.
+ */
 export type SfxName =
   | 'shoot'
   | 'hit'
@@ -8,23 +13,70 @@ export type SfxName =
   | 'pickup'
   | 'ui'
   | 'lifeLost'
-  | 'runOver';
+  | 'runOver'
+  | (string & {});
+
+/** Optional per-play tweaks (applied on top of any mapped pitch). */
+export interface PlayOpts {
+  /** multiplier on the mapped base pitch (1 = mapped, 1.06 = +6%) */
+  pitch?: number;
+  /** explicit file list (bypasses the family roll) */
+  files?: string[];
+}
 
 /**
- * Procedural SFX synth (0.2.0). WebAudio oscillators + filtered noise —
- * zero asset dependencies. `unlock()` must run from a user gesture (browser
+ * Procedural SFX synth (0.2.0) + sample bank (2026-12-04, task 16).
+ * WebAudio oscillators + filtered noise remain as the zero-asset
+ * fallback; `AudioBank` plays real files from `src/assets/audio/`
+ * when they exist. `unlock()` must run from a user gesture (browser
  * autoplay policy); `play(name)` is safe to call any time.
- *
- * Swap the internals for real samples later without changing callers.
  */
 export class AudioEngine {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
   private settings: SettingsSystem;
   private enabled = true;
+  private bank: AudioBank;
+  /** Listeners fired when the context reaches 'running' (creation or
+   *  resume). MusicPlayer uses it to start a track queued while the
+   *  context was still suspended. */
+  private onRunningListeners = new Set<() => void>();
+
+  /** Register a callback for when the context is actually running. */
+  onRunning(fn: () => void): void {
+    this.onRunningListeners.add(fn);
+    if (this.ctx && this.ctx.state === 'running') fn();
+  }
+
+  private fireRunning(): void {
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    for (const fn of [...this.onRunningListeners]) {
+      try {
+        fn();
+      } catch (err) {
+        console.error('[AudioEngine] onRunning handler error', err);
+      }
+    }
+  }
 
   constructor(settings: SettingsSystem) {
     this.settings = settings;
+    this.bank = new AudioBank(this);
+  }
+
+  /** The bank (file-backed samples). */
+  get samples(): AudioBank {
+    return this.bank;
+  }
+
+  /**
+   * The WebAudio nodes for the sample bank (null until the first user
+   * gesture). A getter named `master` would collide with the private
+   * field, so the bank goes through this method instead.
+   */
+  audioNodes(): { ctx: AudioContext; master: GainNode } | null {
+    if (!this.ctx || !this.master) return null;
+    return { ctx: this.ctx, master: this.master };
   }
 
   /** Create/resume the AudioContext. Call from a pointer/key event. */
@@ -38,6 +90,10 @@ export class AudioEngine {
       this.master = this.ctx.createGain();
       this.master.gain.value = this.settings.getNumber('sfxVolume');
       this.master.connect(this.ctx.destination);
+      // a context created OUTSIDE a user activation comes up suspended;
+      // Chrome resumes it on a later gesture — hook both paths
+      this.ctx.addEventListener('statechange', () => this.fireRunning());
+      this.fireRunning();
     } catch {
       this.ctx = null;
     }
@@ -57,9 +113,15 @@ export class AudioEngine {
     }
   }
 
-  play(name: SfxName): void {
+  play(name: SfxName, opts?: PlayOpts): void {
     if (!this.enabled) return;
     this.unlock();
+    // SAMPLES FIRST (bank): a missing/undecodable file falls through to
+    // the procedural synth below, so an event is never silent.
+    if (this.bank.play(name, opts)) return;
+    // semantic `shoot_<id>` names have no procedural case of their own —
+    // fall back to the generic gunshot so an unmapped weapon still bangs.
+    if (name.startsWith('shoot_')) name = 'shoot';
     const ctx = this.ctx;
     const master = this.master;
     if (!ctx || !master) return;
@@ -137,6 +199,7 @@ export class AudioEngine {
   }
 
   dispose(): void {
+    this.bank.dispose();
     if (this.ctx) {
       void this.ctx.close();
       this.ctx = null;

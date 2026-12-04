@@ -13,8 +13,9 @@ use allowed) unless noted. User direction: **start using the FPS pack
 | PBR Textures + HDRIs | Poly Haven (polyhaven.com) | 850+ textures (1K–8K), 990+ HDRIs, 520+ models | **API DOWN that day** — `api.polyhaven.com` answered "Cannot GET" on every asset-file route (site itself 200). Retry; or grab a set from a normal browser and drop the files in |
 | PBR Textures | ambientCG | 2,000+ seamless materials with full map sets (albedo, normal, roughness, metallic, AO, height) | **DEAD** — `api.ambientcg.com` now serves a `*.dogado.de` hosting cert; the domain appears lapsed. Do not chase it |
 | Low-poly models | Quaternius | Hundreds of rigged/animated low-poly characters, props, weapons | recorded |
-| General 3D kits | Kenney | 40k+ CC0 assets: 3D kits, UI, sprites, audio | recorded (good fallback for props/UI/audio) |
-| Models + Audio (all-in-one) | 3D Valley | 9,581 models, 3,818 textures, 1,057 HDRIs, 2,660 SFX, 777 music — all CC0 | recorded (texture fallback if Poly Haven stays down) |
+| General 3D kits | Kenney | 40k+ CC0 assets: 3D kits, UI, sprites, audio | **ADOPTED (audio)** — interface/impact/sci-fi/jingles packs feed `src/assets/audio/` (2026-12-04) |
+| **SFX + Music (all-in-one)** | **Mixkit** (mixkit.co) | SFX + music, free for commercial use, no account needed | **ADOPTED (audio)** — gun/shotgun/rocket/explosion/death/UI SFX + the two music loops (2026-12-04). URL patterns below |
+| Models + Audio (all-in-one) | 3D Valley | 9,581 models, 3,818 textures, 1,057 HDRIs, 2,660 SFX, 777 music — all CC0 | **API NEEDS A FREE ACCOUNT** (2026-12-04: `/api/v1/assets` → 401 "This needs a free 3D Valley account"). Parked — Mixkit covers the audio |
 | CC0 Models | Grab3D | 3,045 CC0 models in GLB, FBX, BLEND, USDZ, OBJ | recorded |
 | Community assets | OpenGameArt | 3D models, textures, music, SFX under CC0/CC-BY/GPL | recorded (check the license tag per item) |
 | CC0 3D packs | Kitpile | CC0/CC-BY 3D assets, direct download | recorded |
@@ -75,6 +76,62 @@ More is one API call away:
 then download `.../raw.githubusercontent.com/Touhid-HZ/shooter-asset-library/main/assets/<category>/<file>.glb`.
 Categories: `weapons` (132), `enemies` (16), `vehicles`, `characters`,
 `environments` (~3,300 total).
+
+## Audio (2026-12-04, task 16)
+
+**The Shooter Asset Library pack has ZERO audio files** (verified: its
+GitHub tree is 6,644 files, none of them audio) — so nothing could be
+"pulled from the pack". All audio came from the CC0/free sources above.
+
+### Where the files live (the consumption pipeline)
+
+- `src/assets/audio/*.mp3|ogg` — **SFX samples**. `AudioBank`
+  (`src/audio/AudioBank.ts`) auto-discovers them via a Vite `?url` glob
+  (adding a file is the whole integration), fetch+decodes to
+  `AudioBuffer` on demand, and plays with per-play pitch jitter.
+  `AudioEngine.play(name)` is bank-first; the legacy procedural synth is
+  the fallback, so a missing/undecodable file never silences an event.
+- `src/assets/audio/music/*.mp3` — **music loops** (`music_main`,
+  `music_menu`). `MusicPlayer` reads this subdirectory (its glob is
+  non-recursive, so SFX never leak into the music picker). Tracks loop
+  through a single `HTMLAudioElement`; volume follows `musicVolume`.
+- `GameConfig.AUDIO` (`src/game/GameConfig.ts`) is the SEMANTIC layer:
+  `sfx` maps event names → `{ files?, pitch? }` and `music` names the
+  tracks. `Game` wires the bus events (weapon fired/hit/swung, entity
+  died, actor died, loot picked) to those names. **Renaming a file
+  never breaks the wiring — point the map at the new name.**
+
+### Sourced files (45 total)
+
+- **Mixkit SFX** (19 mp3 — the "preview" files ARE the full tracks,
+  ~110–320 kbps; the full-file URLs 403 but `<id>-preview.mp3` works for
+  every id): `https://assets.mixkit.co/active_storage/sfx/<id>/<id>-preview.mp3`
+  — shoot_rifle(1662), shotgun_pump1/2(1659/1666), dryfire(1660),
+  rocket(1717), explosion1/2/3(1686/1694/2800), impact1/2(2150/2655),
+  hitmarker(833), death1/2(3168/1960), down1/2(2197/2208),
+  pickup1/2(2003/1992), melee_hit1(2775), melee_swing(2182).
+- **Mixkit music** (full files, ~3 MB / ~100 s each):
+  `https://assets.mixkit.co/music/<id>/<id>.mp3` — music_main(51,
+  action), music_menu(188, dark).
+- **Kenney** (25 ogg from the audio packs): UI set
+  (click/close/open/select/toggle/error/confirm/glitch/hover/back),
+  impacts (punch heavy/medium → melee_hit2/3, footstep_concrete 1–4,
+  soft/plate → flesh1/impact3), sci-fi (explosionCrunch → explosion4,
+  lowFrequency_explosion → boom_low, slime → gore1, doorOpen/Close),
+  jingles (NES00 → jingle1). Kenney packs download via
+  `kenney.nl/download-link/<hex>` → signed URL — **browser navigation
+  only** (curl gets blocked HTML).
+
+### Autoplay policy (the gotcha that cost a debug cycle)
+
+An `AudioContext` created OUTSIDE a user activation comes up
+`suspended`; Chrome resumes it on a later gesture. `AudioEngine` fires
+`onRunning` listeners (via `statechange`) and `MusicPlayer` uses that
+to start a track queued while suspended. `Game.unlockAudio` only marks
+the unlock complete when the context is actually `running` — the next
+gesture retries everything else. (CDP-synthesized clicks count as user
+activation for pointer lock but NOT reliably for WebAudio — relay tests
+need two clicks, real users get it in one.)
 
 ## Pending
 

@@ -329,6 +329,7 @@ export class Actor {
       this.botRespawnTimer = GameConfig.pvp.respawnDelay;
       if (this.isPlayer) {
         this.controller.inputEnabled = false;
+        this.controller.downed = true; // no re-capture while dead
         if (document.pointerLockElement) document.exitPointerLock();
       }
       this.destructible.onDeath(this.lastHitPoint, base, dir);
@@ -342,6 +343,7 @@ export class Actor {
       this.isDowned = true;
       this.downTimer = GameConfig.coop.downDuration;
       this.controller.inputEnabled = false;
+      this.controller.downed = true; // no re-capture while down
       if (document.pointerLockElement) document.exitPointerLock();
       this.layoutDown();
       this.destructible.onDown(this.lastHitPoint ?? base, dir);
@@ -378,6 +380,7 @@ export class Actor {
     ally.hp = ally.maxHp;
     ally.graceTimer = GameConfig.coop.respawnGrace;
     ally.controller.inputEnabled = true;
+    ally.controller.downed = false;
     ally.destructible.reattach();
     ally.standUp();
     ally.eventBus.emit(GameEvents.HpChanged, { actor: ally, hp: ally.hp, maxHp: ally.maxHp });
@@ -392,6 +395,7 @@ export class Actor {
     this.hp = this.maxHp;
     this.graceTimer = GameConfig.coop.respawnGrace;
     this.controller.inputEnabled = true;
+    this.controller.downed = false;
     this.controller.teleport(this.respawnPoint.clone());
     this.destructible.reattach();
     this.standUp();
@@ -430,6 +434,7 @@ export class Actor {
     this.standUp();
     this.setVisible(true);
     this.controller.inputEnabled = true;
+    this.controller.downed = false;
     this.eventBus.emit(GameEvents.HpChanged, { actor: this, hp: this.hp, maxHp: this.maxHp });
     this.eventBus.emit(GameEvents.ActorRespawned, { actor: this, revived: false, by: null });
   }

@@ -65,6 +65,7 @@ export class HitscanWeapon extends WeaponBase {
   constructor(scene: Scene, eventBus: EventBus, def: WeaponDef) {
     super(scene, eventBus, def.displayName, def.fireRate, def.damage);
     this.def = def;
+    this.setAuto(def.auto === true);
 
     const tracer = hexColor(def.tracer ?? '#fbbf24');
 
@@ -502,7 +503,7 @@ export class HitscanWeapon extends WeaponBase {
         });
       }
     }
-    this.eventBus.emit(GameEvents.WeaponFired, { weapon: this.name });
+    this.eventBus.emit(GameEvents.WeaponFired, { weapon: this.name, id: this.def.id });
     return true;
   }
 

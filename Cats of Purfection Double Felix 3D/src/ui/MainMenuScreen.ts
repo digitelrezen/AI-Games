@@ -33,6 +33,8 @@ export interface MainMenuCallbacks {
   onAdmin(): void;
   onRestart(): void;
   onExit(): void;
+  /** Optional UI feedback (task 16): hover/click sounds for the buttons. */
+  sfx?: { hover(): void; click(): void };
 }
 
 export class MainMenuScreen {
@@ -139,7 +141,9 @@ export class MainMenuScreen {
     };
     place(frame, 60, y, 560, 58);
     this.panel.addControl(frame);
+    frame.onPointerEnterObservable.add(() => this.callbacks.sfx?.hover());
     frame.onPointerClickObservable.add(() => {
+      this.callbacks.sfx?.click();
       this.statusLine.text = `${label} —`;
       cb();
     });

@@ -39,10 +39,12 @@ import { HitscanWeapon } from '../weapons/HitscanWeapon';
 import { MeleeWeapon } from '../weapons/MeleeWeapon';
 import { WeaponSlots } from '../weapons/WeaponSlots';
 import type { RoleLoadout } from '../weapons/WeaponTypes';
-import { WEAPONS, defaultLoadout } from './GameConfig';
+import { WEAPONS, defaultLoadout, AUDIO } from './GameConfig';
 import { DamagePipeline } from '../systems/DamagePipeline';
 import { EntityRegistry } from '../systems/EntityRegistry';
 import { StatsSystem } from '../systems/StatsSystem';
+import { AudioEngine } from '../audio/AudioEngine';
+import { MusicPlayer } from '../audio/MusicPlayer';
 
 /**
  * Game orchestrator: owns the engine, scene, map, player, weapons, HUD
@@ -89,6 +91,16 @@ export class Game {
   private assets!: AssetRegistry;
   private gore!: GoreSystem;
   private settings!: SettingsSystem;
+  /** SFX engine (real samples + procedural fallback) — task 16. */
+  private audio!: AudioEngine;
+  /** Music loops (menu + run; files in src/assets/audio/music). */
+  private musicPlayer!: MusicPlayer;
+  /** LMB held down (the full-auto trigger; resets on mouseup/lock loss). */
+  private fireHeld = false;
+  /** True after the first pointer/key gesture (audio unlock happened). */
+  private audioUnlocked = false;
+  /** First-gesture unlock (window-level; registered in the constructor). */
+  private onFirstGesture: ((e: Event) => void) | null = null;
   /** Combat glue (task 5 wiring): weapon:hit → entity → damage → death. */
   private registry!: EntityRegistry;
   private stats!: StatsSystem;
@@ -160,6 +172,43 @@ export class Game {
     // spawns during construction (constructor order matters here).
     this.gore = new GoreSystem(this.scene);
     this.settings = new SettingsSystem();
+    // AUDIO (task 16): the SFX engine (sample bank first, the procedural
+    // synth is the fallback — an event is never silent) and the music
+    // player (menu/run loops from src/assets/audio/music).
+    this.audio = new AudioEngine(this.settings);
+    this.musicPlayer = new MusicPlayer(this.settings, this.eventBus, this.audio);
+    // Autoplay policy: the AudioContext can only start from a user
+    // gesture — the FIRST pointer/key down unlocks it, pre-decodes the
+    // hot samples (so the run's first shots land) and starts the music
+    // for the current screen.
+    const unlockAudio = (): void => {
+      if (this.audioUnlocked) return;
+      this.audio.unlock();
+      const pitches: Record<string, number> = {};
+      for (const [name, v] of Object.entries(GameConfig.audio.sfx)) {
+        if (v.pitch !== undefined) pitches[name] = v.pitch;
+      }
+      this.audio.samples.setPitches(pitches);
+      const warm: string[] = [];
+      for (const v of Object.values(GameConfig.audio.sfx)) {
+        for (const f of v.files ?? []) warm.push(f);
+      }
+      this.audio.samples.warm(warm);
+      // music: in a run → the main loop; on a menu/creation screen → the
+      // menu loop (the boot flow decides which is true here); a suspended
+      // context queues it (the engine's onRunning starts it later)
+      this.musicPlayer.playByName(
+        this.profile && !this.creation ? GameConfig.audio.music.main : GameConfig.audio.music.menu
+      );
+      // A context created outside a user activation starts SUSPENDED —
+      // don't declare the unlock done; the NEXT gesture (any click/key)
+      // resumes it and the onRunning hooks start the queued audio.
+      const n = this.audio.audioNodes();
+      this.audioUnlocked = !!(n && n.ctx.state === 'running');
+    };
+    this.onFirstGesture = unlockAudio;
+    window.addEventListener('pointerdown', unlockAudio);
+    window.addEventListener('keydown', unlockAudio);
 
     // combat glue (task 5): the damage pipeline was defined but never
     // constructed — weapon hits never reached enemies. Now: hit mesh →
@@ -167,6 +216,48 @@ export class Game {
     // kill hook (XP by tier, loot drop, profile history).
     this.registry = new EntityRegistry();
     this.stats = new StatsSystem();
+    // --- SFX WIRING (task 16): bus events → semantic samples. Every
+    // play() is bank-first with the procedural synth as fallback, so a
+    // missing/undecodable file never silences an event.
+    // displayName → id (the WeaponFired payload carries the displayName;
+    // the sfx map is keyed by id)
+    const idByDisplay: Record<string, string> = Object.fromEntries(
+      Object.values(WEAPONS).map((w) => [w.displayName, w.id])
+    );
+    this.eventBus.on(GameEvents.WeaponFired, (e) => {
+      const p = e as { weapon: string; id?: string };
+      if (p.weapon === 'Melee') {
+        // a LANDED swing (WeaponFired fires only when hits > 0)
+        this.audio.play('meleeHit', AUDIO.sfx.meleeHit);
+        return;
+      }
+      const id = p.id ?? idByDisplay[p.weapon] ?? 'pistol';
+      const key = `shoot_${id}`;
+      this.audio.play(key, AUDIO.sfx[key]);
+    });
+    this.eventBus.on(GameEvents.WeaponSwung, () => {
+      this.audio.play('melee', AUDIO.sfx.melee);
+    });
+    this.eventBus.on(GameEvents.WeaponHit, (e) => {
+      const p = e as { mesh?: Mesh | TransformNode | null };
+      // hitmarker only when the shot resolved to a living entity — wall
+      // hits stay quiet (impact SFX rides the death/gore path)
+      if (p.mesh && this.registry.resolve(p.mesh)) {
+        this.audio.play('hitmarker', AUDIO.sfx.hitmarker);
+      }
+    });
+    this.eventBus.on(GameEvents.EntityDied, () => {
+      this.audio.play('enemyDeath', AUDIO.sfx.enemyDeath);
+    });
+    this.eventBus.on(GameEvents.ActorDied, (e) => {
+      const p = e as { actor: Actor };
+      if (p.actor.isPlayer) {
+        this.audio.play('playerDown', AUDIO.sfx.playerDown);
+      }
+    });
+    this.eventBus.on(GameEvents.LootPicked, () => {
+      this.audio.play('pickup', AUDIO.sfx.pickup);
+    });
     this.damagePipeline = new DamagePipeline(
       this.eventBus,
       this.registry,
@@ -268,6 +359,9 @@ export class Game {
     // player
     const spawn = new Vector3(0, GameConfig.player.eyeHeight, 12);
     this.player = new Player(this.scene, this.eventBus, this.canvas, this.map.getColliders(), spawn, this.gore);
+    // footsteps ride the shared SFX engine (task 16); squad bots stay
+    // silent (no 3D panning yet)
+    this.player.controller.sfx = this.audio;
 
     // target dummies (player copies) are spawned by beginRun — the run
     // start is the single spawn point, so a first boot with a saved
@@ -414,8 +508,11 @@ export class Game {
       }
     });
 
-    // firing input (left mouse while pointer-locked)
-    this.canvas.addEventListener('mousedown', this.onMouseDown);
+    // firing input (left pointer button while pointer-locked — pointer
+    // events, see onFireDown)
+    this.canvas.addEventListener('pointerdown', this.onFireDown);
+    // trigger release (window-level — see onFireUp)
+    window.addEventListener('pointerup', this.onFireUp);
     // RMB is the ADS button (2026-12-03): suppress the browser context menu
     // so right-click never pops it while aiming.
     this.canvas.addEventListener('contextmenu', this.onContextMenu);
@@ -575,6 +672,9 @@ export class Game {
    */
   openMainMenu(): void {
     if (this.mainMenu || this.settingsScreen || this.inventoryScreen || this.builderScreen) return;
+    // menu feedback + the menu loop (task 16: the run loop pauses here)
+    this.audio.play('uiOpen', AUDIO.sfx.uiOpen);
+    this.musicPlayer.playByName(AUDIO.music.menu);
     // Capture the lock state BEFORE releasing it (Esc releases the lock
     // on the same keypress — Chrome may or may not have applied it by the
     // time our handler runs, hence the controller's short recent-loss
@@ -597,7 +697,11 @@ export class Game {
       onKeybinds: () => this.openSettings(true),
       onAdmin: () => this.openAdminFromMenu(),
       onRestart: () => this.restartRun(),
-      onExit: () => this.exitToDesktop()
+      onExit: () => this.exitToDesktop(),
+      sfx: {
+        hover: () => this.audio.play('uiHover', AUDIO.sfx.uiHover),
+        click: () => this.audio.play('uiSelect', AUDIO.sfx.uiSelect)
+      }
     });
     this.mainMenu.open();
   }
@@ -610,6 +714,7 @@ export class Game {
    *  for the canvas with a free mouse. */
   closeMainMenu(restoreLock = true): void {
     if (!this.mainMenu) return;
+    this.audio.play('uiClose', AUDIO.sfx.uiClose);
     this.mainMenu.dispose();
     this.mainMenu = null;
     this.adminFromMenu = false;
@@ -816,6 +921,8 @@ export class Game {
   private beginRun(profile: PlayerProfile): void {
     this.profile = profile;
     profile.history.runs += 1;
+    // the run loop takes over from the menu loop (task 16)
+    this.musicPlayer.playByName(AUDIO.music.main);
     this.loadLoadout(profile); // task 5: build the three role weapons
     this.player.applyProfile(profile); // also emits PlayerProfileLoaded (task 4)
     this.player.applySkinPack(profile.skin, this.assets); // task 6: wear the profile's skin
@@ -1438,8 +1545,24 @@ export class Game {
     });
   }
 
-  private onMouseDown = (e: MouseEvent): void => {
+  /**
+   * Fire trigger PRESS (left pointer button). Pointer events, not mouse
+   * events (2026-12-04): pointerdown is the current standard — it fires
+   * for real mice, pen, touch AND CDP-synthesized input, whereas legacy
+   * mousedown is no longer dispatched for CDP input in current Chrome,
+   * which made the relay playtest unable to pull the trigger at all.
+   * LMB is the trigger: it STAYS held until pointerup — full-auto
+   * weapons keep firing from the per-frame loop (2026-12-04 user: "guns
+   * that are fully automatic need to fire fully automatically"). Semi
+   * weapons fire only on this press edge.
+   */
+  private onFireDown = (e: PointerEvent): void => {
+    // a downed/dead player keeps no lock and no trigger (Actor sets the
+    // controller's down flag; inputEnabled alone can't carry it —
+    // Game.update overwrites it every frame)
     if (e.button !== 0 || !this.player.controller.isLocked) return;
+    if (this.player.isDowned || this.player.isDead) return;
+    this.fireHeld = true;
     // Fire from the viewmodel's MUZZLE, not the camera (user 2026-12-03:
     // "the bullets come out of my face it looks like and not the gun").
     // The hitscan ray and the tracer both start here, so hit detection and
@@ -1450,6 +1573,15 @@ export class Game {
     if (weapon?.fire(origin, dir)) {
       this.player.controller.addRecoil(0.006);
     }
+  };
+
+  /**
+   * Trigger release. Window-level (not canvas): a lock loss mid-hold
+   * delivers the release to wherever the cursor actually is, and a stale
+   * held trigger must not survive (it would machine-gun behind a menu).
+   */
+  private onFireUp = (e: PointerEvent): void => {
+    if (e.button === 0) this.fireHeld = false;
   };
 
   /** RMB = ADS → no browser context menu on the game canvas. */
@@ -1487,7 +1619,7 @@ export class Game {
     // WeaponHit pipeline (segment HP / gore / kill credit / stats). Hitting
     // the player's own avatar is a silent no-op (the pipeline only damages
     // EnemyBase entities), so no self-damage guard is needed.
-    if (kb && this.profile && !this.hud.mapOpen && !this.inventoryScreen && !this.settingsScreen && !this.consoleOpen && !this.builderScreen) {
+    if (kb && this.profile && !this.hud.mapOpen && !this.inventoryScreen && !this.settingsScreen && !this.consoleOpen && !this.builderScreen && !this.player.isDowned && !this.player.isDead) {
       if (kb.pressed('melee')) {
         this.melee.tryAttack(
           this.player,
@@ -1566,6 +1698,26 @@ export class Game {
     this.hud.setTeamScore(this.modeManager.active && this.modeManager.mode ? this.modeManager.mode.score() : null);
     this.weapons.update(dt);
     this.melee.update(dt);
+    // FULL-AUTO (user 2026-12-04: "guns that are fully automatic need to
+    // fire fully automatically"): while the trigger is HELD, auto weapons
+    // re-fire every frame the cooldown gate allows (the press edge in
+    // onMouseDown covers the first round; the cooldown paces the rest at
+    // the weapon's fireRate). Semi weapons fire only on the press edge.
+    // The hold resets when the lock drops or a screen takes over, so a
+    // stale LMB never machine-guns behind a menu.
+    if (!this.player.controller.isLocked) this.fireHeld = false;
+    if (
+      this.fireHeld && this.player.controller.inputEnabled && this.player.controller.isLocked &&
+      !this.player.isDowned && !this.player.isDead
+    ) {
+      const w = this.weapons.currentWeapon;
+      if (w && w.auto && w.canFire) {
+        const origin = w.muzzlePosition();
+        if (w.fire(origin, this.player.controller.forward)) {
+          this.player.controller.addRecoil(0.006);
+        }
+      }
+    }
     this.stats.update(dt);
     this.gore.update(dt);
     this.hud.update(dt);
@@ -1573,7 +1725,14 @@ export class Game {
   }
 
   dispose(): void {
-    this.canvas.removeEventListener('mousedown', this.onMouseDown);
+    this.canvas.removeEventListener('pointerdown', this.onFireDown);
+    window.removeEventListener('pointerup', this.onFireUp);
+    if (this.onFirstGesture) {
+      window.removeEventListener('pointerdown', this.onFirstGesture);
+      window.removeEventListener('keydown', this.onFirstGesture);
+    }
+    this.musicPlayer.dispose();
+    this.audio.dispose();
     this.canvas.removeEventListener('contextmenu', this.onContextMenu);
     this.damagePipeline.dispose();
     this.creation?.dispose();

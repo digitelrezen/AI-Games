@@ -15,6 +15,27 @@ export abstract class WeaponBase {
   protected cooldown = 0;
   protected fireRate: number; // shots per second
   protected damage: number;
+  /** Full-auto trigger (WeaponDef.auto): the trigger button is HELD, not
+   * pressed — Game drives this, and the auto-fire loop in Game calls
+   * fire() every frame while it is true (the cooldown gates the rhythm).
+   * Semi weapons keep the edge-triggered path (one shot per press). */
+  protected isAuto = false;
+  /** Is the fire button currently held down (any weapon; melee ignores). */
+  protected triggerHeld = false;
+
+  get auto(): boolean {
+    return this.isAuto;
+  }
+
+  /** Set the auto flag from the weapon definition (post-constructor). */
+  setAuto(auto: boolean): void {
+    this.isAuto = auto;
+  }
+
+  /** Game pushes the LMB held-state every frame (auto weapons read it). */
+  setTrigger(held: boolean): void {
+    this.triggerHeld = held;
+  }
   /** Owner (kill credit on hits) — the player for loadout weapons. */
   protected owner: Actor | null = null;
 

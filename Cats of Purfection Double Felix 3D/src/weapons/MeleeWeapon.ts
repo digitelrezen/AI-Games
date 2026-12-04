@@ -223,6 +223,8 @@ export class MeleeWeapon {
     this.phase = 'windup';
     this.phaseT = 0;
     this.struck = false;
+    // the WHOOSH at swing start (hits>0 lands WeaponFired later)
+    this.eventBus.emit(GameEvents.WeaponSwung, { weapon: 'Melee' });
     return true;
   }
 

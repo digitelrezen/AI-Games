@@ -129,6 +129,7 @@ export const WEAPONS: Record<string, WeaponDef> = {
     role: 'primary',
     displayName: 'Compact',
     fireRate: 7.5,
+    auto: true,
     damage: 19,
     range: 160,
     spread: 0.006,
@@ -143,6 +144,7 @@ export const WEAPONS: Record<string, WeaponDef> = {
     role: 'primary',
     displayName: 'SMG',
     fireRate: 11,
+    auto: true,
     damage: 13,
     range: 150,
     spread: 0.01,
@@ -160,6 +162,7 @@ export const WEAPONS: Record<string, WeaponDef> = {
     role: 'primary',
     displayName: 'AK47',
     fireRate: 8,
+    auto: true,
     damage: 16,
     range: 200,
     spread: 0.008,
@@ -177,6 +180,7 @@ export const WEAPONS: Record<string, WeaponDef> = {
     role: 'primary',
     displayName: 'M16',
     fireRate: 7.5,
+    auto: true,
     damage: 17,
     range: 220,
     spread: 0.008,
@@ -225,6 +229,7 @@ export const WEAPONS: Record<string, WeaponDef> = {
     role: 'heavy',
     displayName: 'Heavy MG',
     fireRate: 12,
+    auto: true,
     damage: 9,
     range: 170,
     spread: 0.012,
@@ -320,10 +325,99 @@ export function normalizeLoadout(raw: unknown, classId: ClassId): Loadout {
   return out;
 }
 
+export interface SfxMapEntry {
+  /** explicit file list (random pick per play); absent = the semantic
+   * name itself (+ number-suffixed variants, random pick) */
+  files?: string[];
+  /** base pitch multiplier (per-play jitter applies on top) */
+  pitch?: number;
+}
+
+export interface GameAudioConfig {
+  /**
+   * Semantic SFX events → { file(s) + base pitch }. A weapon's shoot
+   * event is `shoot_<weaponId>` when mapped.
+   */
+  sfx: Record<string, SfxMapEntry>;
+  /** Music tracks (MusicPlayer, files in `src/assets/audio/music/`). */
+  music: {
+    /** Loops during a run. */
+    main: string;
+    /** Plays on the menu screens until the first gesture starts it. */
+    menu: string;
+    /** One-shot stingers (no loop). */
+    stingers: Record<string, string>;
+  };
+}
+
+/**
+ * AUDIO (2026-12-04, task 16 — user: "we should get the sounds going").
+ *
+ * Data-driven by FILE NAME: `src/assets/audio/` is auto-discovered
+ * (AudioBank) and `src/assets/audio/music/` by MusicPlayer. Nothing in
+ * this block names a file unless it tunes one — the `sfx` map below is
+ * a SEMANTIC layer (Game maps events to these names) so swapping a
+ * file's NAME never breaks the wiring.
+ *
+ * Sources (CC0 — ASSETS.md standing rule): SFX = Mixkit (previews are
+ * the full tracks); extra takes = Kenney (interface/impact/sci-fi/
+ * jingles packs). The Shooter Asset Library "pack" has ZERO audio
+ * files (verified: 6,644 files in its tree), so nothing could be
+ * pulled from it.
+ */
+export const AUDIO: GameAudioConfig = {
+  sfx: {
+    // gunshots — per weapon (one shared rifle sample, pitched apart)
+    shoot_pistol: { pitch: 0.92 },
+    shoot_compact: { pitch: 1.06 },
+    shoot_smg: { pitch: 1.05 },
+    shoot_ak47: { pitch: 0.97 },
+    shoot_m16: { pitch: 0.985 },
+    shoot_sniper: { pitch: 0.82 },
+    // the shotgun gets its OWN samples (two takes, random per shot)
+    shoot_shotgun: { files: ['shotgun_pump1', 'shotgun_pump2'] },
+    // the MG is the loudest — a touch lower so it doesn't clip
+    shoot_mg: { pitch: 1.0 },
+    shoot_launcher: { files: ['rocket'] },
+    // empty click (semi auto weapon pressed with cooldown active —
+    // wired when reload lands)
+    dryfire: { files: ['dryfire'] },
+    // the world
+    explosion: { files: ['explosion1', 'explosion2', 'explosion3'] },
+    impact: { files: ['impact1', 'impact2'] },
+    hitmarker: { files: ['hitmarker'] },
+    enemyDeath: { files: ['death1', 'death2'] },
+    playerDown: { files: ['down1', 'down2'] },
+    pickup: { files: ['pickup1', 'pickup2'] },
+    melee: { files: ['melee_swing'] },
+    meleeHit: { files: ['melee_hit1', 'melee_hit2', 'melee_hit3'] },
+    // footstep rotation (PlayerController)
+    footstep: { files: ['footstep1', 'footstep2', 'footstep3', 'footstep4'] },
+    // menu + UI feedback (MainMenuScreen / settings / inventory)
+    ui: { files: ['ui_click'] },
+    uiOpen: { files: ['ui_open'] },
+    uiClose: { files: ['ui_close'] },
+    uiSelect: { files: ['ui_select'] },
+    uiToggle: { files: ['ui_toggle'] },
+    uiHover: { files: ['ui_hover'] },
+    uiBack: { files: ['ui_back'] },
+    uiConfirm: { files: ['ui_confirm'] },
+    uiError: { files: ['ui_error'] }
+  },
+  music: {
+    main: 'music_main',
+    menu: 'music_menu',
+    stingers: { victory: 'jingle1' }
+  }
+};
+
 export const GameConfig = {
   version: '0.2.0',
   /** class presets (see CLASSES) — creation screen composes a profile from one */
   classes: CLASSES,
+
+  /** Audio (task 16) — the semantic map + music selection (see AUDIO above). */
+  audio: AUDIO,
 
   /**
    * Co-op squad tuning (task 4, decision 14, goal 24).

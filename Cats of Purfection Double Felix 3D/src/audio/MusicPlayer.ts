@@ -8,22 +8,25 @@ interface Track {
 }
 
 /**
- * Music player (0.2.0) — MP3-first.
+ * Music player (0.2.0, sample-era upgrade 2026-12-04) — MP3/OGG-first.
  *
- * Drop any number of .mp3 files into `src/assets/audio/` and Vite bundles
- * them; this player auto-discovers the list, loops tracks, honors the music
- * volume setting, and degrades to a no-op ("none") when the folder is empty.
- * Playback must start from a user gesture (autoplay policy) — Game hooks the
- * first click/keydown.
+ * Drop tracks into `src/assets/audio/music/` and Vite bundles them;
+ * this player auto-discovers the list, loops tracks, honors the music
+ * volume setting, and degrades to a no-op ("none") when the folder is
+ * empty. SFX samples live in `src/assets/audio/` (the AudioBank) and
+ * are deliberately OUT of this glob.
+ *
+ * Playback must start from a user gesture (autoplay policy) — Game
+ * hooks the first click/keydown.
  */
-const RAW_TRACKS = import.meta.glob('../assets/audio/*.mp3', {
+const RAW_TRACKS = import.meta.glob('../assets/audio/music/*.{mp3,ogg,wav}', {
   eager: true,
   query: '?url',
   import: 'default'
 }) as Record<string, string>;
 
 const TRACKS: Track[] = Object.entries(RAW_TRACKS).map(([path, url]) => ({
-  name: path.split('/').pop()?.replace(/\.(mp3)$/i, '') ?? 'track',
+  name: path.split('/').pop()?.replace(/\.(mp3|ogg|wav)$/i, '') ?? 'track',
   url
 }));
 
@@ -43,10 +46,19 @@ export class MusicPlayer {
   playing = false;
   status: MusicStatusPayload['status'] = TRACKS.length > 0 ? 'ready' : 'none';
 
-  constructor(settings: SettingsSystem, bus: EventBus) {
+  /** Takes the SHARED AudioEngine (Game owns one) — never build a second
+   * WebAudio context (2026-12-04: the bank lives on the shared engine). */
+  constructor(settings: SettingsSystem, bus: EventBus, engine: AudioEngine) {
     this.settings = settings;
     this.bus = bus;
-    this.engine = new AudioEngine(settings);
+    this.engine = engine;
+    // When the context leaves 'suspended' (a real user gesture / later
+    // auto-resume), start the track that was queued in the meantime.
+    this.engine.onRunning(() => {
+      if (this.index >= 0 && !this.playing && this.status === 'ready') {
+        this.play(this.index);
+      }
+    });
     this.audio = new Audio();
     this.audio.loop = true;
     this.audio.addEventListener('error', () => {
@@ -90,6 +102,19 @@ export class MusicPlayer {
     this.index = ((i % TRACKS.length) + TRACKS.length) % TRACKS.length;
     this.audio.src = TRACKS[this.index].url;
     this.audio.volume = this.settings.getNumber('musicVolume');
+    this.emitStatus();
+    // Autoplay policy: before the FIRST user gesture the AudioContext is
+    // SUSPENDED (unlock() creates it, but Chrome keeps it silent until a
+    // gesture) — and the HTMLAudioElement's play() is rejected the same
+    // way. Queue the track (src is set, status stays ready); the first
+    // gesture's playByName resumes the context and actually starts it.
+    const nodes = this.engine.audioNodes();
+    if (!nodes || nodes.ctx.state === 'suspended') {
+      this.status = TRACKS.length > 0 ? 'ready' : 'none';
+      this.playing = false;
+      this.emitStatus();
+      return;
+    }
     this.status = 'playing';
     this.playing = true;
     this.emitStatus();
@@ -106,6 +131,17 @@ export class MusicPlayer {
 
   playPrev(): void {
     this.play(this.index - 1);
+  }
+
+  /**
+   * Start a track BY NAME (e.g. 'music_main') — the data-driven way
+   * GameConfig picks music. No-op when the name is unknown.
+   */
+  playByName(name: string): boolean {
+    const i = TRACKS.findIndex((t) => t.name === name);
+    if (i < 0) return false;
+    this.play(i);
+    return true;
   }
 
   stop(): void {
