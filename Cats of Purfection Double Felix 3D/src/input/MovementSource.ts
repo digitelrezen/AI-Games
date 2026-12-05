@@ -33,4 +33,15 @@ export interface MovementSource {
   dispose(): void;
   /** Optional: world-space desired movement direction (unit), or null. */
   directedMove?(): Vector3 | null;
+  /** Optional: physical mouse-button bitmask from the latest pointer event
+   *  (bit 2 = RMB). Only `Keybinds` provides it (BotBrain has no physical
+   *  mouse) — it keeps updating while the pointer is UNLOCKED, which is
+   *  how the controller detects a button still physically held across a
+   *  pointer-lock loss. */
+  readonly physicalButtons?: number;
+  /** Optional: latch/unlatch one key in memory directly (never touches the
+   *  persisted bindings). Lets the controller restore a key that was
+   *  physically held when the lock dropped — the OS never re-fires
+   *  pointerdown for a button that is already down. */
+  setHeld?(key: string, on: boolean): void;
 }

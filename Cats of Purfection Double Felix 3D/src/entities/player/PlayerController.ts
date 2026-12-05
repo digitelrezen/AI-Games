@@ -5,6 +5,16 @@ import { Keybinds } from '../../input/Keybinds';
 import type { MovementSource } from '../../input/MovementSource';
 
 /**
+ * DOM button bitmask for a `MouseN` key code (0 = not a mouse key).
+ * Mouse1..6 = physical buttons 0..5; the bitmask is what pointer events'
+ * `buttons` property reports (2 = RMB).
+ */
+function mouseBitFor(key: string): number {
+  const m = /^Mouse([1-6])$/.exec(key);
+  return m ? 1 << (Number(m[1]) - 1) : 0;
+}
+
+/**
  * First-person player controller (task 2 — VELOCITY-BASED GROUNDED MODEL).
  *
  * This is the load-bearing decision (architecture.md §15.1): position +
@@ -374,9 +384,39 @@ export class PlayerController {
 
     const sprinting = this.inputEnabled && this.input.isDown('sprint') && !this.crouching && !this.isSliding;
     // ADS (user spec 2026-12-03: "right mouse aim down sites"): zoom the
-    // FOV and slow the movement while the bound button is held. Never
+    // FOV and slow the movement while the bound button is held. Gated on
+    // the LOCK (2026-12-05): with a free mouse the RMB press must not
+    // zoom the view — you can't aim without the capture, and the latch
+    // below re-arms the real hold the moment the lock lands. Never
     // active during a slide (the slide owns the body) or in preview.
-    this.ads = this.inputEnabled && this.input.isDown('ads') && !this.isSliding;
+    this.ads = this.inputEnabled && this.isLocked && this.input.isDown('ads') && !this.isSliding;
+    // ADS latch across a lock loss (see adsHeldAtLockLoss): while the
+    // physical button mask (live even when unlocked) still shows the ads
+    // key down, re-assert it in the held set every frame; the moment the
+    // physical mask clears — even if the release was eaten by a driver —
+    // drop the latch so nothing sticks.
+    if (this.adsHeldAtLockLoss) {
+      const b = this.input.getBinding('ads');
+      const bits = this.input.physicalButtons ?? 0;
+      const held = b
+        ? b.keys.filter((k) => {
+            const bit = mouseBitFor(k);
+            return bit > 0 && (bits & bit) === bit;
+          })
+        : [];
+      if (held.length > 0) {
+        if (this.inputEnabled && this.isLocked) {
+          for (const k of held) this.input.setHeld?.(k, true);
+        }
+        // still physically held: keep the flag until it clears (the menu
+        // may open in between — RESUME re-latches on the next run frame)
+      } else {
+        if (b) {
+          for (const k of b.keys) if (mouseBitFor(k) > 0) this.input.setHeld?.(k, false);
+        }
+        this.adsHeldAtLockLoss = false;
+      }
+    }
     // Auto re-capture: after a REFUSED lock request, retry once Chrome's
     // ~1.25 s cooldown has expired — no perfect click required (a click
     // still works and is more reliable). The HUD shows the "mouse not
@@ -585,6 +625,13 @@ export class PlayerController {
   private lastLockRequestAt = 0;
   private lockFailedAt = 0;
   private unlockedAt = 0;
+  /** True when the lock dropped while ADS was active — the run path
+   *  re-latches the aim on re-capture IF the physical button is still held
+   *  (the OS never re-fires pointerdown for a button already down, so
+   *  without this the user's "hold RMB + click LMB" sequence loses the ADS
+   *  forever after a driver capture-drop — 2026-12-05 "right click and
+   *  shoot" report). */
+  private adsHeldAtLockLoss = false;
   /** True for ~1.5 s after ANY lock loss — lets Game open-menu logic
    *  tell "Esc while playing" from "menu opened from a GUI screen". */
   get recentlyUnlocked(): boolean {
@@ -622,6 +669,11 @@ export class PlayerController {
       this.lastLockRequestAt = 0;
     } else {
       // Losing pointer lock (Esc) drops all held keys so nothing sticks.
+      // If ADS was active at the moment of the drop, remember it — the
+      // run path re-latches the binding when the lock comes back and the
+      // physical button is still down (clearHeld alone makes the browser
+      // never re-fire the press, which is what broke hold-RMB + click-LMB).
+      this.adsHeldAtLockLoss = this.inputEnabled && this.ads;
       this.unlockedAt = performance.now();
       this.input.clearHeld();
     }

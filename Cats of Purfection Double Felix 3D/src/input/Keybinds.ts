@@ -134,6 +134,11 @@ export class Keybinds implements MovementSource {
   private down = new Set<string>();
   private toggled = new Set<string>();
   private prevDown: Record<string, boolean> = {};
+  /** Physical mouse-button bitmask from the latest pointer event (bit 2 =
+   *  RMB). Pointer events carry the REAL button state even while the
+   *  pointer is unlocked, so this is ground truth for "is RMB still held"
+   *  across a lock loss (2026-12-05: the driver-drop ADS latch). */
+  private lastButtons = 0;
 
   constructor() {
     this.config = { ...DEFAULT_KEYBINDS };
@@ -203,6 +208,10 @@ export class Keybinds implements MovementSource {
     // a pointerup — without this a stuck RMB left ADS latched forever
     // (user 2026-12-04: ADS felt like a toggle).
     window.addEventListener('pointercancel', this.onPointerUp);
+    // pointermove carries the physical `buttons` bitmask even while the
+    // pointer is unlocked — the only continuous source of "which buttons
+    // are really down" after a lock loss (2026-12-05 ADS latch).
+    window.addEventListener('pointermove', this.onPointerMove);
     window.addEventListener('blur', this.onBlur);
   }
 
@@ -292,6 +301,19 @@ export class Keybinds implements MovementSource {
     this.down.clear();
   }
 
+  /** Physical mouse-button bitmask from the latest pointer event (bit 2 =
+   *  RMB). Kept live while unlocked — see the class field note. */
+  get physicalButtons(): number {
+    return this.lastButtons;
+  }
+
+  /** Latch/unlatch one key in memory (MovementSource contract). Never
+   *  touches the persisted bindings. */
+  setHeld(key: string, on: boolean): void {
+    if (on) this.down.add(key);
+    else this.down.delete(key);
+  }
+
   /**
    * Externally latch/release a toggle action (2026-12-03): the controller
    * auto-releases a toggled sprint when the player stops moving. Touches
@@ -308,6 +330,7 @@ export class Keybinds implements MovementSource {
     window.removeEventListener('pointerdown', this.onPointerDown);
     window.removeEventListener('pointerup', this.onPointerUp);
     window.removeEventListener('pointercancel', this.onPointerUp);
+    window.removeEventListener('pointermove', this.onPointerMove);
     window.removeEventListener('blur', this.onBlur);
   }
 
@@ -329,6 +352,7 @@ export class Keybinds implements MovementSource {
   };
 
   private onPointerDown = (e: PointerEvent): void => {
+    this.lastButtons = e.buttons;
     const code = mouseCodeForButton(e.button);
     if (!code) return;
     this.down.add(code);
@@ -341,12 +365,21 @@ export class Keybinds implements MovementSource {
   };
 
   private onPointerUp = (e: PointerEvent): void => {
+    this.lastButtons = e.buttons;
     const code = mouseCodeForButton(e.button);
     if (code) this.down.delete(code);
   };
 
+  private onPointerMove = (e: PointerEvent): void => {
+    // Moves flow whether locked or not and always carry the physical
+    // button state — the latch's ground truth.
+    this.lastButtons = e.buttons;
+  };
+
   private onBlur = (): void => {
     this.down.clear();
+    // Window blur = the physical hand state is unknown again.
+    this.lastButtons = 0;
   };
 
   private load(): Partial<KeybindConfig> {

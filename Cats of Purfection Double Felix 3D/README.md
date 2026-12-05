@@ -93,11 +93,21 @@ npm run preview    # serve the packaged build → http://localhost:4173
   10-gun roster with real glTF viewmodels, magazines + R reload; the
   10–70 m shooting-range sandbox (`gamemap <arena|range>` hot-swap) with
   accuracy telemetry to the LAN collector; visible pointer-lock recovery +
-  recapture-shot
+  recapture-shot + ADS latch across a lock drop
 - **2026-12-05 (weapon slice):** `shotgun_short` joins the SPECIAL slot —
   the staged `k-weapon-shotgunshort.glb` (six pellets, fast pump, 45 m
   reach) completes the queued batch: the heavy MG / special shotgun / small
   2nd pistol were already in the roster as `mg` / `shotgun` / `compact`
+- **2026-12-05 (ADS latch):** hold-RMB + click-LMB now survives a
+  pointer-lock drop — if the capture dies while the RMB is physically held
+  (the driver-combo drop the user's mouse produces), the controller re-latches
+  ADS the moment the lock lands, and the recapture-shot fires the queued
+  round, so the "right click and shoot" sequence lands as an ADS shot; the
+  latch releases the instant the physical button clears (nothing sticks),
+  and a plain RMB press while unlocked no longer zooms the view (ADS is
+  now lock-gated). Root cause of the drop itself is outside the page
+  (suspect: the mouse driver remapping the button combo — `keytest` in the
+  admin panel logs each lock loss with the held buttons)
 - **2026-12-05 (camera aim fix):** the v9.38 player-camera look is pinned
   with sign-flipped eulers (`rotation.set(-pitch, -yaw, 0)` + up-vector /
   reference-point pins) — v9's euler→matrix composition inverts v8's sign
