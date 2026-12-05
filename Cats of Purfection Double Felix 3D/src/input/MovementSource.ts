@@ -44,4 +44,9 @@ export interface MovementSource {
    *  physically held when the lock dropped — the OS never re-fires
    *  pointerdown for a button that is already down. */
   setHeld?(key: string, on: boolean): void;
+  /** Optional: true while a key's real pointerdown has no matching release
+   *  yet (Keybinds only). The driver-proof "button physically held"
+   *  signal the controller's ADS latch queries — unlike the raw `buttons`
+   *  bitmask, it survives drivers that corrupt it (2026-12-05). */
+  isUserHeld?(key: string): boolean;
 }

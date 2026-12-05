@@ -3,6 +3,7 @@ import { GameConfig, AUDIO } from '../../game/GameConfig';
 import type { AudioEngine } from '../../audio/AudioEngine';
 import { Keybinds } from '../../input/Keybinds';
 import type { MovementSource } from '../../input/MovementSource';
+import { inputProbe } from '../../input/InputProbe';
 
 /**
  * DOM button bitmask for a `MouseN` key code (0 = not a mouse key).
@@ -156,6 +157,7 @@ export class PlayerController {
     if (mouse) this.camera.inputs.remove(mouse);
 
     canvas.addEventListener('click', this.onCanvasClick);
+    canvas.addEventListener('pointerdown', this.onCanvasPointerDown);
     document.addEventListener('pointerlockchange', this.onLockChange);
     document.addEventListener('pointerlockerror', this.onLockError);
     document.addEventListener('mousemove', this.onMouseMove);
@@ -390,26 +392,33 @@ export class PlayerController {
     // below re-arms the real hold the moment the lock lands. Never
     // active during a slide (the slide owns the body) or in preview.
     this.ads = this.inputEnabled && this.isLocked && this.input.isDown('ads') && !this.isSliding;
-    // ADS latch across a lock loss (see adsHeldAtLockLoss): while the
-    // physical button mask (live even when unlocked) still shows the ads
-    // key down, re-assert it in the held set every frame; the moment the
-    // physical mask clears — even if the release was eaten by a driver —
-    // drop the latch so nothing sticks.
+    // ADS latch across a lock loss (see adsHeldAtLockLoss): the OS never
+    // re-fires pointerdown for a button that is already down, so if the
+    // lock dropped while RMB was held, the matching pointerup is the ONLY
+    // release signal that ever arrives. While the binding's key is still
+    // in the user-held set (real press, no release yet), re-assert it
+    // every frame: when the lock lands the aim re-arms; when the real
+    // pointerup arrives the set empties and the latch drops. If the
+    // release was EATEN by a driver the latch persists until the user's
+    // next press+release pair, which cleans the set — nothing sticks
+    // forever. (The raw `buttons` bitmask was the old ground truth but is
+    // corrupted by the user's mouse driver — buttons=2 on an RMB press —
+    // so the CODE-based held set is what we trust, 2026-12-05.)
     if (this.adsHeldAtLockLoss) {
       const b = this.input.getBinding('ads');
-      const bits = this.input.physicalButtons ?? 0;
-      const held = b
-        ? b.keys.filter((k) => {
-            const bit = mouseBitFor(k);
-            return bit > 0 && (bits & bit) === bit;
-          })
-        : [];
+      // NOTE: call through the source object — a detached method reference
+      // would run with `this` undefined and throw mid-update (a dropped
+      // lock would then kill the whole game loop).
+      const isUserHeld = (k: string): boolean =>
+        this.input.isUserHeld ? this.input.isUserHeld(k) : false;
+      const held = b ? b.keys.filter((k) => isUserHeld(k)) : [];
       if (held.length > 0) {
         if (this.inputEnabled && this.isLocked) {
           for (const k of held) this.input.setHeld?.(k, true);
         }
-        // still physically held: keep the flag until it clears (the menu
-        // may open in between — RESUME re-latches on the next run frame)
+        // still physically held: keep the flag until the release arrives
+        // (the menu may open in between — RESUME re-latches on the next
+        // run frame)
       } else {
         if (b) {
           for (const k of b.keys) if (mouseBitFor(k) > 0) this.input.setHeld?.(k, false);
@@ -417,16 +426,15 @@ export class PlayerController {
         this.adsHeldAtLockLoss = false;
       }
     }
-    // Auto re-capture: after a REFUSED lock request, retry once Chrome's
-    // ~1.25 s cooldown has expired — no perfect click required (a click
-    // still works and is more reliable). The HUD shows the "mouse not
-    // captured" notice until this succeeds.
-    if (
-      this.inputEnabled && !this.isLocked && this.lockFailedAt > 0 &&
-      performance.now() - this.lockFailedAt > 1400
-    ) {
-      this.requestLock(true);
-    }
+    // No programmatic auto-retry here (2026-12-05): a requestPointerLock
+    // outside a user gesture is refused unconditionally, and every
+    // refusal restarts Chrome's ~1.25 s cooldown — the old "retry once
+    // after 1.4 s" loop was firing inside that restarted window and
+    // shooting the user's own clicks in the foot (laptop telemetry:
+    // ~15 s of click-refusals after a driver capture-drop). Re-capture
+    // now happens on the user's next PRESS (onCanvasPointerDown), which
+    // is a user-activation gesture; the 1.3 s throttle keeps attempts
+    // outside the 1.25 s cooldown, so at most 2 presses re-capture.
     const baseSpeed =
       (sprinting ? this.stat('sprintSpeed', cfg.sprintSpeed) : this.stat('walkSpeed', cfg.walkSpeed)) *
       (this.crouching ? mv.crouch.speedScale : 1) *
@@ -639,27 +647,52 @@ export class PlayerController {
   }
 
   /** Request pointer lock, gated + throttled (see above). `force` bypasses
-   *  the throttle for deliberate re-captures (menu RESUME). */
-  requestLock(force = false): void {
+   *  the throttle for deliberate re-captures (menu RESUME). `via` labels
+   *  the telemetry note (click / pdown / resume) so the collector can tell
+   *  which trigger actually recovered the lock. */
+  requestLock(force = false, via = 'click'): void {
     if (this.isLocked || !this.inputEnabled || this.downed) return;
     const now = performance.now();
     if (!force && now - this.lastLockRequestAt < 1300) return;
     this.lastLockRequestAt = now;
-    this.canvas.requestPointerLock();
+    inputProbe.note({ e: 'lockreq', via, force });
+    const p = this.canvas.requestPointerLock() as unknown as Promise<void> | undefined;
+    if (p && typeof p.then === 'function') {
+      p.then(
+        () => inputProbe.note({ e: 'lockres', ok: true, via }),
+        () => inputProbe.note({ e: 'lockres', ok: false, via })
+      ).catch(() => {});
+    }
   }
 
   private onLockError = (): void => {
-    // Request refused (cooldown / no user activation). Record it — the
-    // update loop retries after the cooldown; drop held buttons (we can't
-    // trust the hand state after a refused capture).
+    // Request refused (cooldown / no user activation). Stamp it for the
+    // telemetry trail — and do NOTHING else (2026-12-05): no auto-retry
+    // (see the run-path note) and NO clearHeld — a refused request changes
+    // no physical state, and wiping the held set here was destroying the
+    // ADS latch's arming evidence on drivers that drop the lock mid-hold.
     this.lockFailedAt = performance.now();
-    this.input.clearHeld();
   };
 
   private onCanvasClick = (): void => {
     // gated: while the creation screen (or console) is up, clicks must NOT
     // capture the pointer — the GUI needs a free mouse
-    if (!this.isLocked && this.inputEnabled) this.requestLock();
+    if (!this.isLocked && this.inputEnabled) this.requestLock(false, 'click');
+  };
+
+  /** Re-capture on PRESS, not on click (2026-12-05, the "STILL" fix): the
+   *  user's laptop driver corrupts the input stream after an RMB tap —
+   *  the lock drops ~1-2 s later with nothing held, and the corrupted
+   *  stream means the browser never synthesizes the `click` event the
+   *  old re-capture path waited for, so the pointer could stay loose for
+   *  15+ s of clicks while every shot bounced off the !locked gate.
+   *  `pointerdown` DOES arrive reliably (it is what the telemetry logs)
+   *  and IS a user-activation gesture, so a lock request from it is
+   *  legitimate. Shares the click path's 1.3 s throttle, so an attempt
+   *  inside Chrome's 1.25 s post-release cooldown is followed (next
+   *  press, ≥1.3 s later) by one outside it: at most 2 presses. */
+  private onCanvasPointerDown = (): void => {
+    if (!this.isLocked && this.inputEnabled) this.requestLock(false, 'pdown');
   };
 
   private onLockChange = (): void => {
@@ -668,12 +701,15 @@ export class PlayerController {
       this.lockFailedAt = 0;
       this.lastLockRequestAt = 0;
     } else {
-      // Losing pointer lock (Esc) drops all held keys so nothing sticks.
-      // If ADS was active at the moment of the drop, remember it — the
-      // run path re-latches the binding when the lock comes back and the
-      // physical button is still down (clearHeld alone makes the browser
-      // never re-fire the press, which is what broke hold-RMB + click-LMB).
-      this.adsHeldAtLockLoss = this.inputEnabled && this.ads;
+      // Losing pointer lock (Esc / driver drop) drops all held keys so
+      // nothing sticks. If ADS was active at the moment of the drop —
+      // either this frame's value or still in the held set (the release
+      // may arrive AFTER this event, or never on a driver that eats it) —
+      // remember it: the run path re-latches the binding when the lock
+      // comes back while the user-held set still shows the button down
+      // (clearHeld alone makes the browser never re-fire the press, which
+      // is what broke hold-RMB + click-LMB — 2026-12-05).
+      this.adsHeldAtLockLoss = this.inputEnabled && (this.ads || this.input.isDown('ads'));
       this.unlockedAt = performance.now();
       this.input.clearHeld();
     }
@@ -689,6 +725,7 @@ export class PlayerController {
 
   dispose(): void {
     this.canvas.removeEventListener('click', this.onCanvasClick);
+    this.canvas.removeEventListener('pointerdown', this.onCanvasPointerDown);
     document.removeEventListener('pointerlockchange', this.onLockChange);
     document.removeEventListener('pointerlockerror', this.onLockError);
     document.removeEventListener('mousemove', this.onMouseMove);

@@ -796,7 +796,7 @@ export class Game {
     this.menuWasCreation = false;
     this.player.controller.inputEnabled = true;
     this.canvas.focus();
-    if (restoreLock && this.menuWasLocked) this.player.controller.requestLock(true);
+    if (restoreLock && this.menuWasLocked) this.player.controller.requestLock(true, 'resume');
     this.menuWasLocked = false;
   }
 

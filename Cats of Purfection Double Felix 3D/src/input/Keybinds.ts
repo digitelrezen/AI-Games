@@ -132,6 +132,15 @@ export function candidateCodes(e: KeyboardEvent): string[] {
 export class Keybinds implements MovementSource {
   private config: KeybindConfig;
   private down = new Set<string>();
+  /** Mouse keys added by REAL pointerdown events and removed only by the
+   *  matching pointerup/pointercancel — the page's model of which buttons
+   *  the hand is physically holding. Deliberately NOT cleared by
+   *  clearHeld (lock loss): that is what lets the ADS latch tell "the
+   *  button is still down" from "the controller re-asserted it" — and it
+   *  is keyed by `e.button` CODES, which stay correct on drivers that
+   *  corrupt the raw `buttons` bitmask (user's iCUE delivers RMB presses
+   *  with buttons=2 instead of 4, 2026-12-05 telemetry). */
+  private userHeld = new Set<string>();
   private toggled = new Set<string>();
   private prevDown: Record<string, boolean> = {};
   /** Physical mouse-button bitmask from the latest pointer event (bit 2 =
@@ -293,12 +302,22 @@ export class Keybinds implements MovementSource {
     this.config = { ...DEFAULT_KEYBINDS };
     this.toggled.clear();
     this.down.clear();
+    this.userHeld.clear();
     this.persist();
   }
 
-  /** Drop all held keys (pointer lock lost, focus changes). */
+  /** Drop all held keys (pointer lock lost, focus changes). `userHeld`
+   *  survives by design — it only moves on real press/release events,
+   *  which is what the controller's ADS latch queries (see isUserHeld). */
   clearHeld(): void {
     this.down.clear();
+  }
+
+  /** True while a key's real pointerdown has no matching release yet.
+   *  This is the driver-proof "is the button physically held" signal
+   *  (the raw `buttons` bitmask is not — see the userHeld field note). */
+  isUserHeld(key: string): boolean {
+    return this.userHeld.has(key);
   }
 
   /** Physical mouse-button bitmask from the latest pointer event (bit 2 =
@@ -356,6 +375,7 @@ export class Keybinds implements MovementSource {
     const code = mouseCodeForButton(e.button);
     if (!code) return;
     this.down.add(code);
+    this.userHeld.add(code);
     for (const [action, b] of Object.entries(this.config)) {
       if (b.mode === 'toggle' && b.keys.includes(code)) {
         if (this.toggled.has(action)) this.toggled.delete(action);
@@ -367,7 +387,9 @@ export class Keybinds implements MovementSource {
   private onPointerUp = (e: PointerEvent): void => {
     this.lastButtons = e.buttons;
     const code = mouseCodeForButton(e.button);
-    if (code) this.down.delete(code);
+    if (!code) return;
+    this.down.delete(code);
+    this.userHeld.delete(code);
   };
 
   private onPointerMove = (e: PointerEvent): void => {
@@ -378,6 +400,7 @@ export class Keybinds implements MovementSource {
 
   private onBlur = (): void => {
     this.down.clear();
+    this.userHeld.clear();
     // Window blur = the physical hand state is unknown again.
     this.lastButtons = 0;
   };

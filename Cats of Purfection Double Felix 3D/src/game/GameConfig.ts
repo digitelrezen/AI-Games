@@ -727,11 +727,15 @@ export const GameConfig = {
   /** Boot map (2026-12-04, user: "we need a less annoying sandbox for
    *  testing all this" — high walls, cover boxes, trucks, a 10–70 m range
    *  with two rows of destructible targets that re-erect in 2 s).
-   *  'arena' = the wave gameplay map (default); 'range' = the test
-   *  sandbox. The dev console's `gamemap <name>` swaps live AND persists
-   *  the choice (localStorage) so a reboot lands on the same map. */
+   *  'range' = the test sandbox (DEFAULT since 2026-12-05, user: "make
+   *  the shooting range the default map — I keep refreshing and it is
+   *  always team deathmatch, I dont want things chasing me while I test
+   *  guns"). The range is quiet: no wave spawner, nothing chases.
+   *  'arena' = the wave gameplay map. The dev console's `gamemap <name>`
+   *  swaps live AND persists the choice (localStorage) so a reboot lands
+   *  on the same map — an explicit choice always wins over this default. */
   map: {
-    default: 'arena' as 'arena' | 'range',
+    default: 'range' as 'arena' | 'range',
     storageKey: 'cop.map.v1'
   },
   /** weapon roster (task 5, decisions 12/16) — weapons are data */
