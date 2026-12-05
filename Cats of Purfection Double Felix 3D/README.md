@@ -83,3 +83,27 @@ npm run preview    # serve the packaged build → http://localhost:4173
   of the camera (was behind it — invisible), lives HUD anchored top-left
   (was dead-center), test cat stands on the floor and faces spawn (was
   floating 1.7 m and facing 51° off), no-screenshot policy removed
+- **2026-12-03 → 12-05 (the playable game):** bipedal cyborg-cat avatar
+  with bend/crouch/slide + first-person head cull; Esc pause menu (Resume /
+  Class Select / Keybinds / Admin / Restart / Exit); admin panel + `__cop`
+  command bus; data-driven enemy builder + A* pathfinding + procedural
+  gait; endless PvE waves with tier scaling, leveling/XP/skill points and
+  per-run history rolled into the profile; 13×9-slot inventory screen;
+  melee punch (9/V); real CC0 audio (SFX bank + music, SFX-only default);
+  10-gun roster with real glTF viewmodels, magazines + R reload; the
+  10–70 m shooting-range sandbox (`gamemap <arena|range>` hot-swap) with
+  accuracy telemetry to the LAN collector; visible pointer-lock recovery +
+  recapture-shot
+- **2026-12-05 (weapon slice):** `shotgun_short` joins the SPECIAL slot —
+  the staged `k-weapon-shotgunshort.glb` (six pellets, fast pump, 45 m
+  reach) completes the queued batch: the heavy MG / special shotgun / small
+  2nd pistol were already in the roster as `mg` / `shotgun` / `compact`
+- **2026-12-05 (camera aim fix):** the v9.38 player-camera look is pinned
+  with sign-flipped eulers (`rotation.set(-pitch, -yaw, 0)` + up-vector /
+  reference-point pins) — v9's euler→matrix composition inverts v8's sign
+  convention, so the un-flipped form rendered a mirrored world relative to
+  the mouse-aimed firing ray at any turned angle (gotcha 3 in the
+  architecture log is the named convention; entry 42 has the full trace).
+  Aim, render and hitscan now agree at every yaw/pitch — verified by a
+  probe projecting to dead screen centre and a real locked shot landing on
+  the aimed range target with zero stray hits

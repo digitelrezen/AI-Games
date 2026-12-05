@@ -509,8 +509,39 @@ export class PlayerController {
     this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * cfg.ads.zoomRate);
 
     // --- apply to camera ---
+    // v9.38 camera fix (2026-12-05, corrected): do NOT call setTarget —
+    // v9's TargetCamera.setTarget builds orientation through a LookAt-invert
+    // -> quaternion -> toEulerAngles round-trip that returns sign-MIRRORED
+    // eulers for compound yaw+pitch (pure single-axis rotations round-trip
+    // fine, which is why yaw-0 play looked correct for days).
+    // The DIRECT-euler path also had a trap: v9's euler->matrix composition
+    // uses the OPPOSITE sign convention to v8. v8's setTarget wrote
+    // rotation.x = +pitch, rotation.y = +yaw and the resulting matrix's
+    // +z axis matched `forward` (the FPS formula
+    // (-sin(yaw)cos(pitch), sin(pitch), cos(yaw)cos(pitch))). On v9.38 the
+    // same (pitch, yaw) eulers produce a camera whose look direction is the
+    // X/Y MIRROR of `forward` for any non-trivial angles (verified live:
+    // getDirection() dot forward = -0.014 at yaw 0.77/pitch -0.21, and as
+    // low as -0.89 at yaw 1.3/pitch -0.5 — the view renders a mirrored
+    // world relative to the mouse-aimed firing ray). Feeding the eulers
+    // sign-FLIPPED — rotation.set(-pitch, -yaw, 0) — makes v9's
+    // composition output exactly `forward` at every tested angle (dot = 1.0
+    // across five yaw/pitch regimes incl. negative yaw and deep pitch).
+    // NOTE: an earlier headless "verification" of the un-flipped form was a
+    // false positive — it read asArray() index-mixes that happen to agree
+    // under the mirror; only cam.getDirection() (and on-screen projection)
+    // is immune to that.
     this.camera.position.copyFrom(this.position);
-    this.camera.setTarget(this.position.clone().add(this.forward));
+    this.camera.rotation.set(-this.pitch, -this.yaw, 0);
+    this.camera.rotationQuaternion = null;
+    // pin the up vector so the creation-preview orbit's tilt (which the
+    // preview's setTarget bakes into upVector) can't leak into the run
+    this.camera.upVector.set(0, 1, 0);
+    // keep the view path's reference point LOCAL (+z): TargetCamera's
+    // _getViewMatrix multiplies it by the camera rotation, so a world-space
+    // direction left behind by a setTarget/orbit call would double-rotate
+    // the look direction
+    (this.camera as unknown as { _referencePoint: Vector3 })._referencePoint.set(0, 0, 1);
 
     // capture the aim-state edge BEFORE endFrame refreshes prevDown
     this.adsEdge = this.input.pressed('ads');

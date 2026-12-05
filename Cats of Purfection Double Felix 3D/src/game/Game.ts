@@ -469,12 +469,16 @@ export class Game {
     this.eventBus.on(GameEvents.WeaponSwitched, () => {
       const cam = this.player.controller.camera;
       for (const w of this.weapons.allEquipped()) w.detachFromCamera();
-      const active = this.weapons.currentWeapon;
+      const active = this.weapons.currentWeapon as HitscanWeapon | null;
       if (active) active.attachToCamera(cam);
       // ADS wiring (2026-12-04): per-weapon zoom FOV on the controller +
       // the aim-state hook every weapon reads to raise its viewmodel.
-      const def = (active as unknown as { ads?: { fov?: number } } | null)?.ads;
-      this.player.controller.adsFov = def?.fov ?? null;
+      // 2026-12-05: reads `active.def.ads` — the old `active.ads` was
+      // undefined (WeaponBase has no such field), so every 1/2/3 SWITCH
+      // dropped to the global baseFov×fovScale fallback (0.473) instead of
+      // the per-weapon fov (loadLoadout read it correctly, which is why
+      // boot-equipment looked fine).
+      this.player.controller.adsFov = active?.def.ads?.fov ?? null;
       for (const w of this.weapons.allEquipped()) {
         w.aimState = () => this.player.controller.isAds;
       }

@@ -108,8 +108,12 @@ export const CLASSES: Record<ClassId, ClassPreset> = {
  * sit in PRIMARY next to pistol/compact/smg; the HEAVY slot got the big
  * machine gun (k-weapon-machinegunlauncher — the plain k-weapon-machinegun
  * is an auto rifle and now feeds M16); SPECIAL is the shotgun + sniper.
- * Pre-rack profiles storing 'staff' (or a now-role-mismatched 'mg' in
- * special) migrate to the class default (shotgun).
+ * 2026-12-05: the queued slice lands as `shotgun_short` (the staged
+ * k-weapon-shotgunshort.glb — the only staged viewmodel with no definition;
+ * heavy MG / special shotgun / small 2nd pistol were already built in
+ * 9e11e09 as mg / shotgun / compact). Pre-rack profiles storing 'staff'
+ * (or a now-role-mismatched 'mg' in special) migrate to the class default
+ * (shotgun).
  */
 export const WEAPONS: Record<string, WeaponDef> = {
   pistol: {
@@ -220,6 +224,27 @@ export const WEAPONS: Record<string, WeaponDef> = {
     modelGlb: '/assets/weapons/k-weapon-shotgun.glb',
     glbFit: {},
     description: 'The special shotgun (user 2026-12-03). Ten pellets in a cone — point-blank it ends the conversation.'
+  },
+  shotgun_short: {
+    id: 'shotgun_short',
+    role: 'special',
+    displayName: 'Short Shotgun',
+    fireRate: 2.6,
+    damage: 8,
+    pellets: 6,
+    range: 45,
+    magSize: 5,
+    reloadTime: 2.2,
+    spread: 0.065,
+    ads: { fov: 1.1, pos: [0.10, -0.12, 0.44], spread: 0.85 },
+    tracer: '#fbbf24',
+    // procedural FALLBACK only reuses the long-shotgun shape (no new
+    // WeaponModel member); the GLB is the real short-barrel viewmodel.
+    model: 'shotgun',
+    modelGlb: '/assets/weapons/k-weapon-shotgunshort.glb',
+    // k-weapon pack is authored barrel-along +Z (forward) — no rotation.
+    glbFit: {},
+    description: 'The short-barrel special (queued slice, staged k-weapon-shotgunshort). Six pellets, fast pump, no reach — a point-blank weapon.'
   },
   sniper: {
     id: 'sniper',
@@ -394,6 +419,8 @@ export const AUDIO: GameAudioConfig = {
     shoot_sniper: { pitch: 0.82 },
     // the shotgun gets its OWN samples (two takes, random per shot)
     shoot_shotgun: { files: ['shotgun_pump1', 'shotgun_pump2'] },
+    // the short shotgun reuses the same takes, pitched up (smaller gun)
+    shoot_shotgun_short: { files: ['shotgun_pump1', 'shotgun_pump2'], pitch: 1.18 },
     // the MG is the loudest — a touch lower so it doesn't clip
     shoot_mg: { pitch: 1.0 },
     shoot_launcher: { files: ['rocket'] },
