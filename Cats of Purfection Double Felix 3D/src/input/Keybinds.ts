@@ -70,12 +70,18 @@ export const DEFAULT_KEYBINDS: KeybindConfig = {
   jump: { keys: ['Space'], mode: 'hold' },
   // Contextual (user spec): press while running fast -> slide, otherwise
   // crouch. Hold: crouch/slide ends on release. Toggle: press again to end.
-  // SECOND ROW (user 2026-12-03: "i have to use C to crouch so i can take
-  // screenshots.. but i like to use ctrl to crouch when playing"): the row
-  // is KEY + ALT — L-Ctrl (play) + C (screenshots). The engine ORs them
-  // (isDown = keys.some(...)), so either one crouches. R-Ctrl dropped: it
-  // was slot 2 of the old 3-key list and never fit the 2-slot row.
-  crouch: { keys: ['ControlLeft', 'KeyC'], mode: 'hold' },
+  // 2026-12-05 (the "trapped mouse" rework): the default moved OFF Ctrl.
+  // Ctrl + W is the browser's RESERVED close-tab shortcut — Chrome never
+  // delivers it to the page, so no preventDefault can stop it; a player
+  // holding Ctrl (crouch) who taps W got their TAB CLOSED mid-game (the
+  // user's "close the window" — proven in the 20:12 telemetry: a lone
+  // Ctrl keydown, then the session simply ends, no flush). C is the
+  // crouch key in every browser FPS for exactly this reason. Ctrl stays
+  // available in the keybind UI for those who accept the risk. (The
+  // user's earlier "C for screenshots, Ctrl for play" ask is subsumed:
+  // C now works for both, and the legacy-migration below moves any saved
+  // Ctrl(+C) binding to C automatically.)
+  crouch: { keys: ['KeyC'], mode: 'hold' },
   // UI: M toggles the mini-map radar (top-left) open to the full map.
   // Edge-triggered by the Game (pressed() read before the player update);
   // rebindable like everything else (decision 2).

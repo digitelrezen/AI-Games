@@ -576,10 +576,13 @@ export class HUD {
     // enabled, pointer UN-locked (lock lost / re-capture refused) — the
     // user's clicks would leak to the desktop, so make the state LOUD
     // instead. Suppressed while downed (the down overlay owns the screen)
-    // and while GUI screens hold the mouse (inputEnabled false covers it).
+    // and while GUI screens hold the mouse — that half is lockRequestable
+    // (2026-12-05: inputEnabled is FALSE exactly when the lock is down,
+    // so it can no longer gate this; lockRequestable is true only when
+    // the game actually WANTS the mouse back).
     {
       const c = this.player.controller;
-      const wantNotice = !!(c && c.inputEnabled && !c.isLocked) &&
+      const wantNotice = !!(c && c.lockRequestable && !c.isLocked) &&
         !this.player.isDowned && !this.player.isOutOfAction;
       this.lockNotice.isVisible = wantNotice;
     }

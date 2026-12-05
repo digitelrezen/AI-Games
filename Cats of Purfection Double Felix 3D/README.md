@@ -25,7 +25,7 @@ npm run preview    # serve the packaged build → http://localhost:4173
 | W A S D | Move |
 | Shift | Sprint |
 | Space | Jump |
-| Ctrl | Slide (sprinting) / crouch |
+| C | Slide (sprinting) / crouch |
 | Left mouse | Fire (active role weapon) |
 | 1 / 2 / 3 | Weapon roles: primary / special / heavy |
 | M | Full map |

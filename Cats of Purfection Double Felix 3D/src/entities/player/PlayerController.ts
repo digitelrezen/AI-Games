@@ -85,6 +85,17 @@ export class PlayerController {
 
   /** Set false by the game while the dev panel has keyboard focus. */
   inputEnabled = true;
+  /** Set false by the game while a UI screen (creation/settings/inventory/
+   *  menu/console/map) is up — the GUI needs a free mouse, so neither the
+   *  click nor the press may capture the pointer. Distinct from
+   *  `inputEnabled`, which ALSO requires the pointer to be LOCKED
+   *  (2026-12-05 "trapped mouse" fix): an unlocked free mouse may request
+   *  the lock (that is the re-capture path), but may not drive gameplay
+   *  input — otherwise a Ctrl held for crouch pairs with W into the
+   *  browser's reserved Ctrl+W and the tab closes while the player is
+   *  mid-sentence. Browser FPS games all work this way: lock lost =
+   *  input dead + "click to resume". */
+  lockRequestable = true;
   /** User settings fov (ADS zooms from this; applySettings updates it). */
   private baseFov = 1.05;
   /** Aiming (ADS) right now — FOV zoomed, movement slowed. */
@@ -651,7 +662,12 @@ export class PlayerController {
    *  the telemetry note (click / pdown / resume) so the collector can tell
    *  which trigger actually recovered the lock. */
   requestLock(force = false, via = 'click'): void {
-    if (this.isLocked || !this.inputEnabled || this.downed) return;
+    // lockRequestable, NOT inputEnabled: a free (unlocked) mouse is the
+    // whole point of this path — the click/press re-captures the pointer.
+    // (inputEnabled is false exactly when the lock is down, so gating on
+    // it would make re-capture impossible.) The GUI-open half of the gate
+    // lives in lockRequestable (Game sets it from the screen state).
+    if (this.isLocked || !this.lockRequestable || this.downed) return;
     const now = performance.now();
     if (!force && now - this.lastLockRequestAt < 1300) return;
     this.lastLockRequestAt = now;
@@ -677,7 +693,7 @@ export class PlayerController {
   private onCanvasClick = (): void => {
     // gated: while the creation screen (or console) is up, clicks must NOT
     // capture the pointer — the GUI needs a free mouse
-    if (!this.isLocked && this.inputEnabled) this.requestLock(false, 'click');
+    if (!this.isLocked && this.lockRequestable) this.requestLock(false, 'click');
   };
 
   /** Re-capture on PRESS, not on click (2026-12-05, the "STILL" fix): the
@@ -692,7 +708,7 @@ export class PlayerController {
    *  inside Chrome's 1.25 s post-release cooldown is followed (next
    *  press, ≥1.3 s later) by one outside it: at most 2 presses. */
   private onCanvasPointerDown = (): void => {
-    if (!this.isLocked && this.inputEnabled) this.requestLock(false, 'pdown');
+    if (!this.isLocked && this.lockRequestable) this.requestLock(false, 'pdown');
   };
 
   private onLockChange = (): void => {

@@ -67,6 +67,15 @@ export class ProfileStore {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return null;
       const p = JSON.parse(raw) as PlayerProfile;
+      // Shape guard (2026-12-05): a PARTIALLY written / corrupted profile
+      // (JSON parses fine but fields are missing) must never reach
+      // beginRun — `history.runs += 1` on a missing history throws and
+      // leaves a BLANK page, which the user reads as "the window closed".
+      // Treat a malformed shape exactly like no profile: the creation
+      // screen builds a fresh one.
+      if (typeof p.name !== 'string' || !p.history || typeof p.history.runs !== 'number') {
+        return null;
+      }
       // Migration (task 5): pre-loadout profiles gain the class default.
       // Migration (2026-12-03 rack rework): pre-rack loadouts (plain weapon
       // ids per role) gain a 4-slot stash; one migrator handles both.

@@ -559,7 +559,12 @@ export class Game {
     window.addEventListener('pointerup', this.onFireUp);
     // RMB is the ADS button (2026-12-03): suppress the browser context menu
     // so right-click never pops it while aiming.
-    this.canvas.addEventListener('contextmenu', this.onContextMenu);
+    // Window-level (not canvas): a right button from ANYWHERE — including
+    // a driver-corrupted RMB the browser hit-tests off-canvas — must never
+    // open the context menu: the menu steals focus, which kills the
+    // pointer lock, which starts the whole trapped-mouse chain
+    // (2026-12-05).
+    window.addEventListener('contextmenu', this.onContextMenu);
 
     this.lan.onStatusChanged(() => this.eventBus.emit(GameEvents.LanStatusChanged, this.lan.status));
 
@@ -795,6 +800,11 @@ export class Game {
     }
     this.menuWasCreation = false;
     this.player.controller.inputEnabled = true;
+    // The menu is disposed above — unlock the re-capture path NOW, before
+    // the resume request below (update() recomputes both next frame; the
+    // request cannot wait for it — that ordering deadlock was why the
+    // old inputEnabled-gated requestLock would have refused here).
+    this.player.controller.lockRequestable = true;
     this.canvas.focus();
     if (restoreLock && this.menuWasLocked) this.player.controller.requestLock(true, 'resume');
     this.menuWasLocked = false;
@@ -1976,7 +1986,22 @@ export class Game {
     if (kb && this.profile && this.creation === null && !this.settingsScreen && !this.inventoryScreen && !this.consoleOpen && !this.builderScreen) {
       if (kb.pressed('inventory')) this.openInventory();
     }
-    this.player.controller.inputEnabled = !(this.hud.mapOpen || this.consoleOpen || this.creation !== null || this.settingsScreen !== null || this.inventoryScreen !== null || this.builderScreen !== null || this.mainMenu !== null);
+    // Two gates (2026-12-05 "trapped mouse" rework — the standard
+    // browser-FPS contract, researched: 1v1.lol-style click-to-resume,
+    // MineVoxel blur-cancels-holds, Day Hike pause-on-unlock):
+    //  - lockRequestable: may the free mouse RE-REQUEST the lock? No while
+    //    a GUI screen is up (the GUI needs the free mouse); yes otherwise.
+    //  - inputEnabled: may GAMEPLAY input run? Only when the pointer is
+    //    actually LOCKED and no GUI is up. With the lock down (Esc, Alt,
+    //    driver drop, context menu — whatever took it) the keyboard is
+    //    dead until a fresh click/press re-captures the mouse. That is
+    //    what kills the trap chains the user hit: a Ctrl held for crouch
+    //    + W = the browser's RESERVED Ctrl+W (unblockable from the page —
+    //    Chrome never delivers it) closing the tab, and stuck held-state
+    //    surviving an OS focus steal.
+    const lockFree = !(this.hud.mapOpen || this.consoleOpen || this.creation !== null || this.settingsScreen !== null || this.inventoryScreen !== null || this.builderScreen !== null || this.mainMenu !== null);
+    this.player.controller.lockRequestable = lockFree;
+    this.player.controller.inputEnabled = lockFree && this.player.controller.isLocked;
 
     this.player.update(dt);
     // ADS edge telemetry (2026-12-04): log aim-state transitions so the
@@ -2143,7 +2168,7 @@ export class Game {
     }
     this.musicPlayer.dispose();
     this.audio.dispose();
-    this.canvas.removeEventListener('contextmenu', this.onContextMenu);
+    window.removeEventListener('contextmenu', this.onContextMenu);
     this.damagePipeline.dispose();
     this.creation?.dispose();
     this.settingsScreen?.dispose();
