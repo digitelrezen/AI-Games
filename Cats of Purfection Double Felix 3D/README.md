@@ -20,7 +20,7 @@ npm run preview    # serve the packaged build → http://localhost:4173
 
 | Input | Action |
 |---|---|
-| Click canvas | Lock mouse (pointer lock) |
+| Click / press LMB on canvas | Lock mouse (pointer lock) |
 | Mouse | Look |
 | W A S D | Move |
 | Shift | Sprint |
@@ -117,3 +117,18 @@ npm run preview    # serve the packaged build → http://localhost:4173
   Aim, render and hitscan now agree at every yaw/pitch — verified by a
   probe projecting to dead screen centre and a real locked shot landing on
   the aimed range target with zero stray hits
+- **2026-12-05 (driver-proof input recovery + range default):** the
+  user's real telemetry showed their mouse driver corrupts the DOM
+  `buttons` mask (an RMB press arrives as `buttons=2`, not 4) AND kills
+  the browser's synthesized `click` after a button combo — so pointer-lock
+  recovery now triggers on the raw LMB **press** (no click needed), the ADS
+  latch reads per-button press-tracking (`userHeld`) the driver cannot
+  corrupt instead of the mask, and the programmatic auto-retry is gone (a
+  non-gesture request is refused and restarts Chrome's cooldown, shooting
+  the user's own clicks in the foot). New `lockreq`/`lockres` telemetry
+  shows which path recaptured the lock (`click` / `pdown` / `resume`).
+  The default map is now the **shooting range** (quiet sandbox — no
+  chasing waves, per the user); the pause-menu map button or `gamemap
+  arena` switches to the TDM arena (a map choice saved by a previous
+  session still wins over the default — switch it once if you still land
+  in TDM)
