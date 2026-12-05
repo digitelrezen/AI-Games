@@ -132,3 +132,21 @@ npm run preview    # serve the packaged build → http://localhost:4173
   arena` switches to the TDM arena (a map choice saved by a previous
   session still wins over the default — switch it once if you still land
   in TDM)
+- **2026-12-05 (the trapped-mouse rework):** the telemetry proved it —
+  holding crouch (Ctrl) and tapping W hit the browser's **reserved
+  Ctrl+W** (no page can block a reserved shortcut), which closed the tab:
+  the 20:12 session shows the lone Ctrl keydown, then the session simply
+  ends. How every browser FPS avoids this: **gameplay input only runs
+  while the pointer is locked**, and crouch is **C** (never a modifier).
+  So now: losing the lock (Esc, Alt, a driver drop, the context menu)
+  kills ALL gameplay input until you click to capture again — the
+  "MOUSE NOT CAPTURED — CLICK TO CAPTURE" banner shows the whole time
+  (it could never show before), nothing sticks, and no key combo can
+  reach a browser shortcut mid-game. **Crouch moves from Ctrl to C**
+  (your saved binding migrates automatically on next load; Ctrl stays
+  available in the keybind screen if you want it back — in a normal tab
+  Ctrl+W will always close the tab, the only real escape hatches are
+  installing the page as an app / PWA, or Chromium's keyboard lock in
+  fullscreen). Right-click context-menu suppression went window-wide,
+  and a half-written profile can no longer blank the page (it falls
+  back to character creation)
