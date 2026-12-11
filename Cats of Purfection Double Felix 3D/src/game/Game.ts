@@ -1,4 +1,4 @@
-import { Color3, Color4, Engine, Mesh, Scene, TransformNode, Vector3 } from '@babylonjs/core';
+import { Color3, Color4, Engine, FreeCamera, Mesh, Scene, TransformNode, Vector3 } from '@babylonjs/core';
 import { DebugOverlay } from '../admin/DebugOverlay';
 import { ActionRegistry } from '../admin/ActionRegistry';
 import { AdminPanel } from '../admin/AdminPanel';
@@ -11,6 +11,11 @@ import { EventBus, GameEvents } from '../events/EventBus';
 import { GoreSystem } from '../effects/gore/GoreSystem';
 import { TestArena } from '../maps/TestArena';
 import { RangeMap } from '../maps/RangeMap';
+import { StaircaseMap } from '../maps/StaircaseMap';
+import type { DoorEntity } from '../maps/DoorEntity';
+import { CTFMap } from '../maps/CTFMap';
+import { TrainingMap } from '../maps/TrainingMap';
+import { CastleMap } from '../maps/CastleMap';
 import { MapBase, type ColliderBox } from '../maps/MapBase';
 import { resolveCollision } from '../maps/collision';
 import { RangeTarget } from '../entities/range/RangeTarget';
@@ -59,6 +64,12 @@ import { MusicPlayer } from '../audio/MusicPlayer';
  * Babylon derives camera aspect from the viewport, so any resolution —
  * 1080p, 1440p, 3440x1440 ultrawide — renders without distortion.
  */
+/** Maps selectable at boot and hot-swappable from the menu/console
+ *  (2026-12-11, user: "i hate the admin panel — how do i change to the
+ *  stair map?"): all five live maps are now first-class citizens. */
+type MapKind = 'arena' | 'range' | 'training' | 'staircase' | 'ctf';
+const MAP_ORDER: MapKind[] = ['arena', 'range', 'training', 'staircase', 'ctf'];
+
 export class Game {
   readonly engine: Engine;
   readonly scene: Scene;
@@ -161,6 +172,8 @@ export class Game {
    *  doesn't want cats following him). GameConfig.coop.autoFillBots is the
    *  default; `bots <on|off>` flips THIS (config is as-const). */
   private squadBots: boolean = GameConfig.coop.autoFillBots;
+  // Stairwell door interact latch (rising-edge only; see update()).
+  private doorInteractWasDown: boolean = false;
   private lastTime = 0;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -372,7 +385,12 @@ export class Game {
     // map (2026-12-04): arena = the wave gameplay map; range = the
     // weapon-tuning sandbox. The boot choice is persisted (GameConfig.map)
     // so a reboot lands where the user last was.
-    this.map = this.loadMapChoice() === 'range' ? new RangeMap(this.scene) : new TestArena(this.scene);
+    // ?map=<kind> forces a map for testing; otherwise the persisted boot
+    // choice lands where the user last was (2026-12-11: all five maps are
+    // boot- and menu-selectable, not just arena/range)
+    const dbgRaw = new URLSearchParams(window.location.search).get('map') ?? '';
+    const dbgMap = (MAP_ORDER as string[]).includes(dbgRaw) ? (dbgRaw as MapKind) : null;
+    this.map = this.makeMap(dbgMap ?? this.loadMapChoice());
     this.map.build();
 
     // pathfinding (task 10): 1 m A* grid from the arena's collider boxes —
@@ -401,6 +419,10 @@ export class Game {
     // the historic spawn faces +z (the arena's red-pad side / the range's
     // 10 m stations — both sit at +z from their firing line)
     this.player.controller.setLookDir(new Vector3(0, 0, 1));
+    // Invisible ramp: stair/ctf maps provide a terrain height function so the
+    // player slides up/down slopes without fighting step colliders
+    // (rewireGroundHeight re-points it on every hot-swap too).
+    this.rewireGroundHeight();
 
     // target dummies (player copies) are spawned by beginRun — the run
     // start is the single spawn point, so a first boot with a saved
@@ -432,6 +454,16 @@ export class Game {
     this.pvpTeam.setEnemiesProvider(() => this.actorsOf('red'));
     this.pvpTeam.fill();
     this.pvpTeam.setActive(false); // parked until a mode starts
+
+    // Collider wiring for ground-snap + auto-step (2026-12-11 fix): each
+    // controller keeps ITS OWN collider array for step-up/ground detection;
+    // push-out collision comes from the ctor closure. Nobody called
+    // setColliders on initial load, so the arrays stayed empty and every
+    // staircase in the game was unclimbable (see STAIRWELL_FAILURE.md).
+    const liveColliders = this.map.getColliders();
+    this.player.controller.setColliders(liveColliders);
+    for (const a of this.squad.slots) if (a) a.controller.setColliders(liveColliders);
+    for (const a of this.pvpTeam.actors()) a.controller.setColliders(liveColliders);
 
     this.modeManager = new ModeManager(this.eventBus, () => this.actorsOf('red'), () => this.pvpTeam.actors(), teamSpawns, (on) => this.pvpTeam.setActive(on));
 
@@ -521,6 +553,21 @@ export class Game {
       readouts: () => this.actionRegistry.readoutMap(),
       help: () => this.actionRegistry.help()
     };
+    // Freecam debug: ?freecam=1 creates a free camera puppeteer can drive.
+    // The player controller's camera is disabled so it stops fighting.
+    if (new URLSearchParams(window.location.search).has('freecam')) {
+      const fc = new FreeCamera('freecam', new Vector3(0, 5, 10), this.scene);
+      fc.minZ = 0.05;
+      fc.maxZ = 200;
+      fc.attachControl(this.canvas, true);
+      this.scene.activeCamera = fc;
+      // Disable the player controller's camera so it stops overwriting
+      if (this.player && this.player.controller) {
+        this.player.controller.camera.setEnabled(false);
+      }
+      (window as any).__freecam = fc;
+      console.log('FRECAM ACTIVE');
+    }
 
     // leveling (task 11): XP/level/skill points on the profile (the
     // persistence unit). The run binds the profile in beginRun; level-up
@@ -577,7 +624,21 @@ export class Game {
     // boot flow (task 3): existing profile → straight into the run;
     // no profile → creation screen (name + class) over the live arena
     const existing = ProfileStore.load();
-    if (existing) {
+    // ?autostart=1 (debug): force a fresh profile into the run, skip menu
+    const autostart = new URLSearchParams(window.location.search).has('autostart');
+    if (autostart && !existing) {
+      const now = Date.now();
+      const fresh: PlayerProfile = {
+        id: 'p_auto_' + now.toString(36),
+        name: 'debug', classId: 'hunter',
+        level: 1, xp: 0, skillPoints: 0,
+        createdAt: now, lastPlayedAt: now,
+        history: { runs: 0, kills: 0, deaths: 0, damageDealt: 0, damageTaken: 0, lootCollected: 0, longestStreak: 0, bestRun: 0 },
+        vault: [], mail: [],
+        loadout: defaultLoadout('hunter'),
+      };
+      this.beginRun(fresh);
+    } else if (existing) {
       this.beginRun(existing);
     } else {
       this.showCreation(null);
@@ -764,6 +825,7 @@ export class Game {
     this.canvas.blur();
     this.mainMenu = new MainMenuScreen(this.devConsole.hostTexture, {
       onResume: () => this.closeMainMenu(),
+      onMapSwitch: () => this.cycleMap(),
       onClassSelect: () => this.returnToSelect(),
       onKeybinds: () => this.openSettings(true),
       onAdmin: () => this.openAdminFromMenu(),
@@ -1016,7 +1078,7 @@ export class Game {
     this.killStreak = 0;
     // range mode (2026-12-04): NO wave spawner — the sandbox stays quiet
     // so weapon tuning is not fought for. Arena runs auto-start as before.
-    if (GameConfig.waves.autoStart && !this.isRange()) this.spawner.start();
+    if (GameConfig.waves.autoStart && !this.isRange() && !(this.map instanceof StaircaseMap) && !(this.map instanceof CTFMap) && !(this.map instanceof TrainingMap)) this.spawner.start();
     this.profileDirty = false;
     this.profileSaveTimer = 0;
     ProfileStore.save(profile);
@@ -1033,7 +1095,7 @@ export class Game {
     // destructible station targets persist instead (spawnRangeTargets is
     // idempotent — they were built with the map, not the run).
     if (this.isRange()) this.spawnRangeTargets();
-    else this.spawnDummy(GameConfig.enemy.dummy.count);
+    else if (!(this.map instanceof StaircaseMap) && !(this.map instanceof CTFMap)) this.spawnDummy(GameConfig.enemy.dummy.count);
     this.eventBus.emit(GameEvents.GameStarted);
   }
 
@@ -1070,6 +1132,7 @@ export class Game {
       w.aimState = () => this.player.controller.isAds;
     }
     this.hud.showHint();
+    if (this.map instanceof StaircaseMap || this.map instanceof CTFMap) this.hud.hideHint();
   }
 
   private debugInfo(): string {
@@ -1195,17 +1258,17 @@ export class Game {
 
   /** Boot map choice (persisted — `gamemap <name>` writes it): 'arena'
    *  (default) or 'range' (the sandbox). */
-  private loadMapChoice(): 'arena' | 'range' {
+  private loadMapChoice(): MapKind {
     try {
       const v = localStorage.getItem(GameConfig.map.storageKey);
-      if (v === 'range' || v === 'arena') return v;
+      if (v && (MAP_ORDER as string[]).includes(v)) return v as MapKind;
     } catch {
       /* storage unavailable (private mode) — fall back to the config */
     }
     return GameConfig.map.default;
   }
 
-  private saveMapChoice(name: 'arena' | 'range'): void {
+  private saveMapChoice(name: MapKind): void {
     try {
       localStorage.setItem(GameConfig.map.storageKey, name);
     } catch {
@@ -1265,16 +1328,20 @@ export class Game {
 
   /**
    * Live map hot-swap (2026-12-04, user: "we need a less annoying sandbox
-   * for testing all this"). Disposes the old map's geometry, builds the
-   * new one, re-points every collider consumer (their controllers close
-   * over the OLD colliders array — setCollisionCheck fixes that), rebuilds
-   * the pathfinder, moves the player to the new map's spawn and faces the
-   * range. The range is QUIET (spawner reset, no auto-start; a live PvP
-   * mode is stopped — its pads belonged to the old map).
+   * for testing all this"; 2026-12-11 generalized to ALL five maps after
+   * user: "i hate the admin panel — how do i change to the stair map?").
+   * Disposes the old map's geometry, builds the new one, re-points every
+   * collider consumer (their controllers close over the OLD colliders array
+   * — setCollisionCheck fixes that) plus the terrain-height function,
+   * rebuilds the pathfinder, moves the player to the new map's spawn and
+   * faces +z. Only ARENA runs waves; range/training/staircase/ctf stay quiet
+   * (mirrors beginRun gating), and a live PvP mode stops on any swap (its
+   * pads belonged to the old map). The choice persists — a reboot lands on
+   * the same map. Driven by the main-menu MAP button and `gamemap <kind>`.
    */
-  private swapMap(toRange: boolean): string {
-    const name = toRange ? 'range' : 'arena';
-    if (this.map instanceof RangeMap === toRange) return `already on the ${name} map`;
+  private swapMapTo(kind: MapKind): string {
+    const cur = this.currentMapKind();
+    if (cur === kind) return `already on the ${kind.toUpperCase()} map`;
 
     // 1. clear entities that live on the OLD map (dummies, wave enemies,
     //    loot orbs, range targets) — they would float in the void
@@ -1291,11 +1358,11 @@ export class Game {
       d.dispose();
     }
 
-    // 2. swap the map itself (dispose frees ra_*/wall/ground/... meshes)
+    // 2. swap the map itself (dispose frees the old map's meshes)
     this.map.dispose();
-    this.map = toRange ? new RangeMap(this.scene) : new TestArena(this.scene);
+    this.map = this.makeMap(kind);
     this.map.build();
-    this.saveMapChoice(name);
+    this.saveMapChoice(kind);
 
     // 3. pathfinding for the next wave / enemy spawn
     this.pathfinder = new PathGrid(GameConfig.arena.size, 1.0, this.map.getColliders());
@@ -1305,28 +1372,75 @@ export class Game {
     const colliders = this.map.getColliders();
     const check = (pos: Vector3) => resolveCollision(pos, colliders, GameConfig.player.collisionRadius);
     this.player.controller.setCollisionCheck(check);
-    for (const a of this.squad.slots) if (a) a.controller.setCollisionCheck(check);
-    for (const a of this.pvpTeam.actors()) a.controller.setCollisionCheck(check);
+    this.player.controller.setColliders(colliders);
+    for (const a of this.squad.slots) if (a) { a.controller.setCollisionCheck(check); a.controller.setColliders(colliders); }
+    for (const a of this.pvpTeam.actors()) { a.controller.setCollisionCheck(check); a.controller.setColliders(colliders); }
 
-    // 5. player: new respawn point, move, face down the range
+    // 5. player: new respawn point, move, face +z; terrain ramps re-pointed
     const spawn = this.map.playerSpawn.clone();
     spawn.y = GameConfig.player.eyeHeight;
     this.player.setRespawnPoint(spawn);
     this.player.controller.teleport(spawn);
     this.player.controller.setLookDir(new Vector3(0, 0, 1));
+    this.rewireGroundHeight();
 
-    // 6. wave/mode gating: the range is quiet; the arena resumes waves for
-    //    an active run (autoStart) and a live PvP mode stops on either swap
+    // 6. wave/mode gating: arena resumes waves for an active run; every
+    //    other map is quiet; a live PvP mode stops on any swap
     if (this.modeManager.active) this.modeManager.stop();
     this.spawner.reset();
-    if (!toRange && this.profile && GameConfig.waves.autoStart) this.spawner.start();
+    if (kind === 'arena' && this.profile && GameConfig.waves.autoStart) this.spawner.start();
 
     // 7. the range's destructible targets
-    if (toRange) this.spawnRangeTargets();
+    if (kind === 'range') this.spawnRangeTargets();
 
-    return toRange
-      ? `on the RANGE — ${this.rangeTargets.length} targets at 10–70 m (two rows), 2 s re-erect; waves OFF. 'gamemap arena' goes back`
-      : 'on the ARENA — waves resume, dummies reappear at the next run start';
+    const hints: Record<MapKind, string> = {
+      arena: 'waves resume, dummies reappear at the next run start',
+      range: `${this.rangeTargets.length} targets at 10–70 m (two rows), 2 s re-erect; waves OFF`,
+      training: 'training rigs + the 6-level switchback TOWER in the east yard; waves OFF',
+      staircase: 'walled STAIRWELL — 7 doors (E to open), balconies per level; waves OFF',
+      ctf: 'capture-the-flag arena; waves OFF'
+    };
+    return `on the ${kind.toUpperCase()} map — ${hints[kind]}`;
+  }
+
+  /** Which of the five selectable maps is live right now. */
+  private currentMapKind(): MapKind {
+    if (this.map instanceof TrainingMap) return 'training';
+    if (this.map instanceof StaircaseMap) return 'staircase';
+    if (this.map instanceof CTFMap) return 'ctf';
+    if (this.map instanceof RangeMap) return 'range';
+    return 'arena';
+  }
+
+  private makeMap(kind: MapKind): MapBase {
+    switch (kind) {
+      case 'training': return new TrainingMap(this.scene, this.eventBus);
+      case 'staircase': return new StaircaseMap(this.scene, this.eventBus);
+      case 'ctf': return new CTFMap(this.scene);
+      case 'range': return new RangeMap(this.scene);
+      default: return new TestArena(this.scene);
+    }
+  }
+
+  /** Terrain height function for slope maps (invisible ramps); null on flat
+   *  maps. Called at boot AND on every hot-swap so a stale map's ramp can
+   *  never leak onto its successor. */
+  private rewireGroundHeight(): void {
+    const m = this.map;
+    // StaircaseMap went FLAT (tower-only rebuild, 2026-12-11) — its
+    // invisible-ramp heightfield is gone; CTF is the only other provider.
+    // Maps without one get null so a stale ramp can never leak onward.
+    if (m instanceof CTFMap) {
+      this.player.controller.setGroundHeightFn((x: number, z: number, y: number) => m.getGroundHeight(x, z, y));
+    } else {
+      this.player.controller.setGroundHeightFn(null);
+    }
+  }
+
+  /** Menu MAP button: advance to the next map in MAP_ORDER. */
+  private cycleMap(): string {
+    const i = MAP_ORDER.indexOf(this.currentMapKind());
+    return this.swapMapTo(MAP_ORDER[(i + 1) % MAP_ORDER.length]);
   }
 
   /** Living squad members (player + bots) — the enemy brains' target list
@@ -1712,12 +1826,12 @@ export class Game {
     });
     reg.registerCommand('World', {
       name: 'gamemap',
-      usage: 'gamemap <arena|range>',
-      desc: 'hot-swap the map (persisted — a reboot lands on it). arena = waves; range = the 10–70 m weapon-tuning sandbox (quiet: no waves)',
+      usage: 'gamemap <arena|range|training|staircase|ctf>',
+      desc: 'hot-swap the map (persisted — a reboot lands on it). arena = waves; range = the 10–70 m weapon-tuning sandbox; training = rigs + switchback tower; staircase/ctf = the quiet maps. The main-menu MAP button cycles through all five.',
       run: (args) => {
         const v = (args[0] ?? '').toLowerCase();
-        if (v !== 'arena' && v !== 'range') return 'usage: gamemap <arena|range>';
-        return this.swapMap(v === 'range');
+        if (!(MAP_ORDER as string[]).includes(v)) return 'usage: gamemap <arena|range|training|staircase|ctf>';
+        return this.swapMapTo(v as MapKind);
       }
     });
     reg.registerCommand('World', {
@@ -1968,6 +2082,42 @@ export class Game {
           this.player.controller.camera.position.clone(),
           this.player.controller.forward.clone()
         );
+      }
+    }
+    // Stairwell doors (2026-12-11, user: "a stair well with walls and an
+    // exit door on each level"): pump the swing animation every frame and
+    // bind the E edge. isInInteractRange is HORIZONTAL-only, and the exit
+    // doors stack in the same x/z column at different heights — the vertical
+    // delta from the door's floor level (centerPos.y - 1.1) picks the right
+    // one, nearest-wins otherwise. Gated like other gameplay input.
+    // RISING EDGE ONLY: Keybinds.pressed() is a BOTH-direction transition
+    // detector (fires on key-up too), which would snap the door shut the
+    // moment E is released. Latch our own was-down flag: one physical
+    // press = one toggle.
+    if (this.map instanceof StaircaseMap) {
+      const sm = this.map;
+      for (const d of sm.doors) d.update(dt);
+      const kbOk = kb && this.profile && this.player.controller.inputEnabled
+        && !this.hud.mapOpen && !this.inventoryScreen && !this.settingsScreen
+        && !this.consoleOpen && !this.builderScreen;
+      if (kbOk) {
+        const nowDown = kb!.isDown('interact');
+        if (nowDown && !this.doorInteractWasDown) {
+          const pp = this.player.controller.position;
+          const feetY = pp.y - GameConfig.player.eyeHeight;
+          let best: DoorEntity | null = null;
+          let bestD = Infinity;
+          for (const d of sm.doors) {
+            if (!d.isInInteractRange(pp)) continue;
+            if (Math.abs(feetY - (d.centerPos.y - 1.1)) > 1.6) continue;
+            const dd = Math.hypot(pp.x - d.centerPos.x, pp.z - d.centerPos.z);
+            if (dd < bestD) { bestD = dd; best = d; }
+          }
+          if (best) best.toggle();
+        }
+        this.doorInteractWasDown = nowDown;
+      } else {
+        this.doorInteractWasDown = false;
       }
     }
     // main menu (2026-12-03): the settings key (default Esc) opens the

@@ -78,6 +78,8 @@ export class HitscanWeapon extends WeaponBase {
     this.def = def;
     this.setAuto(def.auto === true);
     this.setAmmo(def.magSize, def.reloadTime);
+    // Shotguns have interruptible reloads (stop mid-reload, shoot what's loaded)
+    if (def.id === 'shotgun' || def.id === 'shotgun_short') this.interruptibleReload = true;
 
     const tracer = hexColor(def.tracer ?? '#fbbf24');
 
@@ -119,6 +121,7 @@ export class HitscanWeapon extends WeaponBase {
     // like you raised the gun to look down sights"). Fallback when a def
     // has no explicit pos: pull toward centre and slightly closer.
     this.hipPos.copyFrom(this.root.position);
+    this.restPos.copyFrom(this.hipPos);
     const adsPosCfg = this.def.ads?.pos;
     this.adsPos.set(
       adsPosCfg?.[0] ?? this.hipPos.x * 0.35,
@@ -261,7 +264,7 @@ export class HitscanWeapon extends WeaponBase {
       // after they have rendered is unreliable in v9.
       content.position = new Vector3(-(minX + maxX) / 2, -(minY + maxY) / 2, -(minZ + maxZ) / 2);
       const longest = Math.max(maxX - minX, maxY - minY, maxZ - minZ);
-      const s = fit.scale ?? (longest > 0 ? 0.42 / longest : 1);
+      const s = fit.scale ?? (longest > 0 ? 0.55 / longest : 1);
       root.scaling = new Vector3(s, s, s);
       const rotY = fit.rotY ?? 0;
       const rotX = fit.rotX ?? 0;
@@ -622,6 +625,13 @@ export class HitscanWeapon extends WeaponBase {
         p.y + (t.y - p.y) * k,
         p.z + (t.z - p.z) * k
       );
+    }
+
+    // Melee drop: when the punch is active, override the ADS lerp with the
+    // gun-drop offset (down + right). When it ends, the ADS lerp above
+    // naturally restores the hip/ADS position on the next frame.
+    if (this.meleeDrop) {
+      this.applyMeleeDrop(dt);
     }
 
     if (this.flashTimer > 0) {

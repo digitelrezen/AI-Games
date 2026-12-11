@@ -41,7 +41,7 @@ npm run preview    # serve the packaged build → http://localhost:4173
 > upgrade): headless validation may use browser screenshots for visual
 > checks, alongside console output + `window.__game` JS evaluation.
 
-## Current state (backbone — tasks 1–5 done)
+## Current state (2026-12-11 — stairwell era; architecture entries 46–48)
 
 - **Displays:** any resolution — 1080p, 1440p, **3440×1440 ultrawide**
   (21:9) all render edge-to-edge undistorted (camera derives aspect from
@@ -150,3 +150,35 @@ npm run preview    # serve the packaged build → http://localhost:4173
   fullscreen). Right-click context-menu suppression went window-wide,
   and a half-written profile can no longer blank the page (it falls
   back to character creation)
+- **2026-12-05 → 12-06 (traversal kit, grenades, reload SFX):** the
+  training map grew a full traversal kit — platforms + stairs, two
+  DOWN-only ziplines, an E-toggle elevator carrying the player, swing
+  doors (`DoorEntity`, collider spliced live on open), wall toggles,
+  grenade-shaped pickups, and a dive/prone (Z or Mouse5) with recorded
+  thud SFX; thrown grenades (`Grenade.ts`: arc + bounce + fuse →
+  damage/fire-zone/smoke); moving range targets at mixed heights/depths;
+  the whole reload system moved into `WeaponBase` (mags per gun, R to
+  reload, auto-reload on empty, phased start/end SFX, interruptible
+  shotgun pump, per-shell ticks); accuracy telemetry lands range hits +
+  distances in the LAN collector; admin panel grew its button-driven
+  command rows/readouts; the audio pack swapped to numbered-variant
+  files (missing semantic families fall back to the procedural synth by
+  design)
+- **2026-12-11 (the stairwell era — first LIVE deployment):** the
+  staircase map became a real BUILDING — a full-height walled shell
+  around the 6-level switchback tower (layout rects shared from
+  `SwitchbackTower.ts`, the single source of truth both maps delegate
+  to), **seven exit doors** (entrance + one per level, alternating
+  sides, each opening onto a balcony with a 3-sided parapet; E to open,
+  vertical floor tie-break picks the right level, colliders splice live)
+  — verified in one pass and deployed to **CT 124 :3001**
+  (`http://192.168.1.25:3001/?map=staircase`); same day: the fall-through
+  fix (terminal velocity −24 m/s + swept-descent CCD — thin platforms no
+  longer tunnel at speed), map-mesh disposal leak fix (hot-swaps no
+  longer leak ghosts), the OOB ceiling raised (tall structures stay
+  climbable), wave spawner excluded from the non-arena maps, and the
+  map-selection system (MAP button in the pause menu cycles
+  arena→range→training→staircase→ctf, persisted + `?map=` URL + `gamemap`
+  console); CastleMap (courtyard + gate + interior/exterior stairs) and
+  CTFMap (3-floor zigzag hotel) join the roster; version → **0.2.0**
+  (architecture entries 46–48 carry the full traces)

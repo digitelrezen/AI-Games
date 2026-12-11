@@ -14,6 +14,7 @@ import {
  *
  * Arrangement (top → bottom, most-used first):
  *   RESUME        — back to the action
+ *   MAP           — hot-swap map: cycles arena → range → training → staircase → ctf
  *   CLASS SELECT  — return to character creation (pick another class)
  *   KEYBINDS      — the keybind editor (the settings screen)
  *   ADMIN PANEL   — the dev console
@@ -28,6 +29,7 @@ import {
  */
 export interface MainMenuCallbacks {
   onResume(): void;
+  onMapSwitch(): string;
   onClassSelect(): void;
   onKeybinds(): void;
   onAdmin(): void;
@@ -101,11 +103,12 @@ export class MainMenuScreen {
     const pitch = 64;
 
     this.button(y0, 'RESUME', 'Return to the action (Esc)', () => this.callbacks.onResume());
-    this.button(y0 + pitch, 'CLASS SELECT', 'Back to character creation — pick another class', () => this.callbacks.onClassSelect());
-    this.button(y0 + pitch * 2, 'KEYBINDS', 'Open the keybind editor', () => this.callbacks.onKeybinds());
-    this.button(y0 + pitch * 3, 'ADMIN PANEL', 'Dev console — commands and readouts', () => this.callbacks.onAdmin());
-    this.button(y0 + pitch * 4, 'RESTART', 'Restart this run with the same character', () => this.callbacks.onRestart());
-    this.button(y0 + pitch * 5, 'EXIT', 'Close the game', () => this.callbacks.onExit());
+    this.button(y0 + pitch, 'MAP', 'Switch map — click to cycle arena → range → training (tower) → staircase → ctf', () => this.callbacks.onMapSwitch());
+    this.button(y0 + pitch * 2, 'CLASS SELECT', 'Back to character creation — pick another class', () => this.callbacks.onClassSelect());
+    this.button(y0 + pitch * 3, 'KEYBINDS', 'Open the keybind editor', () => this.callbacks.onKeybinds());
+    this.button(y0 + pitch * 4, 'ADMIN PANEL', 'Dev console — commands and readouts', () => this.callbacks.onAdmin());
+    this.button(y0 + pitch * 5, 'RESTART', 'Restart this run with the same character', () => this.callbacks.onRestart());
+    this.button(y0 + pitch * 6, 'EXIT', 'Close the game', () => this.callbacks.onExit());
 
     this.statusLine = new TextBlock('mmStatus', '');
     this.statusLine.fontSize = 13;
@@ -126,7 +129,7 @@ export class MainMenuScreen {
     this.root.isVisible = false;
   }
 
-  private button(y: number, label: string, sub: string, cb: () => void): void {
+  private button(y: number, label: string, sub: string, cb: () => void | string): void {
     const id = label.toLowerCase().replace(/\s/g, '');
     const frame = new Container(`mmBtn_${id}`);
     frame.background = '#131a26';
@@ -144,8 +147,10 @@ export class MainMenuScreen {
     frame.onPointerEnterObservable.add(() => this.callbacks.sfx?.hover());
     frame.onPointerClickObservable.add(() => {
       this.callbacks.sfx?.click();
-      this.statusLine.text = `${label} —`;
-      cb();
+      const out = cb();
+      // a callback returning a message (e.g. the MAP cycle result) shows
+      // verbatim; anything else falls back to the plain "<LABEL> —" blurb
+      this.statusLine.text = typeof out === 'string' && out ? out : `${label} —`;
     });
 
     const lbl = new TextBlock(`mmBtnLbl_${id}`, label);

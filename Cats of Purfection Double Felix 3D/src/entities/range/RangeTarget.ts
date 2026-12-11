@@ -1,4 +1,4 @@
-import { Color3, Mesh, MeshBuilder, Scene, StandardMaterial, Vector3 } from '@babylonjs/core';
+import { Color3, DynamicTexture, Mesh, MeshBuilder, Scene, StandardMaterial, Vector3 } from '@babylonjs/core';
 import { EnemyBase } from '../enemies/EnemyBase';
 import { Actor } from '../actors/Actor';
 import { EventBus, GameEvents } from '../../events/EventBus';
@@ -57,13 +57,89 @@ export class RangeTarget extends EnemyBase {
     const vest = new StandardMaterial('rt_vestMat', scene);
     vest.diffuseColor = new Color3(0.25, 0.3, 0.4);
 
-    // legs 0..0.5, torso 0.5..1.05, head 1.05..1.3 (small — accuracy tuning)
-    this.addPart('legL', new Vector3(-0.15, 0.25, 0), new Vector3(0.2, 0.5, 0.2), skin);
-    this.addPart('legR', new Vector3(0.15, 0.25, 0), new Vector3(0.2, 0.5, 0.2), skin);
-    this.addPart('torso', new Vector3(0, 0.775, 0), new Vector3(0.55, 0.55, 0.3), vest);
-    this.addPart('armL', new Vector3(-0.38, 0.75, 0), new Vector3(0.16, 0.55, 0.16), skin);
-    this.addPart('armR', new Vector3(0.38, 0.75, 0), new Vector3(0.16, 0.55, 0.16), skin);
-    this.addPart('head', new Vector3(0, 1.175, 0), new Vector3(0.3, 0.25, 0.3), skin);
+    // Bigger dummy (~2m tall) with a target on the chest.
+    // legs 0..0.7, torso 0.7..1.5, arms alongside, head 1.5..2.0
+    this.addPart('legL', new Vector3(-0.22, 0.35, 0), new Vector3(0.28, 0.7, 0.28), skin);
+    this.addPart('legR', new Vector3(0.22, 0.35, 0), new Vector3(0.28, 0.7, 0.28), skin);
+    this.addPart('torso', new Vector3(0, 1.1, 0), new Vector3(0.8, 0.8, 0.4), vest);
+    this.addPart('armL', new Vector3(-0.55, 1.05, 0), new Vector3(0.22, 0.7, 0.22), skin);
+    this.addPart('armR', new Vector3(0.55, 1.05, 0), new Vector3(0.22, 0.7, 0.22), skin);
+    this.addPart('head', new Vector3(0, 1.75, 0), new Vector3(0.35, 0.3, 0.35), skin);
+
+    // Small critical-hit target on the head (faces the player, -Z side).
+    const headTarget = MeshBuilder.CreateGround('rt_headTarget', { width: 0.2, height: 0.2 }, this.scene);
+    headTarget.position.set(0, 1.75, -0.19);
+    headTarget.rotation.x = -Math.PI / 2;
+    headTarget.parent = this.root;
+    const headTargetMat = new StandardMaterial('rt_headTargetMat', scene);
+    headTargetMat.diffuseTexture = this.makeHeadTargetTexture(scene);
+    headTargetMat.specularColor = new Color3(0, 0, 0);
+    headTarget.material = headTargetMat;
+    headTarget.isPickable = false;
+
+    // Bullseye target on the chest — the side facing the player (-Z).
+    // CreateGround is a flat XZ plane (normal +Y); rotate +90° on X so
+    // the normal faces -Z (toward the shooter at lower z values).
+    const target = MeshBuilder.CreateGround('rt_target', { width: 0.6, height: 0.6 }, this.scene);
+    target.position.set(0, 1.1, -0.26);
+    target.rotation.x = -Math.PI / 2;
+    target.parent = this.root;
+    const targetMat = new StandardMaterial('rt_targetMat', scene);
+    targetMat.diffuseTexture = this.makeTargetTexture(scene);
+    targetMat.specularColor = new Color3(0, 0, 0);
+    target.material = targetMat;
+    target.isPickable = false;
+  }
+
+  /** Classic 5-ring bullseye: white/black/red/blue/gold. */
+  private makeTargetTexture(scene: Scene): DynamicTexture {
+    const res = 128;
+    const dt = new DynamicTexture('rt_targetTex', { width: res, height: res }, scene, false);
+    const ctx = dt.getContext() as unknown as CanvasRenderingContext2D;
+    const c = res / 2;
+    const rings: [number, string][] = [
+      [64, '#ffffff'],  // white (outer)
+      [52, '#1a1a1a'],  // black
+      [40, '#d9483b'],  // red
+      [28, '#2563eb'],  // blue
+      [16, '#f59e0b']   // gold (bullseye)
+    ];
+    for (const [r, color] of rings) {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(c, c, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // centre dot
+    ctx.fillStyle = '#1a1a1a';
+    ctx.beginPath();
+    ctx.arc(c, c, 4, 0, Math.PI * 2);
+    ctx.fill();
+    dt.update();
+    return dt;
+  }
+
+  /** Small red-ring critical target for the head. */
+  private makeHeadTargetTexture(scene: Scene): DynamicTexture {
+    const res = 64;
+    const dt = new DynamicTexture('rt_headTargetTex', { width: res, height: res }, scene, false);
+    const ctx = dt.getContext() as unknown as CanvasRenderingContext2D;
+    const c = res / 2;
+    // red ring on dark background
+    ctx.fillStyle = '#1a1a1a';
+    ctx.fillRect(0, 0, res, res);
+    ctx.strokeStyle = '#ef4444';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.arc(c, c, 24, 0, Math.PI * 2);
+    ctx.stroke();
+    // centre dot
+    ctx.fillStyle = '#ef4444';
+    ctx.beginPath();
+    ctx.arc(c, c, 6, 0, Math.PI * 2);
+    ctx.fill();
+    dt.update();
+    return dt;
   }
 
   /** Optional gore source (the Game wires it; standalone tests run none). */

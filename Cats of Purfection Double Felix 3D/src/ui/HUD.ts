@@ -175,6 +175,13 @@ export class HUD {
     }
   }
 
+  /** Immediately hide the control hint (debug maps that don't need it). */
+  hideHint(): void {
+    this.hintTimer = 0;
+    const hint = this.texture.getControlByName('hint') as TextBlock;
+    if (hint) hint.isVisible = false;
+  }
+
   /**
    * @param mapData world positions (Game provides; empty-safe before the run)
    */

@@ -137,6 +137,9 @@ export class SettingsScreen {
       { action: 'ads', label: 'Aim (ADS)' },
       { action: 'jump', label: 'Jump' },
       { action: 'crouch', label: 'Crouch / Slide' },
+      { action: 'dive', label: 'Dive / Prone' },
+      { action: 'grenade', label: 'Grenade' },
+      { action: 'interact', label: 'Interact' },
       // Melee (user 2026-12-03: "make sure a mele key is bound") — key bound
       // now; the action itself lands with the weapons module (task 15).
       { action: 'melee', label: 'Melee' },

@@ -3,6 +3,8 @@ import { GameConfig, AUDIO } from '../../game/GameConfig';
 import type { AudioEngine } from '../../audio/AudioEngine';
 import { Keybinds } from '../../input/Keybinds';
 import type { MovementSource } from '../../input/MovementSource';
+import type { EventBus } from '../../events/EventBus';
+import { GameEvents } from '../../events/EventBus';
 import { inputProbe } from '../../input/InputProbe';
 
 /**
@@ -70,6 +72,22 @@ export class PlayerController {
   private onGround = true;
   /** Floor level this controller clamps to (zones/heights set it later). */
   private groundY = 0;
+  /** Collider boxes for ground/step/mantle detection (set by Game on map load). */
+  private colliders: import('../../maps/MapBase').ColliderBox[] = [];
+  /** Mantle state: seconds remaining in the mantle arc. */
+  private mantleTimer = 0;
+  private mantleDir = new Vector3();
+  /** Prone: flat on the ground, reduced eye height + speed. */
+  prone = false;
+  /** Diving: brief forward lunge, low profile. */
+  private diving = false;
+  private diveTimer = 0;
+  private diveDir = new Vector3(0, 0, 1);
+  private static readonly DIVE_TIME = 0.35;
+  /** Post-dive: flat on the ground, can't move for a beat. */
+  diveRecovery = 0;
+  private static readonly DIVE_RECOVER = 0.5;
+  private mantleHeight = 0;
   private coyoteTimer = 0;
   private jumpBufferTimer = 0;
   private crouching = false;
@@ -80,6 +98,10 @@ export class PlayerController {
   private sensitivity: number;
   private canvas: HTMLCanvasElement;
   private collisionCheck: (pos: Vector3) => Vector3;
+  /** Terrain height function: returns ground height at (x,z). Used for
+   *  invisible ramps (stair slopes) so the player slides up smoothly
+   *  without fighting individual step colliders. */
+  private groundHeightFn: ((x: number, z: number, y: number) => number) | null = null;
   /** Optional live stat source (task 7 wires PlayerStats.snapshot()). */
   private statsProvider?: () => Record<string, number>;
 
@@ -213,13 +235,43 @@ export class PlayerController {
     return s && typeof s[name] === 'number' ? (s[name] as number) : fallback;
   }
 
-  /** Current eye height for crouch/slide state (public: the actor body
-   *  anchors to position - eyeHeight, i.e. the feet). */
+  /** Current eye height for crouch/slide/prone/dive state. */
   eyeHeight(): number {
     const m = GameConfig.player;
+    if (this.ads) return GameConfig.player.eyeHeight; // ADS always at full height
+    if (this.diving) return 0.5;
+    if (this.prone) return 0.4;
     if (this.isSliding) return m.slide.eyeHeight;
     if (this.crouching) return m.crouch.eyeHeight;
     return GameConfig.player.eyeHeight;
+  }
+
+  /** Trigger a dive (running) or prone (standing). Called by Game on input. */
+  triggerDiveOrProne(): void {
+    if (this.diving) return; // already diving
+    if (this.prone) {
+      // Toggle: get up
+      this.prone = false;
+      this.position.y = this.groundY + this.eyeHeight();
+      return;
+    }
+    // Decide: dive (moving) or prone (stationary)
+    const speed = Math.hypot(this.velocity.x, this.velocity.z);
+    if (speed > 3.0) {
+      // DIVE: forward lunge
+      this.diving = true;
+      this.diveTimer = PlayerController.DIVE_TIME;
+      this.diveDir.copyFrom(this.forward);
+      this.diveDir.y = 0;
+      this.diveDir.normalize();
+      // Instant speed boost in the dive direction
+      this.velocity.x = this.diveDir.x * 8;
+      this.velocity.z = this.diveDir.z * 8;
+    } else {
+      // PRONE: go flat
+      this.prone = true;
+      this.position.y = this.groundY + this.eyeHeight();
+    }
   }
 
   /** Sensitivity/FOV from SettingsSystem (game calls on settings change). */
@@ -253,6 +305,17 @@ export class PlayerController {
     this.collisionCheck = fn;
   }
 
+  /** Set the terrain height function for invisible ramps (stair slopes).
+   *  Returns ground height at (x,z), or 0 for flat ground. */
+  setGroundHeightFn(fn: ((x: number, z: number, y: number) => number) | null): void {
+    this.groundHeightFn = fn;
+  }
+
+  /** Set the map's collider boxes for ground/step/mantle detection. */
+  setColliders(c: import('../../maps/MapBase').ColliderBox[]): void {
+    this.colliders = c;
+  }
+
   teleport(pos: Vector3): void {
     this.position.copyFrom(pos);
     this.velocity.set(0, 0, 0);
@@ -273,6 +336,8 @@ export class PlayerController {
   /** Optional SFX engine (Game wires the player's; bots stay silent —
    *  no 3D panning yet, so bot steps would be indistinguishable). */
   sfx: AudioEngine | null = null;
+  /** Event bus (Game injects; used for dive/prone sounds). */
+  eventBus: EventBus | null = null;
   /** Distance walked since the last footstep SFX (m). */
   private footstepAccum = 0;
 
@@ -403,6 +468,13 @@ export class PlayerController {
     // below re-arms the real hold the moment the lock lands. Never
     // active during a slide (the slide owns the body) or in preview.
     this.ads = this.inputEnabled && this.isLocked && this.input.isDown('ads') && !this.isSliding;
+    // ADS cancels prone/dive (can't aim down sights while flat on the ground)
+    if (this.ads && (this.prone || this.diving)) {
+      this.prone = false;
+      this.diving = false;
+      this.diveTimer = 0;
+      this.position.y = this.groundY + this.eyeHeight();
+    }
     // ADS latch across a lock loss (see adsHeldAtLockLoss): the OS never
     // re-fires pointerdown for a button that is already down, so if the
     // lock dropped while RMB was held, the matching pointerup is the ONLY
@@ -446,10 +518,37 @@ export class PlayerController {
     // now happens on the user's next PRESS (onCanvasPointerDown), which
     // is a user-activation gesture; the 1.3 s throttle keeps attempts
     // outside the 1.25 s cooldown, so at most 2 presses re-capture.
+    // Dive timer countdown
+    if (this.diving) {
+      this.diveTimer -= dt;
+      if (this.diveTimer <= 0) {
+        this.diving = false;
+        this.diveTimer = 0;
+        // Hit the floor: stop dead, stay flat for a beat
+        this.velocity.x = 0;
+        this.velocity.z = 0;
+        this.diveRecovery = PlayerController.DIVE_RECOVER;
+        this.prone = true; // stay flat during recovery
+        // Thud sound (real recording: body hitting concrete, pitched down)
+        this.eventBus?.emit(GameEvents.DiveLanded, {});
+      }
+    }
+    if (this.diveRecovery > 0) {
+      this.diveRecovery -= dt;
+      if (this.diveRecovery <= 0) {
+        this.diveRecovery = 0;
+        this.prone = false; // get back up
+        this.position.y = this.groundY + this.eyeHeight();
+        // Get-up sound (real recording: pump action = cloth/metal movement)
+        this.eventBus?.emit(GameEvents.DiveGotUp, {});
+      }
+    }
+
     const baseSpeed =
       (sprinting ? this.stat('sprintSpeed', cfg.sprintSpeed) : this.stat('walkSpeed', cfg.walkSpeed)) *
       (this.crouching ? mv.crouch.speedScale : 1) *
-      (this.ads ? cfg.ads.speedScale : 1);
+      (this.ads ? cfg.ads.speedScale : 1) *
+      (this.prone ? 0.3 : 1); // prone: 30% speed
 
     // --- crouch / slide resolution (contextual: crouch press while fast = slide)
     const crouchDown = this.inputEnabled && this.input.isDown('crouch');
@@ -493,6 +592,11 @@ export class PlayerController {
       this.jumpBufferTimer = 0;
     }
 
+    // --- dive/prone ---
+    if (this.inputEnabled && this.input.pressed('dive') && this.onGround && this.diveTimer <= 0) {
+      this.triggerDiveOrProne();
+    }
+
     // --- horizontal: slide overrides; ground sets directly; air preserves (bunny hop)
     if (this.isSliding) {
       const t = Math.max(0, this.slideTime) / mv.slide.duration;
@@ -504,7 +608,11 @@ export class PlayerController {
       this.velocity.x = this.slideDir.x * speed;
       this.velocity.z = this.slideDir.z * speed;
     } else if (this.onGround) {
-      if (hasInput) {
+      if (this.diveRecovery > 0) {
+        // Dive recovery: locked to the ground, no movement
+        this.velocity.x = 0;
+        this.velocity.z = 0;
+      } else if (hasInput) {
         this.velocity.x = desired.x * baseSpeed;
         this.velocity.z = desired.z * baseSpeed;
       } else {
@@ -521,21 +629,185 @@ export class PlayerController {
 
     // --- gravity + integrate ---
     this.velocity.y -= cfg.gravity * dt;
+    // Terminal velocity (2026-12-11): unclamped, a fall from the 21 m tower
+    // top hits ~29 m/s — metres per frame at low fps — which shot the player
+    // through the platforms. The descending landing sweep below catches any
+    // overshot band; this clamp keeps sweep depths and feel sane.
+    if (this.velocity.y < -24) this.velocity.y = -24;
     const next = this.position.clone();
     next.x += this.velocity.x * dt;
     next.y += this.velocity.y * dt;
     next.z += this.velocity.z * dt;
+    // Ground clamp: never go below y=0 (prevents falling through the floor)
+    if (next.y < this.eyeHeight()) next.y = this.eyeHeight();
 
-    const floorY = this.groundY + this.eyeHeight();
+    // --- ground detection: terrain ramp first, then collider boxes ---
+    // The invisible ramp (groundHeightFn) gives exact terrain height at any
+    // (x,z). This is the primary ground source for stair slopes. Collider
+    // boxes handle flat platforms and other geometry.
+    const rampH = this.groundHeightFn ? this.groundHeightFn(next.x, next.z, next.y) : 0;
+
     if (this.onGround) {
-      // Glued to the floor: track it in either direction — crouch/slide lowers
-      // the eye (snap down) and a higher floor lifts it (snap up).
-      next.y = floorY;
-      this.velocity.y = 0;
-    } else if (next.y <= floorY) {
-      next.y = floorY;
-      this.velocity.y = 0;
-      this.onGround = true;
+      // On ground: check if we're still on the ramp or a box
+      let bestGround = rampH;
+      let foundGround = rampH > 0.05;
+      if (this.colliders.length > 0) {
+        for (const c of this.colliders) {
+          const topY = c.center.y + c.half.y;
+          if (topY > this.groundY - 0.1 && topY <= this.groundY + 0.55 &&
+              Math.abs(this.position.x - c.center.x) <= c.half.x + 0.5 &&
+              Math.abs(this.position.z - c.center.z) <= c.half.z + 0.5) {
+            if (topY > bestGround) { bestGround = topY; foundGround = true; }
+          }
+        }
+      }
+      if (foundGround) {
+        this.groundY = bestGround;
+      } else if (this.groundY > 0.05) {
+        // Walked off everything — fall
+        this.groundY = 0;
+        this.onGround = false;
+      }
+    } else {
+      // In the air: check ramp and boxes for landing. DESCENT IS SWEPT
+      // between the previous and current feet position: falls outrun the
+      // old single-frame band [feetY-0.5, feetY+0.1] routinely (21 m tower
+      // → ~24 m/s → 0.8 m/frame at 30 fps, metres at the 0.1 s dt clamp),
+      // so the player tunneled straight through decks, landings and steps
+      // (user report 2026-12-11: "fall through the platforms"). Rising
+      // keeps the narrow band — jumping up past a platform must not snag
+      // on its top face.
+      const feetY = next.y - this.eyeHeight();
+      const prevFeetY = this.position.y - this.eyeHeight();
+      const descending = this.velocity.y <= 0;
+      // Descending: the band spans the WHOLE gap crossed this frame
+      // (new feet → old feet). Rising: keep the old narrow window.
+      const bandLo = feetY - 0.05;
+      const bandHi = descending ? Math.max(feetY, prevFeetY) + 0.1 : feetY + 0.1;
+      let landY = 0;
+      // Ramp landing: terrain height within the (swept) window underfoot
+      const rampLo = descending ? bandLo : feetY - 1.0;
+      if (rampH > 0 && rampH <= bandHi && rampH >= rampLo) {
+        landY = rampH;
+      }
+      if (this.colliders.length > 0) {
+        for (const c of this.colliders) {
+          const topY = c.center.y + c.half.y;
+          if (topY <= bandHi && topY >= bandLo && topY > landY) {
+            if (Math.abs(next.x - c.center.x) <= c.half.x + 0.5 &&
+                Math.abs(next.z - c.center.z) <= c.half.z + 0.5) {
+              landY = topY;
+            }
+          }
+        }
+      }
+      if (landY > 0) {
+        this.groundY = landY;
+        this.onGround = true;
+        this.velocity.y = 0;
+        next.y = landY + this.eyeHeight();
+      } else {
+        this.groundY = 0;
+      }
+    }
+
+    // --- auto-step: small height differences (stairs) ---
+    // Only inside the building (stairs are interior). Prevents false
+    // triggers from stair colliders poking through exterior walls.
+    const insideBuilding = Math.abs(this.position.x) < 20 && Math.abs(this.position.z) < 20;
+    if (this.onGround && hasInput && this.diveRecovery <= 0 && this.colliders.length > 0 && insideBuilding) {
+      const playerR = 0.45; // collision radius — expand check so auto-step triggers BEFORE collision blocks
+      for (const c of this.colliders) {
+        // Only short boxes (steps/platforms, < 1m tall) can trigger auto-step.
+        // Walls, slabs, and other tall geometry are excluded.
+        if (c.half.y > 0.5) continue;
+        const topY = c.center.y + c.half.y;
+        const diff = topY - this.groundY;
+        // Small step: 0.1m to 0.55m above current ground
+        if (diff > 0.1 && diff <= 0.55) {
+          // NEXT position must be near the box (expanded by player radius so
+          // it triggers before collision push-back prevents reaching it)
+          const inX = Math.abs(next.x - c.center.x) <= c.half.x + playerR;
+          const inZ = Math.abs(next.z - c.center.z) <= c.half.z + playerR;
+          if (inX && inZ) {
+            // Must be moving TOWARD the box center (dot > 0.5)
+            const dx = c.center.x - this.position.x;
+            const dz = c.center.z - this.position.z;
+            const dot = this.velocity.x * dx + this.velocity.z * dz;
+            if (dot > 0.5) {
+              this.groundY = topY;
+              this.position.y = topY + this.eyeHeight();
+              next.y = this.position.y;
+              // Clamp player onto the step surface so ground detection
+              // finds them next frame (they were at the expanded edge,
+              // outside the step's ground-detection tolerance)
+              this.position.x = c.center.x + Math.sign(this.position.x - c.center.x || 1) * Math.min(Math.abs(this.position.x - c.center.x), c.half.x * 0.8);
+              this.position.z = c.center.z + Math.sign(this.position.z - c.center.z || 1) * Math.min(Math.abs(this.position.z - c.center.z), c.half.z * 0.8);
+              next.x = this.position.x;
+              next.z = this.position.z;
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    // --- mantle: medium height obstacles (0.6m to 1.5m) ---
+    // When grounded and moving toward a taller box, auto-trigger a mantle:
+    // jump up and forward over it, then land on the far side.
+    if (false && this.onGround && hasInput && this.colliders.length > 0 && this.mantleTimer <= 0 && insideBuilding) {
+      for (const c of this.colliders) {
+        const topY = c.center.y + c.half.y;
+        const diff = topY - this.groundY;
+        // Medium obstacle: 0.6m to 1.5m above current ground
+        if (diff > 0.6 && diff <= 1.5) {
+          // Box must be directly ahead
+          const toBox = c.center.subtract(this.position);
+          toBox.y = 0;
+          toBox.normalize();
+          const dot = this.forwardFlat().dot(toBox);
+          if (dot > 0.7) { // mostly in front
+            // Trigger mantle: jump up to the box top + a bit, forward
+            this.mantleTimer = 0.5; // mantle arc duration
+            this.mantleDir.copyFrom(this.forwardFlat());
+            this.mantleHeight = diff;
+            this.velocity.y = 6.0; // jump velocity scaled to height
+            this.velocity.x = this.mantleDir.x * 4.0;
+            this.velocity.z = this.mantleDir.z * 4.0;
+            this.onGround = false;
+            break;
+          }
+        }
+      }
+    }
+
+    // --- mantle arc: move along the top of the box, then drop off ---
+    if (this.mantleTimer > 0) {
+      this.mantleTimer -= dt;
+      // During mantle: move forward and up, then down
+      const t = 1 - (this.mantleTimer / 0.5); // 0..1 progress
+      const arcY = Math.sin(t * Math.PI) * this.mantleHeight;
+      this.position.x += this.mantleDir.x * 4.0 * dt;
+      this.position.z += this.mantleDir.z * 4.0 * dt;
+      this.position.y = this.groundY + this.eyeHeight() + arcY;
+      if (this.mantleTimer <= 0) {
+        // Landed on the far side
+        this.position.y = this.groundY + this.eyeHeight();
+        this.velocity.y = 0;
+        this.onGround = true;
+        this.groundY = 0; // back to floor
+      }
+    } else {
+      const floorY = this.groundY + this.eyeHeight();
+      if (this.onGround) {
+        // Glued to the floor: track it in either direction
+        next.y = floorY;
+        this.velocity.y = 0;
+      } else if (next.y <= floorY) {
+        next.y = floorY;
+        this.velocity.y = 0;
+        this.onGround = true;
+      }
     }
 
     this.position.copyFrom(this.collisionCheck(next));
@@ -591,7 +863,7 @@ export class PlayerController {
     // under the mirror; only cam.getDirection() (and on-screen projection)
     // is immune to that.
     this.camera.position.copyFrom(this.position);
-    this.camera.rotation.set(-this.pitch, -this.yaw, 0);
+    this.camera.rotation.set(-this.pitch - (this.diving ? 0.4 : 0), -this.yaw, 0);
     this.camera.rotationQuaternion = null;
     // pin the up vector so the creation-preview orbit's tilt (which the
     // preview's setTarget bakes into upVector) can't leak into the run
@@ -672,6 +944,10 @@ export class PlayerController {
     if (!force && now - this.lastLockRequestAt < 1300) return;
     this.lastLockRequestAt = now;
     inputProbe.note({ e: 'lockreq', via, force });
+    // Enter game mode (fullscreen + keyboard lock) on the same user gesture.
+    // Idempotent: if already in fullscreen, the request is a no-op.
+    // Only the human player has a Keybinds source (bots use BotBrain).
+    this.keybinds?.enterGameMode();
     const p = this.canvas.requestPointerLock() as unknown as Promise<void> | undefined;
     if (p && typeof p.then === 'function') {
       p.then(

@@ -1,44 +1,110 @@
 import { Scene } from '@babylonjs/core';
-import { AdvancedDynamicTexture, Container, Control, InputText, TextBlock } from '@babylonjs/gui';
+import { AdvancedDynamicTexture, Container, Control, InputText, TextBlock, Rectangle, Button } from '@babylonjs/gui';
 import { ActionRegistry, SectionCommand } from './ActionRegistry';
 
 /**
- * AdminPanel (task 9) — the robust dev panel that REPLACES the old
- * DevConsole:
- *  - left column: SECTIONED command list (click a row to run it; commands
- *    with args prefill the input line instead of firing);
- *  - right column: LIVE READOUTS (~5 Hz) — telemetry polled from the
- *    ActionRegistry;
- *  - bottom: the command line (same Enter-submit + focus-restore as before).
- * All execution goes through the shared ActionRegistry, and the headless
- * `window.__cop` bridge exposes that same registry — so the GUI, the typed
- * line, and automation all behave identically.
+ * AdminPanel (task 9) — the dev/admin console, now a proper GUI:
+ *   - top: a row of SECTION TABS (Player, Movement, Weapons, Enemies,
+ *     World, Audio, Network, System); clicking one shows that section's
+ *     commands;
+ *   - left: the active section's commands as clickable BUTTONS. No-arg
+ *     commands fire on click; commands with a `usage` hint get a small
+ *     input field next to the button to fill in the args;
+ *   - right: LIVE READOUTS for the active section, refreshed at ~5 Hz;
+ *   - bottom: the command line (same Enter-submit + focus-restore as
+ *     before) kept for CLI / automation use.
  *
- * It stays on the SAME fullscreen ADT the old console used: SettingsScreen
- * and InventoryScreen host their panels here, and Game parks the root while
- * they own the screen. The public surface mirrors DevConsole (hostTexture,
- * toggle, setRootVisible, isVisible, onToggle, print, clear) so call sites
- * are unchanged.
+ * All execution goes through the shared ActionRegistry, so the GUI, the
+ * typed line, and the headless `window.__cop` bridge behave identically.
+ * It stays on the SAME fullscreen ADT the old console used (SettingsScreen,
+ * InventoryScreen, etc. host on this one), and the public surface mirrors
+ * the old DevConsole (hostTexture, toggle, setRootVisible, isVisible,
+ * onToggle, print, clear) so call sites are unchanged.
  *
- * Layout follows the v9 ground truth from SettingsScreen: LEFT+TOP
- * alignment + leftInPixels/topInPixels = deterministic absolute placement.
- * The panel is a fixed pixel box (70% × 66% of the canvas, with sensible
- * minimums) and every child is placed in px inside it; the command list
- * scales its row pitch if it ever outgrows the column.
+ * Layout is a fixed pixel box (832 x 520) centered on the 1920x1080
+ * canvas; every child is placed with LEFT+TOP alignment +
+ * leftInPixels/topInPixels (the v9 ground-truth idiom).
  */
+
+// ── Design tokens: dark theme matching the game ──────────────────────────
+const C = {
+  panel: '#222832',       // panel background
+  panelDark: '#1c2129',   // readouts panel background
+  listBg: '#1e232b',      // command list / output background
+  button: '#2d3540',      // button background
+  buttonHover: '#3d4a5c', // button hover background
+  accent: '#3b82f6',      // active tab + highlights
+  text: '#e2e8f0',        // primary text
+  muted: '#8892a4',       // muted text
+  inputBg: '#111827',     // input background
+  border: '#3d4a5c',      // subtle borders
+  output: '#c3cdd8',      // command output text
+};
+
+// ── Fixed pixel layout (canvas is 1920x1080) ─────────────────────────────
+const PANEL_W = 832;
+const PANEL_H = 520;
+const PAD = 16;
+const HEADER_Y = 14;
+const HEADER_H = 30;
+const TAB_Y = 54;
+const TAB_H = 32;
+const TAB_W = 100;
+const LIST_X = 16;
+const LIST_W = 552;
+const LIST_Y = 96;
+const LIST_H = 260; // 5 rows
+const OUTPUT_X = 16;
+const OUTPUT_W = 552;
+const OUTPUT_Y = 364;
+const OUTPUT_H = 92;
+const READOUT_X = 584;
+const READOUT_W = 232;
+const READOUT_Y = 96;
+const READOUT_H = 360;
+const CLI_X = 16;
+const CLI_W = 800;
+const CLI_Y = 464;
+const CLI_H = 40;
+
+const ROW_PITCH = 52;
+const BUTTON_W = 200;
+const BUTTON_H = 36;
+const INPUT_X = 216;
+const INPUT_W = 320;
+const DESC_W = 536;
+const VISIBLE_ROWS = 5;
+const SCROLL_X = 540;
+const SCROLL_W = 10;
+const SCROLL_H = 14;
+
+// deterministic px placement (v9 idiom, same as SettingsScreen)
+const place = (c: Control, x: number, y: number, w: number, h: number) => {
+  c.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
+  c.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
+  c.leftInPixels = x;
+  c.topInPixels = y;
+  c.widthInPixels = w;
+  c.heightInPixels = h;
+};
+
 export class AdminPanel {
   private texture: AdvancedDynamicTexture;
-  private root: Container;
-  private commandsRoot: Container;
+  private root: Rectangle;
+  private list: Rectangle;
+  private scrollContent: Container;
   private output: TextBlock;
   private input: InputText;
-  private readouts: TextBlock;
+  private readoutsText: TextBlock;
+  private readoutSection: TextBlock;
   private registry: ActionRegistry;
   private visible = false;
-  private commandsBuilt = false;
+  private built = false;
+  private activeSection = '';
+  private scrollRow = 0;
   private frame = 0;
-  private panelW = 700;
-  private panelH = 500;
+  private tabs: { btn: Button; label: TextBlock; section: string }[] = [];
+  private rows: Container[] = [];
 
   /** Fired with (isOpen) so the game can gate player input. */
   onToggle?: (isOpen: boolean) => void;
@@ -47,76 +113,129 @@ export class AdminPanel {
     this.registry = registry;
     this.texture = AdvancedDynamicTexture.CreateFullscreenUI('adminPanel', undefined, scene);
 
-    // deterministic px box: 70% x 66% of the canvas, floored for usability
-    // but the floor YIELDS to the cap — a tiny window (the relay rig is
-    // 780x380) must never get a panel taller/wider than itself.
-    const dim = (size: number, frac: number, floor: number) => {
-      const target = Math.round(size * frac);
-      const cap = size - 16;
-      const d = target < floor ? (cap >= floor ? floor : cap) : target;
-      return Math.min(d, cap);
-    };
-    this.panelW = dim(canvas.clientWidth, 0.7, 560);
-    this.panelH = dim(canvas.clientHeight, 0.66, 400);
-
-    // v9 placement idiom (same as SettingsScreen/CreationScreen)
-    const place = (c: Control, x: number, y: number, w: number, h: number) => {
-      c.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
-      c.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
-      c.leftInPixels = x;
-      c.topInPixels = y;
-      c.widthInPixels = w;
-      c.heightInPixels = h;
-    };
-
-    this.root = new Container('adminRoot');
+    // Root panel — centered, rounded, subtle border.
+    this.root = new Rectangle('adminRoot');
+    this.root.background = C.panel;
+    this.root.cornerRadius = 12;
+    this.root.thickness = 1;
+    this.root.color = C.border;
     this.root.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
     this.root.verticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
-    this.root.background = '#0a0d15f5';
-    this.root.leftInPixels = 0;
-    this.root.topInPixels = 0;
-    this.root.widthInPixels = this.panelW;
-    this.root.heightInPixels = this.panelH;
+    this.root.widthInPixels = PANEL_W;
+    this.root.heightInPixels = PANEL_H;
     this.root.isVisible = false;
     this.texture.addControl(this.root);
 
-    const W = this.panelW;
-    const H = this.panelH;
-    const leftW = Math.round(W * 0.56);
-
-    const title = new TextBlock('adminTitle', 'ADMIN PANEL   ·   ` closes   ·   click a command, or type below');
+    // ── Header ─────────────────────────────────────────────────────────
+    const title = new TextBlock('adminTitle', 'ADMIN PANEL');
     title.fontSize = 15;
-    title.color = '#7fd4ff';
+    title.color = C.text;
     title.isPointerBlocker = false;
-    place(title, 16, 10, W - 32, 28);
+    place(title, PAD, HEADER_Y, 400, HEADER_H);
     this.root.addControl(title);
 
-    // ── left: command list (top) + command output (bottom) ──────────────
-    this.commandsRoot = new Container('adminCommands');
-    place(this.commandsRoot, 16, 44, leftW, H - 44 - 178);
-    this.root.addControl(this.commandsRoot);
+    const hint = new TextBlock('adminHint', 'dev console  ·  ` to close');
+    hint.fontSize = 11;
+    hint.color = C.muted;
+    hint.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
+    hint.isPointerBlocker = false;
+    place(hint, PAD, HEADER_Y, PANEL_W - PAD * 2, HEADER_H);
+    this.root.addControl(hint);
+
+    // ── Command list (scrollable, clipped) ─────────────────────────────
+    this.list = new Rectangle('adminList');
+    this.list.background = C.listBg;
+    this.list.cornerRadius = 8;
+    this.list.thickness = 1;
+    this.list.color = C.border;
+    // Render children to an off-screen texture sized to the container so
+    // off-screen rows are clipped instead of bleeding over other UI.
+    this.list.renderToIntermediateTexture = true;
+    place(this.list, LIST_X, LIST_Y, LIST_W, LIST_H);
+    this.root.addControl(this.list);
+
+    this.scrollContent = new Container('adminListContent');
+    this.scrollContent.leftInPixels = 0;
+    this.scrollContent.topInPixels = 0;
+    this.scrollContent.widthInPixels = LIST_W;
+    this.scrollContent.heightInPixels = 0;
+    this.list.addControl(this.scrollContent);
+
+    const scrollUp = new Button('adminScrollUp');
+    const upLbl = new TextBlock('adminScrollUpLbl', '↑');
+    this.styleScrollButton(scrollUp, upLbl);
+    this.placeScrollButton(scrollUp, SCROLL_X, (LIST_H - 2 * SCROLL_H - 4) / 2, SCROLL_W, SCROLL_H);
+    this.list.addControl(scrollUp);
+    scrollUp.onPointerUpObservable.add(() => this.scrollBy(-1));
+
+    const scrollDown = new Button('adminScrollDown');
+    const downLbl = new TextBlock('adminScrollDownLbl', '↓');
+    this.styleScrollButton(scrollDown, downLbl);
+    this.placeScrollButton(scrollDown, SCROLL_X, (LIST_H - 2 * SCROLL_H - 4) / 2 + SCROLL_H + 4, SCROLL_W, SCROLL_H);
+    this.list.addControl(scrollDown);
+    scrollDown.onPointerUpObservable.add(() => this.scrollBy(1));
+
+    // Mouse wheel over the list scrolls it one row at a time.
+    this.list.onWheelObservable.add((v) => {
+      if (v.y > 0) this.scrollBy(1);
+      else if (v.y < 0) this.scrollBy(-1);
+    });
+
+    // ── Output (command results) ───────────────────────────────────────
+    const outputBox = new Rectangle('adminOutputBox');
+    outputBox.background = C.listBg;
+    outputBox.cornerRadius = 8;
+    outputBox.thickness = 1;
+    outputBox.color = C.border;
+    place(outputBox, OUTPUT_X, OUTPUT_Y, OUTPUT_W, OUTPUT_H);
+    this.root.addControl(outputBox);
 
     this.output = new TextBlock('adminOutput', '');
-    this.output.fontSize = 13;
-    this.output.color = '#9fef9f';
+    this.output.fontSize = 12;
+    this.output.color = C.output;
     this.output.isPointerBlocker = false;
-    place(this.output, 16, H - 178, leftW, 130);
-    this.root.addControl(this.output);
+    place(this.output, 12, 8, OUTPUT_W - 24, OUTPUT_H - 16);
+    outputBox.addControl(this.output);
 
-    // ── right: live readouts ────────────────────────────────────────────
-    this.readouts = new TextBlock('adminReadoutText', '(readouts update while the panel is open)');
-    this.readouts.fontSize = 13;
-    this.readouts.color = '#ffd27f';
-    this.readouts.isPointerBlocker = false;
-    place(this.readouts, 16 + leftW, 44, W - 32 - leftW, H - 90);
-    this.root.addControl(this.readouts);
+    // ── Readouts (right column) ────────────────────────────────────────
+    const readouts = new Rectangle('adminReadouts');
+    readouts.background = C.panelDark;
+    readouts.cornerRadius = 8;
+    readouts.thickness = 1;
+    readouts.color = C.border;
+    place(readouts, READOUT_X, READOUT_Y, READOUT_W, READOUT_H);
+    this.root.addControl(readouts);
 
-    // ── bottom: command line ────────────────────────────────────────────
+    const readoutHeader = new TextBlock('adminReadoutHeader', 'READOUTS');
+    readoutHeader.fontSize = 11;
+    readoutHeader.color = C.muted;
+    readoutHeader.isPointerBlocker = false;
+    place(readoutHeader, 12, 12, READOUT_W - 24, 16);
+    readouts.addControl(readoutHeader);
+
+    this.readoutSection = new TextBlock('adminReadoutSection', '');
+    this.readoutSection.fontSize = 13;
+    this.readoutSection.color = C.accent;
+    this.readoutSection.isPointerBlocker = false;
+    place(this.readoutSection, 12, 32, READOUT_W - 24, 18);
+    readouts.addControl(this.readoutSection);
+
+    this.readoutsText = new TextBlock('adminReadoutText', '');
+    this.readoutsText.fontSize = 12;
+    this.readoutsText.color = C.text;
+    this.readoutsText.textWrapping = true;
+    this.readoutsText.isPointerBlocker = false;
+    place(this.readoutsText, 12, 54, READOUT_W - 24, READOUT_H - 54 - 12);
+    readouts.addControl(this.readoutsText);
+
+    // ── Command line (bottom) ──────────────────────────────────────────
     this.input = new InputText('adminInput', '');
-    this.input.fontSize = 16;
-    this.input.color = '#ffffff';
-    place(this.input, 16, H - 46, W - 32, 46);
-    this.input.background = '#111827';
+    this.input.fontSize = 14;
+    this.input.color = C.text;
+    this.input.background = C.inputBg;
+    this.input.placeholderText = 'type a command…  (Enter to run)';
+    this.input.placeholderColor = C.muted;
+    place(this.input, CLI_X, CLI_Y, CLI_W, CLI_H);
     this.root.addControl(this.input);
     // ENTER submits the line. (The old onTextChangedObservable used to
     // execute on EVERY keystroke — "bind left Q" fired five partial
@@ -137,7 +256,7 @@ export class AdminPanel {
     scene.onBeforeRenderObservable.add(this.refreshReadouts);
 
     window.addEventListener('keydown', this.onKeyDown);
-    this.print('Admin panel ready. Type "help" or click a command.');
+    this.print('Admin panel ready. Click a command or type below.');
   }
 
   get isVisible(): boolean {
@@ -152,7 +271,7 @@ export class AdminPanel {
   toggle(): void {
     this.visible = !this.visible;
     if (this.visible) {
-      this.ensureCommandsBuilt();
+      this.ensureBuilt();
       this.refreshReadoutsNow();
       // grab keyboard focus on open so typing works immediately (the old
       // console left it to a manual click)
@@ -172,7 +291,7 @@ export class AdminPanel {
    */
   setRootVisible(visible: boolean): void {
     this.visible = visible;
-    if (visible) this.ensureCommandsBuilt();
+    if (visible) this.ensureBuilt();
     this.root.isVisible = visible;
     this.onToggle?.(visible);
   }
@@ -186,7 +305,7 @@ export class AdminPanel {
     const next = current ? `${current}\n${line}` : line;
     // the output box is short — keep only the newest few exchanges
     const lines = next.split('\n');
-    this.output.text = lines.slice(-7).join('\n');
+    this.output.text = lines.slice(-5).join('\n');
   }
 
   /**
@@ -208,90 +327,212 @@ export class AdminPanel {
     return result;
   }
 
-  /** Command rows are built lazily on first open — Game registers its
-   *  commands between panel construction and the first toggle. */
-  private ensureCommandsBuilt(): void {
-    if (this.commandsBuilt) return;
-    this.commandsBuilt = true;
-    const cmds = this.registry.commands();
-    if (!cmds.length) return;
+  /** Tabs + the active section's commands are built lazily on first open —
+   *  Game registers its commands between panel construction and the first
+   *  toggle, so the registry may be empty here. */
+  private ensureBuilt(): void {
+    if (this.built) return;
+    this.built = true;
+    const sections = this.registry.sectionOrder;
+    if (!sections.length) return;
+    this.buildTabs(sections);
+    this.selectTab(sections[0]);
+  }
 
-    interface Item {
-      kind: 'header' | 'row';
-      text: string;
-      h: number;
-      cmd?: SectionCommand;
-    }
-    const items: Item[] = [];
-    let lastSection = '';
-    for (const c of cmds) {
-      if (c.section !== lastSection) {
-        lastSection = c.section;
-        items.push({ kind: 'header', text: `── ${c.section.toUpperCase()} ──`, h: 34 });
-      }
-      items.push({ kind: 'row', text: c.usage ?? c.name, h: 26, cmd: c });
-    }
-    // scale the pitch if the list outgrows the column (12 px breathing room)
-    const natural = items.reduce((s, i) => s + i.h, 0);
-    const avail = this.commandsRoot.heightInPixels - 12;
-    const scale = Math.min(1, avail / natural);
-
-    const place = (c: Control, x: number, y: number, w: number, h: number) => {
-      c.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
-      c.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
-      c.leftInPixels = x;
-      c.topInPixels = y;
-      c.widthInPixels = w;
-      c.heightInPixels = h;
-    };
-
-    let y = 0;
-    for (const it of items) {
-      const h = Math.max(12, it.h * scale);
-      if (it.kind === 'header') {
-        const head = new TextBlock(`adminHead_${it.text}`, it.text);
-        head.fontSize = 13;
-        head.color = '#7fd4ff';
-        head.isPointerBlocker = false;
-        place(head, 0, y, this.commandsRoot.widthInPixels, h);
-        this.commandsRoot.addControl(head);
-      } else {
-        // click rows are Containers (v9 idiom from SettingsScreen): the
-        // container blocks the pointer and gets the click observable; a
-        // plain TextBlock has no click surface in v9 types.
-        const cell = new Container(`adminRow_${it.cmd!.name}`);
-        cell.background = '#11182766';
-        cell.isPointerBlocker = true;
-        cell.onPointerClickObservable.add(() => this.clickCommand(it.cmd!));
-        place(cell, 4, y, this.commandsRoot.widthInPixels - 8, h);
-        this.commandsRoot.addControl(cell);
-
-        const lbl = new TextBlock(`adminRowLbl_${it.cmd!.name}`, `   ${it.text}`);
-        lbl.fontSize = 13;
-        lbl.color = '#c8f7c8';
-        lbl.isPointerBlocker = false;
-        place(lbl, 0, 0, cell.widthInPixels, cell.heightInPixels);
-        cell.addControl(lbl);
-      }
-      y += h;
+  private buildTabs(sections: string[]): void {
+    let x = PAD;
+    for (const section of sections) {
+      const { btn, label } = this.makeButton(`tab_${section}`, section, TAB_W, TAB_H, {
+        align: Control.HORIZONTAL_ALIGNMENT_CENTER,
+      });
+      place(btn, x, TAB_Y, TAB_W, TAB_H);
+      this.root.addControl(btn);
+      this.tabs.push({ btn, label, section });
+      btn.onPointerUpObservable.add(() => this.selectTab(section));
+      x += TAB_W;
     }
   }
 
-  /** Row click: no-arg commands fire immediately; commands with args
-   *  prefill the input line and focus it for the user to complete. */
-  private clickCommand(cmd: SectionCommand): void {
-    const tokens = (cmd.usage ?? cmd.name).trim().split(/\s+/);
-    if (tokens.length > 1) {
-      this.input.text = cmd.name + ' ';
-      this.texture.focusedControl = this.input;
-      this.print(`fill in args for '${cmd.name}' — usage: ${cmd.usage}`);
-    } else {
-      this.run(cmd.name);
+  /** Switch to a section: highlight the tab, rebuild that section's rows,
+   *  reset the scroll and refresh the readouts. */
+  private selectTab(section: string): void {
+    if (section === this.activeSection) return;
+    this.activeSection = section;
+    for (const t of this.tabs) {
+      const active = t.section === section;
+      t.btn.background = active ? C.accent : C.button;
+      t.btn.color = active ? C.accent : C.border;
+      t.label.color = active ? '#ffffff' : C.muted;
     }
+    this.readoutSection.text = section;
+    this.scrollRow = 0;
+    this.buildSectionCommands(section);
+    this.refreshReadoutsNow();
+  }
+
+  private buildSectionCommands(section: string): void {
+    // Remove old rows.
+    for (const row of this.rows) {
+      this.scrollContent.removeControl(row);
+    }
+    this.rows = [];
+
+    const cmds = this.registry.commands().filter((c) => c.section === section);
+    cmds.forEach((cmd, i) => {
+      const row = new Container(`adminRow_${section}_${cmd.name}`);
+      place(row, 0, i * ROW_PITCH, LIST_W, ROW_PITCH);
+      this.scrollContent.addControl(row);
+      this.rows.push(row);
+
+      // Command button (always present).
+      const { btn } = this.makeButton(`btn_${cmd.name}`, cmd.name, BUTTON_W, BUTTON_H);
+      place(btn, 0, 0, BUTTON_W, BUTTON_H);
+      row.addControl(btn);
+
+      const hasUsage = !!cmd.usage;
+      if (hasUsage) {
+        const placeholder = (cmd.usage!.trim().split(/\s+/).slice(1) || []).join(' ');
+        const input = new InputText(`${cmd.name}_input`, '');
+        input.fontSize = 13;
+        input.color = C.text;
+        input.background = C.inputBg;
+        input.placeholderText = placeholder;
+        input.placeholderColor = C.muted;
+        place(input, INPUT_X, 0, INPUT_W, BUTTON_H);
+        row.addControl(input);
+
+        // Enter in the arg input runs the command.
+        input.onKeyboardEventProcessedObservable.add((evt) => {
+          if (evt.type !== 'keydown' || evt.key !== 'Enter') return;
+          const text = input.text;
+          input.text = '';
+          this.run(`${cmd.name} ${text}`.trim());
+          this.texture.focusedControl = input;
+        });
+
+        // Click: run if args are typed, otherwise focus the input.
+        btn.onPointerUpObservable.add(() => {
+          const text = input.text.trim();
+          if (text) {
+            this.run(`${cmd.name} ${text}`);
+          } else {
+            this.texture.focusedControl = input;
+            this.print(`fill in args for '${cmd.name}' — usage: ${cmd.usage}`);
+          }
+        });
+      } else {
+        // No-arg command: fire on click.
+        btn.onPointerUpObservable.add(() => this.run(cmd.name));
+      }
+
+      // Description line under the button/input.
+      const desc = new TextBlock(`${cmd.name}_desc`, cmd.desc);
+      desc.fontSize = 11;
+      desc.color = C.muted;
+      desc.isPointerBlocker = false;
+      place(desc, 0, BUTTON_H + 4, DESC_W, ROW_PITCH - BUTTON_H - 4);
+      row.addControl(desc);
+    });
+
+    this.scrollContent.heightInPixels = cmds.length * ROW_PITCH;
+    this.applyScroll();
+  }
+
+  /** Move the scroll offset by one row and reposition/visibility the rows. */
+  private scrollBy(delta: number): void {
+    const maxRow = Math.max(0, this.rows.length - VISIBLE_ROWS);
+    const next = Math.max(0, Math.min(maxRow, this.scrollRow + delta));
+    if (next === this.scrollRow) return;
+    this.scrollRow = next;
+    this.applyScroll();
+  }
+
+  private applyScroll(): void {
+    const maxRow = Math.max(0, this.rows.length - VISIBLE_ROWS);
+    this.scrollRow = Math.max(0, Math.min(maxRow, this.scrollRow));
+    this.scrollContent.topInPixels = -this.scrollRow * ROW_PITCH;
+    for (let i = 0; i < this.rows.length; i++) {
+      const row = this.rows[i];
+      row.topInPixels = i * ROW_PITCH;
+      row.isVisible = i >= this.scrollRow && i < this.scrollRow + VISIBLE_ROWS;
+    }
+  }
+
+  /** Build a styled button with a TextBlock label. Returns the button and
+   *  its label (so callers can restyle on state changes). */
+  private makeButton(
+    name: string,
+    label: string,
+    w: number,
+    h: number,
+    opts?: { align?: number; bg?: string },
+  ): { btn: Button; label: TextBlock } {
+    const btn = new Button(name);
+    btn.background = opts?.bg ?? C.button;
+    btn.cornerRadius = 6;
+    btn.thickness = 1;
+    btn.color = C.border;
+    const lbl = new TextBlock(`${name}_lbl`, label);
+    lbl.fontSize = 13;
+    lbl.color = C.text;
+    lbl.textHorizontalAlignment = opts?.align ?? Control.HORIZONTAL_ALIGNMENT_LEFT;
+    lbl.textVerticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
+    lbl.isPointerBlocker = false;
+    place(lbl, 12, 0, w - 24, h);
+    btn.addControl(lbl);
+    // hover: lighten the fill (the default alpha animation is not what we
+    // want for this dark theme)
+    btn.pointerEnterAnimation = () => {
+      btn.background = C.buttonHover;
+    };
+    btn.pointerOutAnimation = () => {
+      btn.background = opts?.bg ?? C.button;
+    };
+    return { btn, label: lbl };
+  }
+
+  private styleScrollButton(btn: Button, label: TextBlock): void {
+    btn.background = C.button;
+    btn.cornerRadius = 4;
+    btn.thickness = 1;
+    btn.color = C.border;
+    label.fontSize = 10;
+    label.color = C.muted;
+    label.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+    label.textVerticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
+    label.isPointerBlocker = false;
+    place(label, 1, 0, SCROLL_W - 2, SCROLL_H);
+    btn.addControl(label);
+  }
+
+  private placeScrollButton(btn: Button, x: number, y: number, w: number, h: number): void {
+    btn.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
+    btn.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
+    btn.leftInPixels = x;
+    btn.topInPixels = y;
+    btn.widthInPixels = w;
+    btn.heightInPixels = h;
   }
 
   private refreshReadoutsNow(): void {
-    this.readouts.text = this.registry.readoutLines().join('\n');
+    if (!this.activeSection) return;
+    this.readoutsText.text = this.readoutLinesFor(this.activeSection).join('\n');
+  }
+
+  /** The readout lines for a single section (parsed from the registry's
+   *  grouped output). */
+  private readoutLinesFor(section: string): string[] {
+    const lines = this.registry.readoutLines();
+    const out: string[] = [];
+    let inSection = false;
+    for (const line of lines) {
+      if (line.startsWith('── ') && line.endsWith(' ──')) {
+        inSection = line.slice(3, -3) === section.toUpperCase();
+        continue;
+      }
+      if (inSection) out.push(line);
+    }
+    return out;
   }
 
   private refreshReadouts = (): void => {

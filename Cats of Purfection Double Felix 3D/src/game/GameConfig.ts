@@ -140,8 +140,8 @@ export const WEAPONS: Record<string, WeaponDef> = {
     range: 160,
     magSize: 16,
     reloadTime: 1.8,
-    spread: 0.006,
-    ads: { fov: 0.96, pos: [0.06, -0.10, 0.42], spread: 0.5 },
+    spread: 0.02,
+    ads: { fov: 0.96, pos: [0.04, -0.15, 0.42], spread: 0.15 },
     tracer: '#a3e635',
     model: 'compact',
     modelGlb: '/assets/weapons/k-weapon-pistolsilencer.glb',
@@ -157,8 +157,8 @@ export const WEAPONS: Record<string, WeaponDef> = {
     range: 150,
     magSize: 30,
     reloadTime: 2.2,
-    spread: 0.01,
-    ads: { fov: 0.87, pos: [0.08, -0.11, 0.44], spread: 0.35 },
+    spread: 0.025,
+    ads: { fov: 0.87, pos: [0.04, -0.17, 0.42], spread: 0.12 },
     tracer: '#67e8f9',
     model: 'smg',
     modelGlb: '/assets/weapons/q-guns50-submachinegun-1.glb',
@@ -176,9 +176,9 @@ export const WEAPONS: Record<string, WeaponDef> = {
     damage: 16,
     range: 200,
     magSize: 30,
-    reloadTime: 2.4,
-    spread: 0.008,
-    ads: { fov: 0.73, pos: [0.09, -0.12, 0.42], spread: 0.3 },
+    reloadTime: 1.5,
+    spread: 0.03,
+    ads: { fov: 0.73, pos: [0.03, -0.17, 0.40], spread: 0.1 },
     tracer: '#fcd34d',
     model: 'ak47',
     modelGlb: '/assets/weapons/q-guns50-assaultrifle-1.glb',
@@ -197,14 +197,12 @@ export const WEAPONS: Record<string, WeaponDef> = {
     range: 220,
     magSize: 30,
     reloadTime: 2.4,
-    spread: 0.008,
-    ads: { fov: 0.73, pos: [0.09, -0.12, 0.42], spread: 0.3 },
+    spread: 0.035,
+    ads: { fov: 0.73, pos: [0.03, -0.17, 0.40], spread: 0.1 },
     tracer: '#e2e8f0',
     model: 'm16',
-    modelGlb: '/assets/weapons/k-weapon-machinegun.glb',
-    // k-weapon pack is authored barrel-along +Z (forward) — no rotation
-    // needed. (Do NOT add rotY: it would swing this sideways.)
-    glbFit: {},
+    modelGlb: '/assets/weapons/q-assaultrifle.glb',
+    glbFit: { rotY: -Math.PI / 2 },
     description: 'The other auto rifle (user 2026-12-04: "that is the auto rifle"). Crisp bursts, longer reach than the AK.'
   },
   shotgun: {
@@ -217,8 +215,8 @@ export const WEAPONS: Record<string, WeaponDef> = {
     range: 70,
     magSize: 8,
     reloadTime: 3.0,
-    spread: 0.05,
-    ads: { fov: 1.05, pos: [0.10, -0.13, 0.46], spread: 0.8 },
+    spread: 0.08,
+    ads: { fov: 1.05, pos: [0.04, -0.15, 0.42], spread: 0.4 },
     tracer: '#f59e0b',
     model: 'shotgun',
     modelGlb: '/assets/weapons/k-weapon-shotgun.glb',
@@ -236,7 +234,7 @@ export const WEAPONS: Record<string, WeaponDef> = {
     magSize: 5,
     reloadTime: 2.2,
     spread: 0.065,
-    ads: { fov: 1.1, pos: [0.10, -0.12, 0.44], spread: 0.85 },
+    ads: { fov: 1.1, pos: [0.04, -0.14, 0.42], spread: 0.85 },
     tracer: '#fbbf24',
     // procedural FALLBACK only reuses the long-shotgun shape (no new
     // WeaponModel member); the GLB is the real short-barrel viewmodel.
@@ -256,7 +254,7 @@ export const WEAPONS: Record<string, WeaponDef> = {
     magSize: 5,
     reloadTime: 3.2,
     spread: 0.001,
-    ads: { fov: 0.31, pos: [0.02, -0.06, 0.36], spread: 0.1 },
+    ads: { fov: 0.31, pos: [0.02, -0.11, 0.35], spread: 0.1 },
     tracer: '#c4b5fd',
     model: 'sniper',
     modelGlb: '/assets/weapons/k-weapon-sniper.glb',
@@ -267,14 +265,14 @@ export const WEAPONS: Record<string, WeaponDef> = {
     id: 'mg',
     role: 'heavy',
     displayName: 'Heavy MG',
-    fireRate: 12,
+    fireRate: 15,
     auto: true,
-    damage: 9,
+    damage: 10,
     range: 170,
     magSize: 100,
-    reloadTime: 5.0,
+    reloadTime: 3.0,
     spread: 0.012,
-    ads: { fov: 0.78, pos: [0.09, -0.12, 0.44], spread: 0.35 },
+    ads: { fov: 0.78, pos: [0.03, -0.16, 0.42], spread: 0.35 },
     tracer: '#fb7185',
     model: 'mg',
     modelGlb: '/assets/weapons/k-weapon-machinegunlauncher.glb',
@@ -292,9 +290,11 @@ export const WEAPONS: Record<string, WeaponDef> = {
     magSize: 1,
     reloadTime: 2.5,
     spread: 0.004,
-    ads: { fov: 0.92, pos: [0.05, -0.08, 0.42], spread: 0.5 },
+    ads: { fov: 0.92, pos: [0.03, -0.12, 0.40], spread: 0.5 },
     tracer: '#fb923c',
     model: 'launcher',
+    modelGlb: '/assets/weapons/q-launcher.glb',
+    glbFit: { rotY: -Math.PI / 2 },
     description: 'One shot ends arguments. Take the shot, then make it count.'
   }
 };
@@ -374,6 +374,9 @@ export interface SfxMapEntry {
   files?: string[];
   /** base pitch multiplier (per-play jitter applies on top) */
   pitch?: number;
+  /** If true, the reload start phase plays nothing (shotgun: no detach,
+   * just shells going in). Only the end phase plays. */
+  startSilent?: boolean;
 }
 
 export interface GameAudioConfig {
@@ -410,36 +413,46 @@ export interface GameAudioConfig {
  */
 export const AUDIO: GameAudioConfig = {
   sfx: {
-    // gunshots — per weapon (one shared rifle sample, pitched apart)
-    shoot_pistol: { pitch: 0.92 },
-    shoot_compact: { pitch: 1.06 },
-    shoot_smg: { pitch: 1.05 },
-    shoot_ak47: { pitch: 0.97 },
-    shoot_m16: { pitch: 0.985 },
-    shoot_sniper: { pitch: 0.82 },
-    // the shotgun gets its OWN samples (two takes, random per shot)
-    shoot_shotgun: { files: ['shotgun_pump1', 'shotgun_pump2'] },
+    // gunshots — per weapon (real recordings from Freesound CC0)
+    shoot_pistol: { files: ['shotPistol_0', 'shotPistol_1'] },
+    shoot_compact: { files: ['shotPistol_0', 'shotPistol_1'], pitch: 1.12 },
+    shoot_smg: { files: ['shotPistol_0', 'shotPistol_1'], pitch: 0.95 },
+    shoot_ak47: { files: ['shotAk_0'] },
+    shoot_m16: { files: ['shotLmg_0', 'shotLmg_1', 'shotLmg_2', 'shotLmg_3', 'shotLmg_4'] },
+    shoot_sniper: { files: ['shotSniper_0'] },
+    // the shotgun gets its OWN samples (real recordings, 3 takes random)
+    shoot_shotgun: { files: ['shotShotgun_0', 'shotShotgun_1', 'shotShotgun_2'] },
     // the short shotgun reuses the same takes, pitched up (smaller gun)
-    shoot_shotgun_short: { files: ['shotgun_pump1', 'shotgun_pump2'], pitch: 1.18 },
-    // the MG is the loudest — a touch lower so it doesn't clip
-    shoot_mg: { pitch: 1.0 },
-    shoot_launcher: { files: ['rocket'] },
-    // empty click (semi auto weapon pressed with cooldown active —
-    // wired when reload lands)
-    dryfire: { files: ['dryfire'] },
+    shoot_shotgun_short: { files: ['shotShotgun_0', 'shotShotgun_1', 'shotShotgun_2'], pitch: 1.18 },
+    // the MG is the loudest — real M60 recordings, pitched slightly low
+    shoot_mg: { files: ['shotLmg_0', 'shotLmg_1', 'shotLmg_2', 'shotLmg_3', 'shotLmg_4'], pitch: 0.95 },
+    shoot_launcher: { files: ['explosion_0'] },
     // the world
-    explosion: { files: ['explosion1', 'explosion2', 'explosion3'] },
-    impact: { files: ['impact1', 'impact2'] },
-    hitmarker: { files: ['hitmarker'] },
-    enemyDeath: { files: ['death1', 'death2'] },
-    playerDown: { files: ['down1', 'down2'] },
-    pickup: { files: ['pickup1', 'pickup2'] },
-    melee: { files: ['melee_swing'] },
-    meleeHit: { files: ['melee_hit1', 'melee_hit2', 'melee_hit3'] },
-    // footstep rotation (PlayerController)
-    footstep: { files: ['footstep1', 'footstep2', 'footstep3', 'footstep4'] },
-    // menu + UI feedback (MainMenuScreen / settings / inventory)
-    ui: { files: ['ui_click'] },
+    explosion: { files: ['explosion_0', 'explosion_1', 'explosion_2', 'explosion_3'] },
+    impact: { files: ['hitConcrete_0', 'hitConcrete_1', 'hitConcrete_2', 'hitWood_0', 'hitWood_1', 'hitWood_2'] },
+    hitmarker: { files: ['hitFlesh_0', 'hitFlesh_1', 'hitFlesh_2'] },
+    enemyDeath: { files: ['enemyDeath0', 'enemyDeath1', 'enemyDeath2', 'enemyDeath3'] },
+    playerDown: { files: ['bodyfall', 'pain_0', 'pain_1', 'pain_2'] },
+    pickup: { files: ['casing_0', 'casing_1', 'casing_2'] },
+    melee: { files: ['whiz_0', 'whiz_1', 'whiz_2'] },
+    meleeHit: { files: ['hitFlesh_0', 'hitFlesh_1', 'hitFlesh_2'] },
+    // footstep rotation (outdoor: grass + gravel mix)
+    footstep: { files: ['step-grass-0', 'step-grass-1', 'step-grass-2', 'step-grass-3', 'step-grass-4', 'step-gravel-1', 'step-gravel-2', 'step-gravel-3', 'step-gravel-4'] },
+    // Per-weapon reload sounds (user 2026-12-05: different reload type per gun)
+    reload_pistol: { files: ['magOut_0', 'magIn_0', 'magIn_1'] },
+    reload_compact: { files: ['magOut_0', 'magIn_0', 'magIn_1'], pitch: 1.08 },
+    reload_smg: { files: ['magOut_1', 'magIn_0', 'magIn_2'], pitch: 1.05 },
+    reload_ak47: { files: ['magOut_0', 'magIn_1', 'magIn_2'] },
+    reload_m16: { files: ['magOut_0', 'magIn_2', 'magIn_3'] },
+    reload_shotgun: { files: ['pump_0'], startSilent: true },
+    reload_sniper: { files: ['magIn_0', 'magIn_1'], pitch: 0.9 },
+    reload_mg: { files: ['magOut_1', 'magIn_0', 'magIn_1', 'magIn_2'], pitch: 0.85 },
+    reload_launcher: { files: ['dry_0', 'magIn_0'], pitch: 0.95 },
+    dryfire: { files: ['dry_0', 'dry_1', 'dry_2'] },
+    diveLanded: { files: ['hitConcrete_0'], pitch: 0.55 },
+    diveGotUp: { files: ['pump_1'], pitch: 0.9 },
+    pump: { files: ['pump_0'] },
+    ricochet: { files: ['ricochet_0', 'ricochet_1'] },
     uiOpen: { files: ['ui_open'] },
     uiClose: { files: ['ui_close'] },
     uiSelect: { files: ['ui_select'] },
@@ -524,7 +537,7 @@ export const GameConfig = {
     fireCooldown: 0.75,
     /** Aim inaccuracy (radians, uniform spread). */
     spread: 0.03,
-    ads: { fov: 0.92, pos: [0.05, -0.08, 0.42], spread: 0.5 },
+    ads: { fov: 0.92, pos: [0.03, -0.12, 0.40], spread: 0.5 },
     /** Seconds a dead bot stays out before rejoining near the player.
      *  Bots do NOT go down — they just die and come back (user 2026-12-02). */
     botRespawnDelay: 5.0,
@@ -697,12 +710,12 @@ export const GameConfig = {
     melee: {
       damage: 30,
       range: 2.0,
-      arcDeg: 80,
-      rays: 6,
-      pitchDeg: 18,
-      windup: 0.22,
-      cooldown: 0.8,
-      recoil: 0.008
+      arcDeg: 60,
+      rays: 5,
+      pitchDeg: 12,
+      windup: 0.08,
+      cooldown: 0.35,
+      recoil: 0.005
     },
     slide: {
       /** Crouch-press above this horizontal speed (m/s) triggers a slide

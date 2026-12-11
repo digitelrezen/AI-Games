@@ -23,7 +23,7 @@ export abstract class MapBase {
   }
 
   /** Build all visuals + colliders. Called once at map load. */
-  abstract build(): void;
+  abstract build(): void | Promise<void>;
 
   /** Where a fresh run places the player (y = 0; the Game adds eye
    *  height) — TestArena's corner, the RangeMap's firing line. */

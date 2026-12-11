@@ -1,7 +1,7 @@
 {
   "name": "cats-of-purfection-double-felix-3d",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "description": "Cats of Purfection Double Felix 3D - PVE action looter shooter with genetically modified super cats (Babylon.js)",
   "scripts": {
@@ -17,5 +17,8 @@
     "@babylonjs/materials": "^9.38.1",
     "typescript": "^7.0.2",
     "vite": "^8.3.1"
+  },
+  "dependencies": {
+    "@babylonjs/inspector": "^9.38.1"
   }
 }

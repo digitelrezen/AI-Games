@@ -215,22 +215,49 @@ export class RangeMap extends MapBase {
 
   // --------------------------------------------------------------- stations
 
-  /** Two rows of distance backboards + floor pads. The RangeTarget dummy
-   *  itself is spawned by the Game at each station (it needs the bus and
-   *  the registry — map code stays visual). */
+  /** Two rows of distance flags + floor pads. The backboards are GONE
+   *  (they blocked the line of sight to farther targets). Instead: a
+   *  small flag pole to the SIDE of each station with the distance
+   *  painted on the flag. The RangeTarget dummy itself is spawned by
+   *  the Game at the station. */
   private buildStations(): void {
     for (const s of this.stations) {
-      // backboard behind each dummy: dark panel with the distance painted
-      const board = MeshBuilder.CreateBox('ra_board', { width: 5, height: 6, depth: 0.3 }, this.scene);
-      board.position.set(s.x, 3, s.z + 1.6);
-      const mat = new StandardMaterial('ra_boardMat', this.scene);
-      const btex = this.makeBoardTexture(s.distance);
-      mat.diffuseTexture = btex;
-      board.material = mat;
-      this.addBoxCollider(board.position, new Vector3(2.5, 3, 0.15));
+      // Distance flag: a thin pole with a small flag to the side (x ± 2.5
+      // from the station centre) — visible from the firing line but does
+      // NOT block the shooting lane.
+      const flagX = s.x + (s.x > 0 ? 2.5 : -2.5);
+      const pole = MeshBuilder.CreateCylinder('ra_flagPole', { height: 2.5, diameter: 0.08, tessellation: 8 }, this.scene);
+      pole.position.set(flagX, 1.25, s.z);
+      pole.material = this.wallMat('#555555');
 
-      // floor pad marking the station (visible target spot)
-      const pad = MeshBuilder.CreateDisc('ra_pad', { radius: 2.2, tessellation: 32 }, this.scene);
+      // Two planes back-to-back so the text reads correctly from both sides.
+      // The player is at z=-12 looking +Z, so they see the -Z face.
+      // A plane rotated PI around Y faces -Z but mirrors the texture, so we
+      // pre-draw the text mirrored for that plane.
+      const flagX2 = flagX + (s.x > 0 ? 0.6 : -0.6);
+      const flagMatFront = new StandardMaterial('ra_flagMatF', this.scene);
+      flagMatFront.diffuseTexture = this.makeFlagTexture(s.distance, false);
+      flagMatFront.backFaceCulling = true;
+      const flagMatBack = new StandardMaterial('ra_flagMatB', this.scene);
+      flagMatBack.diffuseTexture = this.makeFlagTexture(s.distance, true);
+      flagMatBack.backFaceCulling = true;
+
+      // -Z facing (player side): rotated PI, pre-mirrored texture
+      const flagPlayer = MeshBuilder.CreatePlane('ra_flagPlayer', { width: 1.2, height: 0.7 }, this.scene);
+      flagPlayer.position.set(flagX2, 2.2, s.z - 0.03);
+      flagPlayer.rotation.y = Math.PI;
+      flagPlayer.material = flagMatBack;
+      flagPlayer.isPickable = false;
+
+      // +Z facing (far side): no rotation, normal texture
+      const flagFar = MeshBuilder.CreatePlane('ra_flagFar', { width: 1.2, height: 0.7 }, this.scene);
+      flagFar.position.set(flagX2, 2.2, s.z + 0.03);
+      flagFar.material = flagMatFront;
+      flagFar.isPickable = false;
+
+      // Floor marker: a flat square plate (no curved edges to confuse
+      // with a wall at low viewing angles).
+      const pad = MeshBuilder.CreateGround('ra_pad', { width: 3.5, height: 3.5 }, this.scene);
       pad.position.set(s.x, 0.015, s.z);
       const pm = new StandardMaterial('ra_padMat', this.scene);
       pm.diffuseColor = new Color3(0.35, 0.38, 0.45);
@@ -239,26 +266,29 @@ export class RangeMap extends MapBase {
     }
   }
 
-  private makeBoardTexture(distance: number): DynamicTexture {
-    const dt = new DynamicTexture(`ra_boardTex_${distance}`, { width: 256, height: 307 }, this.scene, false);
+  /** Small painted flag: bright background with the distance number. */
+  private makeFlagTexture(distance: number, mirror = false): DynamicTexture {
+    const dt = new DynamicTexture(`ra_flagTex_${distance}${mirror ? '_m' : ''}`, { width: 128, height: 72 }, this.scene, false);
     const ctx = dt.getContext() as unknown as CanvasRenderingContext2D;
-    ctx.fillStyle = '#20242c';
-    ctx.fillRect(0, 0, 256, 307);
-    ctx.strokeStyle = '#3a4152';
+    // bright yellow-orange flag (high visibility)
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(0, 0, 128, 72);
+    // border
+    ctx.strokeStyle = '#1a1a1a';
     ctx.lineWidth = 4;
-    ctx.strokeRect(4, 4, 248, 299);
+    ctx.strokeRect(2, 2, 124, 68);
+    // distance number (mirrored for the -Z-facing plane so it reads
+    // correctly after the PI rotation mirrors the texture)
+    ctx.save();
+    if (mirror) {
+      ctx.translate(128, 0);
+      ctx.scale(-1, 1);
+    }
+    ctx.fillStyle = '#1a1a1a';
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#e8ecf4';
-    ctx.font = 'bold 120px sans-serif';
-    ctx.fillText(String(distance), 128, 150);
-    ctx.fillStyle = '#8b95a8';
-    ctx.font = '28px sans-serif';
-    ctx.fillText('meters', 128, 195);
-    // aim dot
-    ctx.fillStyle = '#d9483b';
-    ctx.beginPath();
-    ctx.arc(128, 250, 6, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.font = 'bold 48px sans-serif';
+    ctx.fillText(`${distance}m`, 64, 52);
+    ctx.restore();
     dt.update();
     return dt;
   }

@@ -70,19 +70,10 @@ export class AudioBank {
     const master = nodes.master;
     if (ctx.state === 'suspended') return false;
     const names = map?.files && map.files.length > 0 ? map.files : [name, ...this.variantStems(name)];
-    let best: string | null = null;
-    for (const n of names) {
-      if (FILES[n]) {
-        best = n;
-        break;
-      }
-    }
-    if (!best) {
-      // family roll: any variant file that exists
-      const family = names.filter((n) => FILES[n]);
-      if (family.length === 0) return false;
-      best = family[Math.floor(Math.random() * family.length)];
-    }
+    // Pick RANDOMLY from all available files in the list (not just the first)
+    const available = names.filter((n) => FILES[n]);
+    if (available.length === 0) return false;
+    const best = available[Math.floor(Math.random() * available.length)];
     const v = this.buffers.get(best);
     if (!v) {
       // decode async; the FIRST play of a sample can't sound yet — the

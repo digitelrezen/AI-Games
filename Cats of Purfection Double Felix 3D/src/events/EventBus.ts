@@ -59,6 +59,7 @@ export const GameEvents = {
    * only fires on a landed swing (hits > 0) */
   WeaponSwung: 'weapon:swung',
   WeaponHit: 'weapon:hit',
+  WeaponReload: 'weapon:reload',
   WeaponSwitched: 'weapon:switched',
   ConsoleToggled: 'console:toggled',
   LanStatusChanged: 'lan:status',
@@ -85,5 +86,23 @@ export const GameEvents = {
   /** Every enemy of a wave is dead (payload { wave, bonusXp }) */
   WaveComplete: 'wave:complete',
   /** The player leveled up (payload { level, skillPoints }) */
-  LevelUp: 'level:up'
+  LevelUp: 'level:up',
+  // --- grenades (2026-12-05) ---
+  /** A grenade detonates (payload { kind, position, radius, damage, fireDuration, fireTickDamage, smokeRadius, smokeDuration, thrower }) */
+  GrenadeDetonated: 'grenade:detonated',
+  /** The player's grenade inventory changes (payload { kind, count }) */
+  GrenadeInventory: 'grenade:inventory',
+  // --- training area (2026-12-05) ---
+  /** A training door opened or closed (payload { door, open }) */
+  DoorToggled: 'door:toggled',
+  /** A wall-mounted panel toggled on/off (payload { panel, on }) */
+  PanelToggled: 'panel:toggled',
+  /** A training pickup was collected (payload { pickup }) */
+  ItemCollected: 'item:collected',
+  /** The player attached to a zipline (payload { zipline }) */
+  ZiplineAttached: 'zipline:attached',
+  /** The player finished a zipline run (payload { zipline }) */
+  ZiplineCompleted: 'zipline:completed',
+  DiveLanded: 'dive:landed',
+  DiveGotUp: 'dive:gotup',
 } as const;

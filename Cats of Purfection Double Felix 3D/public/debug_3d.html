@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>3D Map Debug</title>
+<style>
+  body { margin: 0; overflow: hidden; background: #111; }
+  canvas { display: block; }
+  #info { position: fixed; top: 10px; left: 10px; color: #0f0; font: 13px monospace; z-index: 10; background: rgba(0,0,0,0.8); padding: 10px; border-radius: 4px; white-space: pre; }
+</style>
+</head>
+<body>
+<div id="info">Loading Babylon.js...</div>
+<script src="https://cdn.babylonjs.com/babylon.js"></script>
+<script>
+const params = new URLSearchParams(window.location.search);
+const view = params.get('view') || 'stairs_w';
+const floor = parseInt(params.get('floor') || '0');
+
+// TrainingMap constants
+const FH = 3.5, BW = 16, BD = 12, T = 0.3;
+const HW = BW/2, HD = BD/2;
+
+// Stairwell config (west)
+const SW_W = { x0: -8, x1: -5, z0: -6, z1: -2 };  // west stairwell
+const SW_E = { x0: 5, x1: 8, z0: 2, z1: 6 };     // east stairwell
+const RISE = FH / 7;  // ~0.5
+const RUN = 0.35;
+const SW_WIDTH = 2.0;
+
+const views = {
+  stairs_w: { pos: [-5.5, 1.7 + floor*FH, -4], look: [-6.5, 1.0 + floor*FH, -5.5] },
+  stairs_e: { pos: [6.5, 1.7 + floor*FH, 4], look: [6.5, 1.0 + floor*FH, 5.5] },
+  overview: { pos: [0, 30, 0], look: [0, 0, 0] },
+  inside: { pos: [0, 1.7, 0], look: [-6, 1.5, -4] },
+  stair_top: { pos: [-6.5, 3.8, -4], look: [-5, 3.5, -3] },
+  stair_mid: { pos: [-5.5, 2.5, -4], look: [-7, 2.0, -5.5] },
+  west_room: { pos: [-2, 1.7, -3], look: [-6, 1.5, -5] },
+  east_room: { pos: [2, 1.7, 3], look: [6, 1.5, 5] },
+};
+
+const canvas = document.createElement('canvas');
+document.body.appendChild(canvas);
+const engine = new BABYLON.Engine(canvas, true, { preserveDrawingBuffer: true });
+const scene = new BABYLON.Scene(engine);
+scene.clearColor = new BABYLON.Color3(0.05, 0.05, 0.08);
+
+// Lighting
+const hemi = new BABYLON.HemisphericLight('hemi', new BABYLON.Vector3(0, 1, 0), scene);
+hemi.intensity = 0.9;
+hemi.diffuse = new BABYLON.Color3(1, 0.95, 0.9);
+hemi.groundColor = new BABYLON.Color3(0.3, 0.3, 0.4);
+const dir = new BABYLON.DirectionalLight('dir', new BABYLON.Vector3(-1, -3, 1), scene);
+dir.intensity = 0.6;
+
+// Camera
+const v = views[view] || views.stairs_w;
+const cam = new BABYLON.FreeCamera('cam', new BABYLON.Vector3(v.pos[0], v.pos[1], v.pos[2]), scene);
+cam.setTarget(new BABYLON.Vector3(v.look[0], v.look[1], v.look[2]));
+cam.minZ = 0.05;
+cam.maxZ = 200;
+
+// === BUILD GEOMETRY ===
+function box(name, x, y, z, w, h, d, color) {
+  const m = BABYLON.MeshBuilder.CreateBox(name, {width:w, height:h, depth:d}, scene);
+  m.position.set(x, y, z);
+  const mat = new BABYLON.StandardMaterial(name+'_mat', scene);
+  mat.diffuseColor = color;
+  m.material = mat;
+  return m;
+}
+
+const C = {
+  floor: new BABYLON.Color3(0.2, 0.7, 0.2),      // green
+  wall: new BABYLON.Color3(0.8, 0.2, 0.2),       // red
+  stairwell: new BABYLON.Color3(0.9, 0.3, 0.9),  // pink
+  stair: new BABYLON.Color3(0.2, 0.3, 0.9),      // blue
+  door: new BABYLON.Color3(0.9, 0.8, 0.2),       // yellow
+  elev: new BABYLON.Color3(0.5, 0.2, 0.8),       // purple
+  platform: new BABYLON.Color3(0.2, 0.8, 0.8),   // cyan
+};
+
+// Floors (solid - no hole over stairwell)
+for (let f = 0; f <= 2; f++) {
+  const y = f * FH;
+  // Main floor slab
+  box('floor_' + f, 0, y - T/2, 0, BW, T, BD, C.floor);
+  // Ceiling
+  if (f < 2) box('ceil_' + f, 0, (f+1)*FH - T/2, 0, BW, T, BD, C.floor);
+}
+
+// Outer walls (red) - 4 walls per floor
+for (let f = 0; f < 3; f++) {
+  const y = f * FH;
+  // North wall (z = -HD)
+  box('wn_' + f, 0, y + FH/2, -HD + T/2, BW, FH, T, C.wall);
+  // South wall (z = +HD)
+  box('ws_' + f, 0, y + FH/2, HD - T/2, BW, FH, T, C.wall);
+  // West wall (x = -HW)
+  box('ww_' + f, -HW + T/2, y + FH/2, 0, T, FH, BD, C.wall);
+  // East wall (x = +HW)
+  box('we_' + f, HW - T/2, y + FH/2, 0, T, FH, BD, C.wall);
+}
+
+// Interior walls (pink = stairwell walls)
+// West stairwell: x[-8..-5], z[-6..-2]
+for (let f = 0; f < 3; f++) {
+  const y = f * FH;
+  // East wall of west stairwell (x = -5)
+  box('sw_we_' + f, -5, y + FH/2, -4, T, FH, 4, C.stairwell);
+  // South wall of west stairwell (z = -2)
+  box('sw_ws_' + f, -6.5, y + FH/2, -2 + T/2, 3, FH, T, C.stairwell);
+  // North wall of west stairwell (z = -6) - with door opening
+  box('sw_wn1_' + f, -7.25, y + FH/2, -6 + T/2, 1.5, FH, T, C.stairwell); // left of door
+  box('sw_wn2_' + f, -5.75, y + FH/2, -6 + T/2, 0.5, FH, T, C.stairwell); // right of door (narrower)
+  box('sw_wn_top_' + f, -6.5, y + FH - 0.5, -6 + T/2, 1.2, 1.0, T, C.stairwell); // above door
+  
+  // East stairwell: x[5..8], z[2..6]
+  box('se_west_' + f, 5, y + FH/2, 4, T, FH, 4, C.stairwell);
+  box('se_north_' + f, 6.5, y + FH/2, 2 + T/2, 3, FH, T, C.stairwell);
+  box('se_sn1_' + f, 5.75, y + FH/2, 6 - T/2, 0.5, FH, T, C.stairwell);
+  box('se_sn2_' + f, 7.25, y + FH/2, 6 - T/2, 1.5, FH, T, C.stairwell);
+  box('se_sn_top_' + f, 6.5, y + FH - 0.5, 6 - T/2, 1.2, 1.0, T, C.stairwell);
+}
+
+// Stairs (blue) - West stairwell: 7 steps going from door (z=-2) toward back (z=-6)
+for (let f = 0; f < 2; f++) { // ground and 2F (3F has no stairs going up from it)
+  const baseY = f * FH;
+  const wxMid = -6.5; // center x of west stairwell
+  for (let i = 0; i < 7; i++) {
+    const stepY = baseY + (i+1) * RISE;
+    const stepZ = -3 - i * RUN;
+    box('ws_w_' + f + '_' + i, wxMid, stepY - RISE/2, stepZ, SW_WIDTH, RISE, RUN, C.stair);
+  }
+  // Landing at top
+  const landY = baseY + FH - 0.05;
+  const landZ = -3 - 6*RUN - RUN/2;
+  box('wl_w_' + f, wxMid, landY, landZ, 2.4, 0.1, 1.2, C.stair);
+  
+  // East stairwell (mirrored): steps from z=4 toward z=6
+  const exMid = 6.5;
+  for (let i = 0; i < 7; i++) {
+    const stepY = baseY + (i+1) * RISE;
+    const stepZ = 3 + i * RUN;
+    box('ws_e_' + f + '_' + i, exMid, stepY - RISE/2, stepZ, SW_WIDTH, RISE, RUN, C.stair);
+  }
+  const landZ_e = 3 + 6*RUN + RUN/2;
+  box('wl_e_' + f, exMid, landY, landZ_e, 2.4, 0.1, 1.2, C.stair);
+}
+
+// Doors (yellow)
+box('door_main', 0, FH/2, HD - T/2, 1.2, 2.2, T+0.1, C.door);
+box('door_2f', -7.5, FH + FH/2, -1.5, T+0.1, 2.2, 1.2, C.door);
+box('door_roof', 0, 2*FH + FH/2, HD - T/2, 1.2, 2.2, T+0.1, C.door);
+
+// Elevator (purple) - center
+box('elev_shaft', 0, FH/2, 0, 1.5, FH, 1.5, C.elev);
+box('elev_shaft2', 0, FH + FH/2, 0, 1.5, FH, 1.5, C.elev);
+box('elev_shaft3', 0, 2*FH + FH/2, 0, 1.5, FH, 1.5, C.elev);
+
+// Window platforms (cyan) - exterior ledges
+for (let f = 0; f < 2; f++) {
+  const y = f * FH + 0.8; // sill height
+  // North wall windows
+  box('wp_n1_' + f, -4, y, -HD + 0.3, 1.2, 0.12, 0.6, C.platform);
+  box('wp_n2_' + f, 4, y, -HD + 0.3, 1.2, 0.12, 0.6, C.platform);
+  // South wall windows
+  box('wp_s1_' + f, -4, y, HD - 0.3, 1.2, 0.12, 0.6, C.platform);
+  box('wp_s2_' + f, 4, y, HD - 0.3, 1.2, 0.12, 0.6, C.platform);
+  // West wall windows
+  box('wp_w1_' + f, -HW + 0.3, y, -3, 0.6, 0.12, 1.2, C.platform);
+  box('wp_w2_' + f, -HW + 0.3, y, 3, 0.6, 0.12, 1.2, C.platform);
+  // East wall windows
+  box('wp_e1_' + f, HW - 0.3, y, -3, 0.6, 0.12, 1.2, C.platform);
+  box('wp_e2_' + f, HW - 0.3, y, 3, 0.6, 0.12, 1.2, C.platform);
+}
+
+// Done building
+const info = document.getElementById('info');
+info.textContent = `3D Map Debug | meshes: ${scene.meshes.length} | view: ${view} | floor: ${floor}\n` +
+  `Camera: (${v.pos[0]}, ${v.pos[1]}, ${v.pos[2]}) → (${v.look[0]}, ${v.look[1]}, ${v.look[2]})\n` +
+  `Keys: WASD move, Q/E down/up, mouse drag to look`;
+window.__debug3dReady = true;
+
+// Controls
+const keys = {};
+window.addEventListener('keydown', e => { keys[e.key.toLowerCase()] = true; });
+window.addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
+let mouseDown = false, lastMX = 0, lastMY = 0;
+canvas.addEventListener('mousedown', e => { mouseDown = true; lastMX = e.clientX; lastMY = e.clientY; });
+window.addEventListener('mouseup', () => mouseDown = false);
+window.addEventListener('mousemove', e => {
+  if (!mouseDown) return;
+  const dx = e.clientX - lastMX, dy = e.clientY - lastMY;
+  lastMX = e.clientX; lastMY = e.clientY;
+  // Rotate camera
+  const fwd = cam.getForwardRay().direction;
+  const right = cam.getUpRay().cross(fwd).normalize();
+  const axis = right.scale(-dx * 0.003).add(fwd.scale(dy * 0.003));
+  const q = BABYLON.Quaternion.RotationAxis(axis.normalize(), axis.length());
+  // Simple look rotation
+  const target = cam.target;
+  const center = cam.position;
+  const toTarget = target.subtract(center);
+  // Rotate around right axis (pitch) and forward axis (yaw)
+  const rightAxis = right;
+  const upAxis = cam.getUpRay().direction;
+  const yaw = -dx * 0.003;
+  const pitch = dy * 0.003;
+  // Apply yaw
+  const cosY = Math.cos(yaw), sinY = Math.sin(yaw);
+  const x1 = toTarget.x * cosY - toTarget.z * sinY;
+  const z1 = toTarget.x * sinY + toTarget.z * cosY;
+  // Apply pitch
+  const cosP = Math.cos(pitch), sinP = Math.sin(pitch);
+  const y2 = toTarget.y * cosP - z1 * sinP;
+  const z2 = toTarget.y * sinP + z1 * cosP;
+  cam.target = center.add(new BABYLON.Vector3(x1, y2, z2));
+});
+
+scene.onBeforeRenderObservable.add(() => {
+  const speed = 5 * engine.getDeltaTime() / 1000;
+  const fwd = cam.getForwardRay().direction;
+  const right = cam.getUpRay().cross(fwd).normalize();
+  if (keys['w']) cam.position.addInPlace(fwd.scale(speed));
+  if (keys['s']) cam.position.addInPlace(fwd.scale(-speed));
+  if (keys['a']) cam.position.addInPlace(right.scale(-speed));
+  if (keys['d']) cam.position.addInPlace(right.scale(speed));
+  if (keys['e']) cam.position.y += speed;
+  if (keys['q']) cam.position.y -= speed;
+  if (keys[' ']) cam.position.y += speed;
+});
+
+engine.runRenderLoop(() => scene.render());
+window.addEventListener('resize', () => engine.resize());
+</script>
+</body>
+</html>

@@ -70,18 +70,14 @@ export const DEFAULT_KEYBINDS: KeybindConfig = {
   jump: { keys: ['Space'], mode: 'hold' },
   // Contextual (user spec): press while running fast -> slide, otherwise
   // crouch. Hold: crouch/slide ends on release. Toggle: press again to end.
-  // 2026-12-05 (the "trapped mouse" rework): the default moved OFF Ctrl.
-  // Ctrl + W is the browser's RESERVED close-tab shortcut — Chrome never
-  // delivers it to the page, so no preventDefault can stop it; a player
-  // holding Ctrl (crouch) who taps W got their TAB CLOSED mid-game (the
-  // user's "close the window" — proven in the 20:12 telemetry: a lone
-  // Ctrl keydown, then the session simply ends, no flush). C is the
-  // crouch key in every browser FPS for exactly this reason. Ctrl stays
-  // available in the keybind UI for those who accept the risk. (The
-  // user's earlier "C for screenshots, Ctrl for play" ask is subsumed:
-  // C now works for both, and the legacy-migration below moves any saved
-  // Ctrl(+C) binding to C automatically.)
-  crouch: { keys: ['KeyC'], mode: 'hold' },
+  // 2026-12-05: crouch is Ctrl (user's standard FPS binding). The
+  // keyboard lock (fullscreen + navigator.keyboard.lock) now prevents
+  // Ctrl+W from closing the tab, so the old "browser eats the combo"
+  // problem no longer applies in game mode. C stays as a secondary.
+  crouch: { keys: ['ControlLeft', 'ControlRight', 'KeyC'], mode: 'hold' },
+  // Dive / Prone: Z or middle mouse. Running = dive (forward lunge),
+  // standing = prone (go flat). User 2026-12-05.
+  dive: { keys: ['KeyZ', 'Mouse5'], mode: 'hold' },
   // UI: M toggles the mini-map radar (top-left) open to the full map.
   // Edge-triggered by the Game (pressed() read before the player update);
   // rebindable like everything else (decision 2).
@@ -98,8 +94,14 @@ export const DEFAULT_KEYBINDS: KeybindConfig = {
   // Reload (2026-12-04, user: "weapons need to reload.. Press R to Reload").
   // Edge-triggered by the Game via pressed() (hold mode, like map/inventory
   // — the press edge is what matters); rebindable like everything else.
-  reload: { keys: ['KeyR'], mode: 'hold' }
-  // task 9: ability1/ability2/ability3, interact, ...
+  reload: { keys: ['KeyR'], mode: 'hold' },
+  // Grenade throw (2026-12-05): Q throws the selected type.
+  grenade: { keys: ['KeyQ'], mode: 'hold' },
+  // Cycle grenade type (2026-12-05): G switches frag/he/fire/smoke.
+  grenadeCycle: { keys: ['KeyG'], mode: 'hold' },
+  // Interact / pick up (2026-12-05, user spec): E
+  interact: { keys: ['KeyE'], mode: 'hold' }
+  // task 9: ability1/ability2/ability3, ...
 };
 
 const STORAGE_KEY = 'cop.keybinds.v1';
@@ -154,6 +156,12 @@ export class Keybinds implements MovementSource {
    *  pointer is unlocked, so this is ground truth for "is RMB still held"
    *  across a lock loss (2026-12-05: the driver-drop ADS latch). */
   private lastButtons = 0;
+  /** Previous frame's button bitmask — used to detect chorded transitions
+   *  that arrive as pointermove (not pointerdown/up) when a second button
+   *  is pressed while the first is held. */
+  private prevButtons = 0;
+  /** True while the game is in "game mode" (fullscreen + keyboard lock). */
+  private gameMode = false;
 
   constructor() {
     this.config = { ...DEFAULT_KEYBINDS };
@@ -228,6 +236,13 @@ export class Keybinds implements MovementSource {
     // are really down" after a lock loss (2026-12-05 ADS latch).
     window.addEventListener('pointermove', this.onPointerMove);
     window.addEventListener('blur', this.onBlur);
+    // Game mode: when fullscreen activates, lock the keyboard so browser
+    // shortcuts (Ctrl+W, F5, etc.) reach the page instead of being eaten.
+    document.addEventListener('fullscreenchange', this.onFullscreenChange);
+    // Safety net: if Ctrl is held when the page is about to unload (e.g.
+    // Ctrl+R on a browser without keyboard lock support), show a
+    // confirmation dialog so the user can cancel.
+    window.addEventListener('beforeunload', this.onBeforeUnload);
   }
 
   /** Action is active right now (respecting hold/toggle). */
@@ -317,6 +332,7 @@ export class Keybinds implements MovementSource {
    *  which is what the controller's ADS latch queries (see isUserHeld). */
   clearHeld(): void {
     this.down.clear();
+    this.prevButtons = 0;
   }
 
   /** True while a key's real pointerdown has no matching release yet.
@@ -357,12 +373,88 @@ export class Keybinds implements MovementSource {
     window.removeEventListener('pointercancel', this.onPointerUp);
     window.removeEventListener('pointermove', this.onPointerMove);
     window.removeEventListener('blur', this.onBlur);
+    document.removeEventListener('fullscreenchange', this.onFullscreenChange);
+    window.removeEventListener('beforeunload', this.onBeforeUnload);
+    this.exitGameMode();
   }
+
+  /**
+   * Enter game mode: request fullscreen on the canvas's parent (the page
+   * element). The keyboard lock activates automatically via
+   * onFullscreenChange once fullscreen is confirmed. Call from a user
+   * gesture (click / pointerdown) — the browser requires one for
+   * requestFullscreen.
+   */
+  enterGameMode(): void {
+    this.gameMode = true;
+    // requestFullscreen on the document root (the page). The canvas is
+    // inside it, so the game fills the screen.
+    const el = document.documentElement;
+    if (!document.fullscreenElement) {
+      el.requestFullscreen?.().catch(() => {});
+    }
+  }
+
+  /** Exit game mode: release keyboard lock + fullscreen. */
+  exitGameMode(): void {
+    this.gameMode = false;
+    this.unlockKeyboard();
+    if (document.fullscreenElement) {
+      document.exitFullscreen?.().catch(() => {});
+    }
+  }
+
+  /** True while in game mode (fullscreen + keyboard lock active). */
+  get inGameMode(): boolean {
+    return this.gameMode;
+  }
+
+  private unlockKeyboard(): void {
+    try {
+      if ('keyboard' in navigator && 'unlock' in (navigator as Navigator & { keyboard: { unlock: () => void } })) {
+        (navigator as Navigator & { keyboard: { unlock: () => void } }).keyboard.unlock();
+      }
+    } catch { /* not supported or not locked — ignore */ }
+  }
+
+  private onFullscreenChange = (): void => {
+    if (document.fullscreenElement && this.gameMode) {
+      // Fullscreen is active — lock all keys so Ctrl+W, F5, etc. reach
+      // the page. The browser's escape hatch (2s Esc hold) still works.
+      try {
+        if ('keyboard' in navigator && 'lock' in (navigator as Navigator & { keyboard: { lock: () => Promise<void> } })) {
+          (navigator as Navigator & { keyboard: { lock: () => Promise<void> } }).keyboard.lock().catch(() => {});
+        }
+      } catch { /* not supported — game still works without lock */ }
+    } else if (!document.fullscreenElement) {
+      // Fullscreen exited — release the keyboard lock.
+      this.unlockKeyboard();
+    }
+  };
+
+  /** Safety net: block page unload while Ctrl is held (crouch). Catches
+   *  Ctrl+R / Ctrl+W on browsers without keyboard lock support. The
+   *  dialog gives the user a chance to cancel. */
+  private onBeforeUnload = (e: Event): void => {
+    if (this.gameMode && (this.down.has('ControlLeft') || this.down.has('ControlRight'))) {
+      e.preventDefault();
+      (e as BeforeUnloadEvent).returnValue = '';
+    }
+  };
 
   private onKeyDown = (e: KeyboardEvent): void => {
     for (const c of candidateCodes(e)) this.down.add(c);
-    // Page-scroll suppression is the input system's job, not the controller's.
-    if (e.code === 'Space') e.preventDefault();
+    // In game mode (fullscreen + keyboard lock), suppress the browser's
+    // default action for ALL keys. The keyboard lock means the browser
+    // won't act on reserved shortcuts (Ctrl+W, Ctrl+R, F5) — but on
+    // browsers without keyboard lock support, preventDefault at least
+    // stops non-reserved combos (Ctrl+S, Ctrl+P, F11, etc.).
+    if (this.gameMode) {
+      e.preventDefault();
+    } else if (e.code === 'Space') {
+      // Outside game mode: only suppress page-scroll keys.
+      e.preventDefault();
+    }
     const codes = candidateCodes(e);
     for (const [action, b] of Object.entries(this.config)) {
       if (b.mode === 'toggle' && !e.repeat && b.keys.some((k) => codes.includes(k))) {
@@ -378,6 +470,7 @@ export class Keybinds implements MovementSource {
 
   private onPointerDown = (e: PointerEvent): void => {
     this.lastButtons = e.buttons;
+    this.prevButtons = e.buttons;
     const code = mouseCodeForButton(e.button);
     if (!code) return;
     this.down.add(code);
@@ -392,6 +485,7 @@ export class Keybinds implements MovementSource {
 
   private onPointerUp = (e: PointerEvent): void => {
     this.lastButtons = e.buttons;
+    this.prevButtons = e.buttons;
     const code = mouseCodeForButton(e.button);
     if (!code) return;
     this.down.delete(code);
@@ -402,6 +496,39 @@ export class Keybinds implements MovementSource {
     // Moves flow whether locked or not and always carry the physical
     // button state — the latch's ground truth.
     this.lastButtons = e.buttons;
+    // Chorded button detection: when a second button is pressed while the
+    // first is held, the browser delivers a pointermove (NOT pointerdown)
+    // with the updated `buttons` bitmask. Compare against the previous
+    // frame's state to catch the transition.
+    if (e.pointerType !== 'touch') {
+      for (let i = 0; i < 5; i++) {
+        const bit = 1 << i;
+        const wasDown = this.prevButtons & bit;
+        const isDown = e.buttons & bit;
+        const code = mouseCodeForButton(i);
+        if (!code) continue;
+        if (isDown && !wasDown) {
+          // Button just went down (arrived via pointermove, not pointerdown)
+          this.down.add(code);
+          this.userHeld.add(code);
+        } else if (!isDown && wasDown) {
+          // Button just went up
+          this.down.delete(code);
+          this.userHeld.delete(code);
+        }
+      }
+      // Safety: if no buttons are physically down (e.button = -1 means
+      // the pointer is in "no button" mode), clear ANY stale codes that
+      // the pointerup handler missed (driver-eaten release). This is the
+      // last line of defence against a stuck ADS/sprint/fire.
+      if (e.button < 0 && e.buttons === 0) {
+        for (const code of ['Mouse0', 'Mouse1', 'Mouse2', 'Mouse3', 'Mouse4']) {
+          this.down.delete(code);
+          this.userHeld.delete(code);
+        }
+      }
+    }
+    this.prevButtons = e.buttons;
   };
 
   private onBlur = (): void => {
@@ -409,6 +536,7 @@ export class Keybinds implements MovementSource {
     this.userHeld.clear();
     // Window blur = the physical hand state is unknown again.
     this.lastButtons = 0;
+    this.prevButtons = 0;
   };
 
   private load(): Partial<KeybindConfig> {

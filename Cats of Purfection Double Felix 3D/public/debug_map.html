@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>Map Debug - Top Down</title>
+<style>
+body { margin: 0; background: #111; color: #fff; font: 12px monospace; }
+canvas { display: block; margin: 20px auto; border: 1px #333; }
+.info { text-align: center; padding: 10px; }
+select,button { font: 12px monospace; padding: 4px 8px; margin: 4px; }
+</style>
+</head>
+<body>
+<div class="info">
+  <b>Training Map - Top Down Debug View</b><br>
+  Floor: <select id="floor"><option value="0">Ground (y=0)</option><option value="1">2nd (y=3.5)</option><option value="2">Roof (y=7.0)</option></select>
+  <button onclick="render()">Redraw</button>
+  <span id="status"></span>
+</div>
+<canvas id="c" width="1200" height="900"></canvas>
+<script>
+// All boxes from TrainingMap - [x, z, w, d, type, label]
+// type: floor=green, wall=red, stair=blue, door=yellow, elev=purple, window=orange, platform=cyan, stairwell_wall=pink
+const boxes = [
+  // ═══ GROUND FLOOR (y=0) ═══
+  // Building walls (outer) - north
+  {x:-5.3,z:-6,w:5.4,d:0.3,t:'wall',l:'N_s1'},
+  {x:0.5,z:-6,w:3.8,d:0.3,t:'wall',l:'N_s2'},
+  {x:5.8,z:-6,w:4.4,d:0.3,t:'wall',l:'N_s3'},
+  // North windows
+  {x:-2,z:-6,w:1.2,d:0.3,t:'wall',l:'N_win_sill'},
+  {x:3,z:-6,w:1.2,d:0.3,t:'wall',l:'N_win_sill'},
+  // South wall (ground - has door)
+  {x:-5.3,z:6,w:5.4,d:0.3,t:'wall',l:'S_s1'},
+  {x:-0.95,z:6,w:0.9,d:0.3,t:'wall',l:'S_s2'},
+  {x:1.45,z:6,w:1.9,d:0.3,t:'wall',l:'S_s3'},
+  {x:5.8,z:6,w:4.4,d:0.3,t:'wall',l:'S_s4'},
+  {x:0,z:6,w:1.0,d:0.3,t:'door',l:'S_door_hdr'},
+  // South windows
+  {x:-2,z:6,w:1.2,d:0.3,t:'wall',l:'S_win_sill'},
+  {x:3,z:6,w:1.2,d:0.3,t:'wall',l:'S_win_sill'},
+  // West wall
+  {x:-8,z:-4.8,w:0.3,d:2.4,t:'wall',l:'W_s1'},
+  {x:-8,z:-0.5,w:0.3,d:3.8,t:'wall',l:'W_s2'},
+  {x:-8,z:4.3,w:0.3,d:3.4,t:'wall',l:'W_s3'},
+  // West windows
+  {x:-8,z:-3,w:0.3,d:1.2,t:'wall',l:'W_win'},
+  {x:-8,z:2,w:0.3,d:1.2,t:'wall',l:'W_win'},
+  // East wall
+  {x:8,z:-4.8,w:0.3,d:2.4,t:'wall',l:'E_s1'},
+  {x:8,z:-2,w:0.3,d:0.8,t:'wall',l:'E_s2'},
+  {x:8,z:2.8,w:0.3,d:6.4,t:'wall',l:'E_s3'},
+  // East windows
+  {x:8,z:-3,w:0.3,d:1.2,t:'wall',l:'E_win'},
+  {x:8,z:-1,w:0.3,d:1.2,t:'wall',l:'E_win'},
+  
+  // ═══ WEST STAIRWELL (x:-8..-5, z:-6..-2) - interior walls ═══
+  // Inner wall x=-5 with door gap (z:-4.6 to -3.4 is door)
+  {x:-5,z:-5.3,w:0.3,d:1.4,t:'swall',l:'WS_door_L'},
+  {x:-5,z:-2.7,w:0.3,d:1.4,t:'swall',l:'WS_door_R'},
+  {x:-5,z:-4,w:0.3,d:1.2,t:'door',l:'WS_door_TOP'},
+  // Inner wall z=-2 (solid)
+  {x:-6.5,z:-2,w:3,d:0.3,t:'swall',l:'WS_south_wall'},
+  
+  // ═══ EAST STAIRWELL (x:5..8, z:2..6) - interior walls ═══
+  {x:5,z:2.7,w:0.3,d:1.4,t:'swall',l:'ES_door_L'},
+  {x:5,z:5.3,w:0.3,d:1.4,t:'swall',l:'ES_door_R'},
+  {x:5,z:4,w:0.3,d:1.2,t:'door',l:'ES_door_TOP'},
+  {x:6.5,z:2,w:3,d:0.3,t:'swall',l:'ES_north_wall'},
+  
+  // ═══ 2ND FLOOR SLAB (y=3.5) - 3 strips ═══
+  {x:-6.5,z:2,w:3,d:8,t:'floor',l:'F2_A (x:-8..-5,z:-2..6)'},
+  {x:0,z:0,w:10,d:12,t:'floor',l:'F2_B (x:-5..5,z:-6..6)'},
+  {x:6.5,z:-2,w:3,d:8,t:'floor',l:'F2_C (x:5..8,z:-6..2)'},
+  
+  // ═══ ROOF SLAB (y=7) - same layout ═══
+  {x:-6.5,z:2,w:3,d:8,t:'roof',l:'RF_A'},
+  {x:0,z:0,w:10,d:12,t:'roof',l:'RF_B'},
+  {x:6.5,z:-2,w:3,d:8,t:'roof',l:'RF_C'},
+  
+  // ═══ STAIRS (west stairwell, ground floor) ═══
+  // 7 steps from z=-3 toward z=-6, each 0.35m in z, 0.5m rise
+  {x:-6.5,z:-3,w:2,d:0.35,t:'stair',l:'W step 0'},
+  {x:-6.5,z:-3.35,w:2,d:0.35,t:'stair',l:'W step 1'},
+  {x:-6.5,z:-3.7,w:2,d:0.35,t:'stair',l:'W step 2'},
+  {x:-6.5,z:-4.05,w:2,d:0.35,t:'stair',l:'W step 3'},
+  {x:-6.5,z:-4.4,w:2,d:0.35,t:'stair',l:'W step 4'},
+  {x:-6.5,z:-4.75,w:2,d:0.35,t:'stair',l:'W step 5'},
+  {x:-6.5,z:-5.1,w:2,d:0.35,t:'stair',l:'W step 6'},
+  {x:-6.5,z:-5.4,w:2.4,d:1.2,t:'stair',l:'W LANDING'},
+  
+  // ═══ STAIRS (east stairwell, ground floor) ═══
+  {x:6.5,z:3,w:2,d:0.35,t:'stair',l:'E step 0'},
+  {x:6.5,z:3.35,w:2,d:0.35,t:'stair',l:'E step 1'},
+  {x:6.5,z:3.7,w:2,d:0.35,t:'stair',l:'E step 2'},
+  {x:6.5,z:4.05,w:2,d:0.35,t:'stair',l:'E step 3'},
+  {x:6.5,z:4.4,w:2,d:0.35,t:'stair',l:'E step 4'},
+  {x:6.5,z:4.75,w:2,d:0.35,t:'stair',l:'E step 5'},
+  {x:6.5,z:5.1,w:2,d:0.35,t:'stair',l:'E step 6'},
+  {x:6.5,z:5.4,w:2.4,d:1.2,t:'stair',l:'E LANDING'},
+  
+  // ═══ ELEVATOR ═══
+  {x:0,z:0,w:2,d:2,t:'elev',l:'ELEV'},
+  
+  // ═══ WINDOW PLATFORMS (exterior) ═══
+  {x:-2,z:-6.45,w:1.2,d:0.6,t:'plat',l:'WP_N'},
+  {x:3,z:-6.45,w:1.2,d:0.6,t:'plat',l:'WP_N'},
+  {x:-2,z:6.45,w:1.2,d:0.6,t:'plat',l:'WP_S'},
+  {x:3,z:6.45,w:1.2,d:0.6,t:'plat',l:'WP_S'},
+  {x:-8.45,z:-3,w:0.6,d:1.2,t:'plat',l:'WP_W'},
+  {x:-8.45,z:2,w:0.6,d:1.2,t:'plat',l:'WP_W'},
+  {x:8.45,z:-3,w:0.6,d:1.2,t:'plat',l:'WP_E'},
+  {x:8.45,z:-1,w:0.6,d:1.2,t:'plat',l:'WP_E'},
+  
+  // ═══ PERIMETER ═══
+  {x:0,z:-20,w:40,d:0.3,t:'perim',l:''},
+  {x:0,z:20,w:40,d:0.3,t:'perim',l:''},
+  {x:-20,z:0,w:0.3,d:40,t:'perim',l:''},
+  {x:20,z:0,w:0.3,d:40,t:'perim',l:''},
+];
+
+const colors = {
+  floor: '#2a5a2a', roof: '#3a6a3a', wall: '#8a3030', swall: '#aa44aa',
+  stair: '#3050aa', door: '#aaaa30', elev: '#6030aa', plat: '#30aaaa', perim: '#333333'
+};
+
+function render() {
+  const c = document.getElementById('c');
+  const ctx = c.getContext('2d');
+  const S = 40; // pixels per meter
+  const OX = c.width/2, OY = c.height/2;
+  ctx.fillStyle = '#111';
+  ctx.fillRect(0,0,c.width,c.height);
+  
+  // Grid
+  ctx.strokeStyle = '#222';
+  ctx.lineWidth = 1;
+  for (let i = -20; i <= 20; i++) {
+    ctx.beginPath(); ctx.moveTo(OX+i*S, 0); ctx.lineTo(OX+i*S, c.height); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, OY+i*S); ctx.lineTo(c.width, OY+i*S); ctx.stroke();
+  }
+  
+  // Draw boxes (top-down: x→right, z→down)
+  for (const b of boxes) {
+    const px = OX + b.x*S - b.w*S/2;
+    const py = OY + b.z*S - b.d*S/2;
+    ctx.fillStyle = colors[b.t] || '#555';
+    ctx.fillRect(px, py, b.w*S, b.d*S);
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(px, py, b.w*S, b.d*S);
+    if (b.l) {
+      ctx.fillStyle = '#fff';
+      ctx.font = '9px monospace';
+      ctx.fillText(b.l, px+2, py+b.d*S/2+3);
+    }
+  }
+  
+  // Labels for key areas
+  ctx.fillStyle = '#ff0';
+  ctx.font = 'bold 14px monospace';
+  ctx.fillText('WEST STAIRWELL', OX-8*S+10, OY-6*S+20);
+  ctx.fillText('EAST STAIRWELL', OX+5*S+5, OY+2*S+20);
+  ctx.fillText('BUILDING 16x12', OX-3*S, OY-6*S-5);
+  ctx.fillText('NORTH (z=-6)', OX-2*S, OY-6*S-20);
+  ctx.fillText('SOUTH (z=+6)', OX-2*S, OY+6*S+15);
+  
+  document.getElementById('status').textContent = `${boxes.length} boxes rendered`;
+}
+render();
+</script>
+</body>
+</html>

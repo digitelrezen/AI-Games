@@ -29,12 +29,23 @@ export function resolveCollision(pos: Vector3, colliders: ColliderBox[], radius 
     const dyMax = maxY - pos.y;
     const dzMin = pos.z - minZ;
     const dzMax = maxZ - pos.z;
-    const m = Math.min(dxMin, dxMax, dyMin, dyMax, dzMin, dzMax);
+
+    // A box is a "wall" if it's tall (>1m) and much taller than its
+    // thinnest horizontal dimension (>2x). Walls only resolve on the
+    // two horizontal axes — never push the player up/down into a wall.
+    const thinnest = Math.min(c.half.x, c.half.z);
+    const isWall = c.half.y > 0.5 && c.half.y > thinnest * 2;
+    let m: number;
+    if (isWall) {
+      m = Math.min(dxMin, dxMax, dzMin, dzMax);
+    } else {
+      m = Math.min(dxMin, dxMax, dyMin, dyMax, dzMin, dzMax);
+    }
 
     if (m === dxMin) pos.x = minX;
     else if (m === dxMax) pos.x = maxX;
-    else if (m === dyMin) pos.y = minY;
-    else if (m === dyMax) pos.y = maxY;
+    else if (!isWall && m === dyMin) pos.y = minY;
+    else if (!isWall && m === dyMax) pos.y = maxY;
     else if (m === dzMin) pos.z = minZ;
     else pos.z = maxZ;
   }

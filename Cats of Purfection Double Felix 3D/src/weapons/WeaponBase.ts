@@ -1,5 +1,5 @@
 import { Camera, Scene, TransformNode, Vector3 } from '@babylonjs/core';
-import { EventBus } from '../events/EventBus';
+import { EventBus, GameEvents } from '../events/EventBus';
 import type { Actor } from '../entities/actors/Actor';
 
 /**
@@ -31,6 +31,10 @@ export abstract class WeaponBase {
   protected reloadTime = 2;
   protected reloading = false;
   protected reloadTimer = 0;
+  /** Interruptible reload (shotgun: can stop mid-reload and shoot what's loaded). */
+  protected interruptibleReload = false;
+  /** Shells loaded so far during the current reload (interruptible only). */
+  protected shellsLoaded = 0;
 
   /** Configure the magazine from the weapon def (HitscanWeapon ctor). */
   setAmmo(magSize: number | undefined, reloadTime: number | undefined): void {
@@ -68,6 +72,22 @@ export abstract class WeaponBase {
     if (this.mag >= this.magSize) return;
     this.reloading = true;
     this.reloadTimer = this.reloadTime;
+    this.shellsLoaded = 0;
+    // Detach sound at the START (mag out / belt release)
+    this.eventBus.emit(GameEvents.WeaponReload, { weapon: this.name, phase: 'start' });
+  }
+
+  /** Interrupt the reload: bank however many shells are loaded so far. */
+  cancelReload(): void {
+    if (!this.reloading) return;
+    this.reloading = false;
+    this.reloadTimer = 0;
+    const loaded = this.shellsLoaded;
+    if (this.interruptibleReload && loaded > 0) {
+      this.mag = Math.min(this.magSize, this.mag + loaded);
+      this.eventBus.emit(GameEvents.WeaponReload, { weapon: this.name, phase: 'end' });
+    }
+    this.shellsLoaded = 0;
   }
 
   get auto(): boolean {
@@ -96,6 +116,31 @@ export abstract class WeaponBase {
   /** Set the damage owner (kill credit). */
   attachOwner(actor: Actor): void {
     this.owner = actor;
+  }
+
+  /**
+   * Melee drop state (user 2026-12-05: "when you punch the gun should go
+   * down"). Game calls this every frame: true while the punch is in
+   * progress (the gun lowers out of the way), false when it ends (the gun
+   * eases back to its natural position). The weapon's update() applies it.
+   */
+  meleeDrop = false;
+  /** The weapon's natural rest position (set by the concrete class). */
+  protected restPos = new Vector3(0.28, -0.24, 0.55);
+
+  /** Apply the melee drop offset to the viewmodel root. Called from
+   *  update() by concrete weapon classes. */
+  protected applyMeleeDrop(dt: number): void {
+    if (this.meleeDrop) {
+      // Drop down and to the right, out of the punch's path
+      this.root.position.y = Math.max(this.root.position.y - dt * 3.0, this.restPos.y - 0.25);
+      this.root.position.x = Math.min(this.root.position.x + dt * 2.0, this.restPos.x + 0.12);
+    } else {
+      // Ease back to natural rest
+      const t = Math.min(1, dt * 10);
+      this.root.position.x += (this.restPos.x - this.root.position.x) * t;
+      this.root.position.y += (this.restPos.y - this.root.position.y) * t;
+    }
   }
 
   constructor(scene: Scene, eventBus: EventBus, name: string, fireRate: number, damage: number) {
@@ -132,7 +177,12 @@ export abstract class WeaponBase {
   }
 
   get canFire(): boolean {
-    return this.cooldown <= 0 && !this.reloading && (this.magSize <= 0 || this.mag > 0);
+    // Interruptible reload (shotgun): can fire if shells are loaded mid-reload
+    if (this.reloading) {
+      if (this.interruptibleReload && this.shellsLoaded > 0) return this.cooldown <= 0;
+      return false;
+    }
+    return this.cooldown <= 0 && (this.magSize <= 0 || this.mag > 0);
   }
 
   /** Consume one round (fire-rate cooldown + magazine). Subclass fire()
@@ -140,10 +190,12 @@ export abstract class WeaponBase {
    *  restarts a reload when the mag empties. */
   protected consumeRound(): boolean {
     if (!this.canFire) return false;
+    // Interrupt the reload if we're firing mid-reload (shotgun)
+    if (this.reloading && this.interruptibleReload) this.cancelReload();
     this.cooldown = 1 / this.fireRate;
     if (this.magSize > 0) {
       this.mag--;
-      if (this.mag <= 0) this.startReload();
+      if (this.mag <= 0 && !this.reloading) this.startReload();
     }
     return true;
   }
@@ -159,10 +211,21 @@ export abstract class WeaponBase {
     this.cooldown = Math.max(0, this.cooldown - dt);
     if (this.reloading) {
       this.reloadTimer -= dt;
+      // Track shells loaded over time (interruptible reload: shotgun)
+      if (this.interruptibleReload && this.magSize > 0) {
+        const elapsed = this.reloadTime - this.reloadTimer;
+        const newShells = Math.min(this.magSize, Math.floor(elapsed / (this.reloadTime / this.magSize)));
+        if (newShells > this.shellsLoaded) {
+          this.shellsLoaded = newShells;
+        }
+      }
       if (this.reloadTimer <= 0) {
         this.reloadTimer = 0;
         this.reloading = false;
+        this.shellsLoaded = 0;
         this.mag = this.magSize;
+        // Sound plays when the reload COMPLETES (mag goes in)
+        this.eventBus.emit(GameEvents.WeaponReload, { weapon: this.name, phase: 'end' });
       }
     }
   }
