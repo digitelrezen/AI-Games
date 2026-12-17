@@ -12,6 +12,7 @@ import { GoreSystem } from '../effects/gore/GoreSystem';
 import { TestArena } from '../maps/TestArena';
 import { RangeMap } from '../maps/RangeMap';
 import { StaircaseMap } from '../maps/StaircaseMap';
+import { HotelMap } from '../maps/HotelMap';
 import type { DoorEntity } from '../maps/DoorEntity';
 import { CTFMap } from '../maps/CTFMap';
 import { TrainingMap } from '../maps/TrainingMap';
@@ -67,8 +68,8 @@ import { MusicPlayer } from '../audio/MusicPlayer';
 /** Maps selectable at boot and hot-swappable from the menu/console
  *  (2026-12-11, user: "i hate the admin panel — how do i change to the
  *  stair map?"): all five live maps are now first-class citizens. */
-type MapKind = 'arena' | 'range' | 'training' | 'staircase' | 'ctf';
-const MAP_ORDER: MapKind[] = ['arena', 'range', 'training', 'staircase', 'ctf'];
+type MapKind = 'arena' | 'range' | 'training' | 'staircase' | 'hotel' | 'ctf';
+const MAP_ORDER: MapKind[] = ['arena', 'range', 'training', 'staircase', 'hotel', 'ctf'];
 
 export class Game {
   readonly engine: Engine;
@@ -116,6 +117,40 @@ export class Game {
   private musicPlayer!: MusicPlayer;
   /** LMB held down (the full-auto trigger; resets on mouseup/lock loss). */
   private fireHeld = false;
+  /** 12-17S: a pointerdown for button 0 was OBSERVED this press/release
+   *  cycle (whatever the gate outcome). A pointerup arriving with this
+   *  false means the driver swallowed the PRESS — the release is proof a
+   *  physical click happened, so the shot fires retroactively
+   *  (recoverSwallowedPress). Telemetry 2026-12-17: the "cannot ads and
+   *  shoot at the same time" session carried Pu-without-Pd events while
+   *  RMB was held. */
+  private fireDownSeen = false;
+  /** 12-17T TAP QUEUE (supersedes the 12-17S single-slot buffer — user
+   *  telemetry showed rapid blocked clicks OVERWRITING each other: four
+   *  swallowed releases across one auto-reload all died and only the LAST
+   *  ever fired). FIFO of {due,born}: a pull blocked by the fire-rate
+   *  cooldown OR the empty-mag AUTO-RELOAD parks its shot to fire the
+   *  instant the gate reopens — a click during reload now goes out the
+   *  frame the fresh mag seats instead of evaporating into seconds of
+   *  silence ("you CANNOT shoot while ADS'ing", 12-17). Max 3 deep;
+   *  overflow drops play the bank's dryfire click (dry_*.ogg shipped
+   *  12-04, never wired) so the gun AUDIBLY says busy; stale entries
+   *  (>2.6 s = longer than any reload) are swept. */
+  private shotQueue: Array<{ due: number; born: number }> = [];
+  /** 12-17U: a RELEASE was observed+handled this cycle (pointerup OR
+   *  mouseup) — the two release channels must never both run the
+   *  swallowed-press recovery for one physical click. */
+  private fireUpSeen = false;
+  /** 12-17U INPUT SCOPE: on-screen live readout of what the game ACTUALLY
+   *  receives (user: "still doesnt work" ×3 — blind loops end here: the
+   *  corner panel SHOWS every pointer/trigger event + outcome). Toggle:
+   *  ADMIN PANEL → SYSTEM → `inputscope` button. Persists (cop.scope.v1;
+   *  DEFAULT ON while the chord-eater hunt is live). */
+  private scopeEnabled = false;
+  private scopeDiv: HTMLDivElement | null = null;
+  private scopeHist: string[] = [];
+  private scopeBootT = performance.now();
+  private scopePollAt = 0;
   /** Timestamp (performance.now) of a trigger click that landed while the
    *  capture was down — that click re-captures the lock, and the round it
    *  was meant to fire goes out the frame the lock lands (0 = none). */
@@ -280,6 +315,23 @@ export class Game {
     });
     this.eventBus.on(GameEvents.WeaponSwung, () => {
       this.audio.play('melee', AUDIO.sfx.melee);
+    });
+    // 12-17T: WIRE THE RELOAD SOUNDS. reload_<id> cues (+ startSilent for
+    // the shotgun pump) lived in AUDIO since 12-05 — user decree
+    // "different reload type per gun" — with ZERO subscribers, so every
+    // reload was SILENT and an empty-mag auto-reload gave the player no
+    // feedback at all (telemetry 12-17: four clicks / 1.3 s of total
+    // silence mid-ADS = "you CANNOT shoot while ADS'ing"). 'start' speaks
+    // for normal guns; startSilent guns (shotgun) speak at 'end'.
+    this.eventBus.on(GameEvents.WeaponReload, (e) => {
+      const p = e as { weapon: string; phase?: string };
+      const id = idByDisplay[p.weapon] ?? 'pistol';
+      const key = `reload_${id}`;
+      const cfg = AUDIO.sfx[key];
+      if (!cfg) return;
+      if ((p.phase === 'start' && !cfg.startSilent) || (p.phase === 'end' && cfg.startSilent)) {
+        this.audio.play(key, cfg);
+      }
     });
     this.eventBus.on(GameEvents.WeaponHit, (e) => {
       const p = e as { mesh?: Mesh | TransformNode | null };
@@ -602,8 +654,16 @@ export class Game {
     // firing input (left pointer button while pointer-locked — pointer
     // events, see onFireDown)
     this.canvas.addEventListener('pointerdown', this.onFireDown);
+    // 12-17U: legacy mouse channel — second trigger path for drivers that
+    // eat the Pointer Event stream during button chords (see onLegacy*).
+    window.addEventListener('mousedown', this.onLegacyMouseDown, true);
+    window.addEventListener('mouseup', this.onLegacyMouseUp, true);
     // trigger release (window-level — see onFireUp)
     window.addEventListener('pointerup', this.onFireUp);
+    // 12-17U INPUT SCOPE: passive raw-event taps feed the corner overlay
+    window.addEventListener('pointerdown', this.scopeTap, true);
+    window.addEventListener('pointerup', this.scopeTap, true);
+    this.scopeSet(localStorage.getItem('cop.scope.v1') !== '0');   // default ON during the hunt
     // RMB is the ADS button (2026-12-03): suppress the browser context menu
     // so right-click never pops it while aiming.
     // Window-level (not canvas): a right button from ANYWHERE — including
@@ -1078,7 +1138,7 @@ export class Game {
     this.killStreak = 0;
     // range mode (2026-12-04): NO wave spawner — the sandbox stays quiet
     // so weapon tuning is not fought for. Arena runs auto-start as before.
-    if (GameConfig.waves.autoStart && !this.isRange() && !(this.map instanceof StaircaseMap) && !(this.map instanceof CTFMap) && !(this.map instanceof TrainingMap)) this.spawner.start();
+    if (GameConfig.waves.autoStart && !this.isRange() && !(this.map instanceof StaircaseMap) && !(this.map instanceof CTFMap) && !(this.map instanceof TrainingMap) && !(this.map instanceof HotelMap)) this.spawner.start();
     this.profileDirty = false;
     this.profileSaveTimer = 0;
     ProfileStore.save(profile);
@@ -1095,7 +1155,7 @@ export class Game {
     // destructible station targets persist instead (spawnRangeTargets is
     // idempotent — they were built with the map, not the run).
     if (this.isRange()) this.spawnRangeTargets();
-    else if (!(this.map instanceof StaircaseMap) && !(this.map instanceof CTFMap)) this.spawnDummy(GameConfig.enemy.dummy.count);
+    else if (!(this.map instanceof StaircaseMap) && !(this.map instanceof CTFMap) && !(this.map instanceof HotelMap)) this.spawnDummy(GameConfig.enemy.dummy.count);
     this.eventBus.emit(GameEvents.GameStarted);
   }
 
@@ -1132,7 +1192,7 @@ export class Game {
       w.aimState = () => this.player.controller.isAds;
     }
     this.hud.showHint();
-    if (this.map instanceof StaircaseMap || this.map instanceof CTFMap) this.hud.hideHint();
+    if (this.map instanceof StaircaseMap || this.map instanceof CTFMap || this.map instanceof HotelMap) this.hud.hideHint();
   }
 
   private debugInfo(): string {
@@ -1398,6 +1458,7 @@ export class Game {
       range: `${this.rangeTargets.length} targets at 10–70 m (two rows), 2 s re-erect; waves OFF`,
       training: 'training rigs + the 6-level switchback TOWER in the east yard; waves OFF',
       staircase: 'walled STAIRWELL — 7 doors (E to open), balconies per level; waves OFF',
+      hotel: 'HOTEL — PHASE 1/3 STAIRWELL TEST: 4 corner U-switchback cores (every door opens onto rising treads + 180deg far half-landings), bare floors; rooms/elevator/doors later; waves OFF',
       ctf: 'capture-the-flag arena; waves OFF'
     };
     return `on the ${kind.toUpperCase()} map — ${hints[kind]}`;
@@ -1407,6 +1468,7 @@ export class Game {
   private currentMapKind(): MapKind {
     if (this.map instanceof TrainingMap) return 'training';
     if (this.map instanceof StaircaseMap) return 'staircase';
+    if (this.map instanceof HotelMap) return 'hotel';
     if (this.map instanceof CTFMap) return 'ctf';
     if (this.map instanceof RangeMap) return 'range';
     return 'arena';
@@ -1416,6 +1478,7 @@ export class Game {
     switch (kind) {
       case 'training': return new TrainingMap(this.scene, this.eventBus);
       case 'staircase': return new StaircaseMap(this.scene, this.eventBus);
+      case 'hotel': return new HotelMap(this.scene, this.eventBus);
       case 'ctf': return new CTFMap(this.scene);
       case 'range': return new RangeMap(this.scene);
       default: return new TestArena(this.scene);
@@ -1826,11 +1889,11 @@ export class Game {
     });
     reg.registerCommand('World', {
       name: 'gamemap',
-      usage: 'gamemap <arena|range|training|staircase|ctf>',
-      desc: 'hot-swap the map (persisted — a reboot lands on it). arena = waves; range = the 10–70 m weapon-tuning sandbox; training = rigs + switchback tower; staircase/ctf = the quiet maps. The main-menu MAP button cycles through all five.',
+      usage: 'gamemap <arena|range|training|staircase|hotel|ctf>',
+      desc: 'hot-swap the map (persisted — a reboot lands on it). arena = waves; range = the 10–70 m weapon-tuning sandbox; training = rigs + switchback tower; staircase/hotel/ctf = the quiet maps. The main-menu MAP button cycles through all six.',
       run: (args) => {
         const v = (args[0] ?? '').toLowerCase();
-        if (!(MAP_ORDER as string[]).includes(v)) return 'usage: gamemap <arena|range|training|staircase|ctf>';
+        if (!(MAP_ORDER as string[]).includes(v)) return 'usage: gamemap <arena|range|training|staircase|hotel|ctf>';
         return this.swapMapTo(v as MapKind);
       }
     });
@@ -1972,6 +2035,33 @@ export class Game {
         return `telemetry ${inputProbe.telemetryEnabled ? 'ON' : 'off'} · build ${inputProbe.buildTag()} · flushes ${inputProbe.telFlushes} (${inputProbe.telLastStatus})`;
       }
     });
+    // 12-17R one-click telemetry toggle (user: "add a button in the admin
+    // panel i hate typing stuff in"): NO `usage` => the ActionRegistry
+    // contract renders it as a click-to-fire BUTTON in the panel's System
+    // section; `telemetry` also works from the typed line. Flips on/off.
+    reg.registerCommand('System', {
+      name: 'telemetry',
+      desc: 'input telemetry ON/OFF — one-click toggle (collector :8765)',
+      run: () => {
+        if (inputProbe.telemetryEnabled) {
+          inputProbe.disableTelemetry();
+          return 'telemetry OFF';
+        }
+        inputProbe.configureTelemetry(GameConfig.telemetry.inputLogUrl, GameConfig.telemetry.flushMs);
+        inputProbe.flush();
+        return `telemetry ON → ${GameConfig.telemetry.inputLogUrl}`;
+      }
+    });
+    // 12-17U one-click INPUT SCOPE toggle — same no-usage => button contract.
+    reg.registerCommand('System', {
+      name: 'inputscope',
+      desc: 'INPUT SCOPE overlay ON/OFF — see every event the game receives',
+      run: () => {
+        const on = !this.scopeEnabled;
+        this.scopeSet(on);
+        return `input scope ${on ? 'ON (corner readout)' : 'OFF'}`;
+      }
+    });
   }
 
   /**
@@ -1986,10 +2076,41 @@ export class Game {
    * weapons fire only on this press edge.
    */
   private onFireDown = (e: PointerEvent): void => {
+    // 12-17U DUP-CHORD DETECTOR: pointerdown for a button that is ALREADY
+    // held is impossible in a healthy browser — the OS only emits state
+    // TRANSITIONS. This user's driver corrupts chords instead: telemetry
+    // shows LMB clicks under an RMB hold arriving as duplicate `pd b=2`
+    // (RMB re-sends), `pd b=3 btn=8`, stray `pu b=0` — and in sid hwyxyn
+    // (build C_mtBE_R, Chrome 159) the LMB clicks under an RMB hold
+    // produced NO pointer events AT ALL: the page was BLIND to the
+    // trigger. A `pd b=2` while ADS is live = "another button went down"
+    // → honour it as the trigger. The `dup` note measures how often.
+    if (e.button === 2 && this.player.controller.isAds) {
+      inputProbe.note({ e: 'dup', b: e.button, btn: e.buttons });
+      this.triggerDown('dup', true);
+      return;
+    }
+    if (e.button !== 0) return;
+    this.triggerDown('pd', false);
+  };
+
+  /** 12-17U: ONE trigger path for every channel — pd = pointerdown,
+   *  md = legacy mousedown (a separate Chromium event pipeline that can
+   *  survive drivers eating the Pointer Event), dup = the chord-anomaly
+   *  detector. force=true bypasses the seen-marker (a dup press is a NEW
+   *  pull even while an older one is still open). Chromium fires
+   *  pointerdown BEFORE mousedown, so normal clicks land on pd first and
+   *  the md copy dedupes — one physical click, exactly one shot. */
+  private triggerDown(src: 'pd' | 'md' | 'dup', force = false): void {
+    if (this.fireDownSeen && !force) return;
+    // 12-17S cycle marker BEFORE any gate: this press was seen, so its
+    // eventual release must NOT trigger the swallowed-press recovery.
+    this.fireDownSeen = true;
+    this.fireUpSeen = false;
+    this.scopePush(`${src} b0 down`);
     // a downed/dead player keeps no lock and no trigger (Actor sets the
     // controller's down flag; inputEnabled alone can't carry it —
     // Game.update overwrites it every frame)
-    if (e.button !== 0) return;
     if (this.player.isDowned || this.player.isDead) {
       inputProbe.note({ e: 'fire', ok: false, why: 'downed' });
       return;
@@ -2006,6 +2127,7 @@ export class Game {
       // → no shot on AK/shotgun/MG).
       inputProbe.note({ e: 'fire', ok: false, why: '!locked' });
       this.pendingRecaptureShot = performance.now();
+      this.scopePush(`${src}: !locked → recapture-queued`);
       return;
     }
     this.fireHeld = true;
@@ -2018,9 +2140,28 @@ export class Game {
     const dir = this.player.controller.forward;
     if (weapon?.fire(origin, dir)) {
       this.player.controller.addRecoil(0.006);
-      inputProbe.note({ e: 'fire', ok: true, w: weapon?.name ?? 'none', ads: this.player.controller.isAds });
+      const note: Record<string, unknown> = { e: 'fire', ok: true, w: weapon?.name ?? 'none', ads: this.player.controller.isAds };
+      if (src !== 'pd') note.src = src;                      // 12-17U: which channel fired it
+      inputProbe.note(note);
+      this.scopePush(`${src}: FIRE ${weapon?.name ?? ''}`);
     } else {
-      inputProbe.note({ e: 'fire', ok: false, why: weapon ? '!canfire' : 'no-weapon', ads: this.player.controller.isAds });
+      // 12-17T TAP QUEUE: a click blocked by the fire-rate COOLDOWN or the
+      // empty-mag AUTO-RELOAD parks its shot (FIFO ≤3) instead of dying
+      // silently; truly-dry cases (no weapon / no mag) get the dryfire
+      // click. Telemetry 12-17: a full ADS spray emptied the mag, the
+      // silent auto-reload ate every click for 2+ s — perceived as
+      // "cannot shoot while ADS'ing".
+      if (weapon && weapon.blockedByCooldown) {
+        this.enqueueShot(weapon.cooldownLeft * 1000);   // cooldown-paced
+        this.scopePush(`${src}: cooldown → QUEUED`);
+      } else if (weapon && weapon.isReloading) {
+        this.enqueueShot(weapon.reloadRemainMs + 60);   // fires as the mag seats
+        this.scopePush(`${src}: RELOADING → QUEUED`);
+      } else {
+        this.audio.play('dryfire', AUDIO.sfx.dryfire);  // audible dry click
+        this.scopePush(`${src}: DRY`);
+      }
+      inputProbe.note({ e: 'fire', ok: false, why: weapon ? (weapon.isReloading ? '!reloading' : '!canfire') : 'no-weapon', ads: this.player.controller.isAds });
     }
   };
 
@@ -2030,8 +2171,124 @@ export class Game {
    * held trigger must not survive (it would machine-gun behind a menu).
    */
   private onFireUp = (e: PointerEvent): void => {
-    if (e.button === 0) this.fireHeld = false;
+    if (e.button !== 0) return;
+    this.releaseDown('pu');
   };
+
+  /** 12-17U LEGACY MOUSE CHANNEL (capture, passive — never prevented):
+   *  mousedown/mouseup are a DIFFERENT Chromium pipeline than Pointer
+   *  Events; a driver that eats/corrupts the pointer stream during a chord
+   *  may still deliver these. md feeds the same triggerDown (deduped by
+   *  the seen-marker); mu feeds the same releaseDown. Telemetry md/mu
+   *  notes measure which channels survive a chord on this machine. */
+  private onLegacyMouseDown = (e: MouseEvent): void => {
+    inputProbe.note({ e: 'md', b: e.button, btn: e.buttons });
+    if (e.button !== 0) return;
+    // 12-17U gate: the WINDOW-level md channel also hears clicks on menus
+    // /panels the canvas-level pd never saw. Process it only when the game
+    // may own the mouse at all (locked, or lock-requestable = no GUI open).
+    const c = this.player?.controller;
+    if (!c || (!c.isLocked && !c.lockRequestable)) return;
+    this.triggerDown('md', false);
+  };
+  private onLegacyMouseUp = (e: MouseEvent): void => {
+    inputProbe.note({ e: 'mu', b: e.button, btn: e.buttons });
+    if (e.button !== 0) return;
+    this.releaseDown('mu');
+  };
+
+  /** ONE release path (pointerup OR mouseup): resets the trigger and runs
+   *  the 12-17S swallowed-press recovery exactly once per physical click,
+   *  whichever channel gets there first. */
+  private releaseDown(src: 'pu' | 'mu'): void {
+    if (this.fireUpSeen) return;              // the other channel already handled this release
+    this.fireUpSeen = true;
+    const sawPress = this.fireDownSeen;
+    this.fireHeld = false;
+    this.fireDownSeen = false;
+    this.scopePush(`${src} up${sawPress ? '' : ' — PRESS WAS EATEN → recover'}`);
+    // 12-17S SWALLOWED-PRESS RECOVERY: the driver ate the LMB PRESS of a
+    // chord but the RELEASE arrived — a click physically happened. Honour
+    // the intent: fire the round now (or queue it for the re-capture when
+    // the lock is down). One recovered round beats the dead-click spiral
+    // this caused ("cannot ads and shoot at the same time"). Tags swl /
+    // swl-q in telemetry measure the rate.
+    if (!sawPress) this.recoverSwallowedPress();
+  }
+
+  // ── 12-17U INPUT SCOPE ─────────────────────────────────────────────
+  /** Passive raw pointer-event tap: shows EVERY pd/pu the page receives
+   *  (button + mask) — when the user says "I clicked and nothing happened",
+   *  the overlay settles whether the event ever arrived. */
+  private scopeTap = (e: Event): void => {
+    if (!this.scopeEnabled) return;
+    const pe = e as PointerEvent;
+    this.scopePush(`${pe.type === 'pointerdown' ? 'pd' : 'pu'} b${pe.button} m${pe.buttons}`);
+  };
+  private scopePush(msg: string): void {
+    if (!this.scopeEnabled) return;
+    const s = ((performance.now() - this.scopeBootT) / 1000).toFixed(1);
+    this.scopeHist.unshift(`${s}s ${msg}`);
+    if (this.scopeHist.length > 12) this.scopeHist.pop();
+    this.scopeRender();
+  }
+  private scopeRender(): void {
+    if (!this.scopeDiv) return;
+    const w = this.weapons.currentWeapon;
+    const c = this.player?.controller;
+    const head = `SCOPE  lock:${c?.isLocked ? 'Y' : 'N'} ads:${c?.isAds ? 'Y' : 'N'} mag:${w ? w.currentMag + '/' + w.magSizePublic : '-'} q:${this.shotQueue.length}`;
+    this.scopeDiv.textContent = [head, ...this.scopeHist].join('\n');
+  }
+  private scopeSet(on: boolean): void {
+    this.scopeEnabled = on;
+    try { localStorage.setItem('cop.scope.v1', on ? '1' : '0'); } catch { /* private mode */ }
+    if (on) {
+      if (!this.scopeDiv) {
+        const d = document.createElement('div');
+        d.id = 'input-scope';
+        d.style.cssText = 'position:fixed;top:10px;right:10px;z-index:99999;pointer-events:none;font:11px/1.45 ui-monospace,Consolas,monospace;color:#8dff8d;background:rgba(0,0,0,0.62);border:1px solid #2f6f2f;border-radius:6px;padding:6px 9px;white-space:pre;max-width:430px';
+        document.body.appendChild(d);
+        this.scopeDiv = d;
+      }
+      this.scopeRender();
+    } else {
+      this.scopeDiv?.remove();
+      this.scopeDiv = null;
+      this.scopeHist.length = 0;
+    }
+  }
+
+  /** 12-17T: park one blocked trigger pull (see shotQueue docs). */
+  private enqueueShot(dueMs: number): void {
+    const now = performance.now();
+    this.shotQueue.push({ due: now + dueMs, born: now });
+    if (this.shotQueue.length > 3) {
+      this.shotQueue.shift();
+      this.audio.play('dryfire', AUDIO.sfx.dryfire);   // audible "busy"
+    }
+  }
+
+  private recoverSwallowedPress(): void {
+    if (this.player.isDowned || this.player.isDead) return;
+    const ctrl = this.player.controller;
+    if (!ctrl.isLocked) {
+      // Capture down: mirror the pd path — the queued round rides the
+      // re-capture (TTL/flush machinery already exists).
+      inputProbe.note({ e: 'fire', ok: false, why: '!locked-swallowed' });
+      this.pendingRecaptureShot = performance.now();
+      return;
+    }
+    const w = this.weapons.currentWeapon;
+    if (w && w.fire(w.muzzlePosition(), ctrl.forward)) {
+      ctrl.addRecoil(0.006);
+      inputProbe.note({ e: 'fire', ok: true, w: w.name, ads: ctrl.isAds, swl: 1 });
+      this.scopePush(`RECOVER: swl FIRE ${w.name}`);
+    } else {
+      if (w && w.blockedByCooldown) this.enqueueShot(w.cooldownLeft * 1000);
+      else if (w && w.isReloading) this.enqueueShot(w.reloadRemainMs + 60);
+      inputProbe.note({ e: 'fire', ok: false, why: w ? (w.isReloading ? '!reloading-swallowed' : '!canfire-swallowed') : 'no-weapon', ads: ctrl.isAds });
+    }
+  }
 
   /** RMB = ADS → no browser context menu on the game canvas. */
   private onContextMenu = (e: Event): void => {
@@ -2084,30 +2341,33 @@ export class Game {
         );
       }
     }
-    // Stairwell doors (2026-12-11, user: "a stair well with walls and an
-    // exit door on each level"): pump the swing animation every frame and
-    // bind the E edge. isInInteractRange is HORIZONTAL-only, and the exit
-    // doors stack in the same x/z column at different heights — the vertical
-    // delta from the door's floor level (centerPos.y - 1.1) picks the right
-    // one, nearest-wins otherwise. Gated like other gameplay input.
+    // Stairwell + HOTEL doors (2026-12-11 / 2026-12-16): pump the swing
+    // animation every frame and bind the E edge. isInInteractRange is
+    // HORIZONTAL-only, and doors stack in the same x/z column at different
+    // heights — the vertical delta from the door's floor level
+    // (centerPos.y - 1.1) picks the right one, nearest-wins otherwise.
+    // Gated like other gameplay input.
     // RISING EDGE ONLY: Keybinds.pressed() is a BOTH-direction transition
     // detector (fires on key-up too), which would snap the door shut the
     // moment E is released. Latch our own was-down flag: one physical
-    // press = one toggle.
-    if (this.map instanceof StaircaseMap) {
-      const sm = this.map;
-      for (const d of sm.doors) d.update(dt);
+    // press = one toggle. On the HOTEL the same edge also feeds the
+    // elevator call buttons (map.update).
+    if (this.map instanceof StaircaseMap || this.map instanceof HotelMap) {
+      const dm = this.map as StaircaseMap | HotelMap;
+      for (const d of dm.doors) d.update(dt);
       const kbOk = kb && this.profile && this.player.controller.inputEnabled
         && !this.hud.mapOpen && !this.inventoryScreen && !this.settingsScreen
         && !this.consoleOpen && !this.builderScreen;
+      let eEdge = false;
       if (kbOk) {
         const nowDown = kb!.isDown('interact');
-        if (nowDown && !this.doorInteractWasDown) {
+        eEdge = nowDown && !this.doorInteractWasDown;
+        if (eEdge) {
           const pp = this.player.controller.position;
           const feetY = pp.y - GameConfig.player.eyeHeight;
           let best: DoorEntity | null = null;
           let bestD = Infinity;
-          for (const d of sm.doors) {
+          for (const d of dm.doors) {
             if (!d.isInInteractRange(pp)) continue;
             if (Math.abs(feetY - (d.centerPos.y - 1.1)) > 1.6) continue;
             const dd = Math.hypot(pp.x - d.centerPos.x, pp.z - d.centerPos.z);
@@ -2118,6 +2378,10 @@ export class Game {
         this.doorInteractWasDown = nowDown;
       } else {
         this.doorInteractWasDown = false;
+      }
+      if (this.map instanceof HotelMap) {
+        const pp = this.player.controller.position;
+        this.map.update(dt, eEdge, new Vector3(pp.x, pp.y - GameConfig.player.eyeHeight, pp.z));
       }
     }
     // main menu (2026-12-03): the settings key (default Esc) opens the
@@ -2270,6 +2534,32 @@ export class Game {
         }
       }
     }
+    // 12-17U INPUT SCOPE: keep the head line (lock/ads/mag/q) fresh even
+    // with no events arriving (4 Hz; text rewrites only when changed cheap).
+    if (this.scopeEnabled && performance.now() - this.scopePollAt > 250) {
+      this.scopePollAt = performance.now();
+      this.scopeRender();
+    }
+    // TAP QUEUE FLUSH (12-17T, supersedes the 12-17S single slot): drain
+    // the OLDEST DUE entry the frame its gate reopens (cooldown tick or
+    // reload completion) — one shot per flush, the weapon cooldown paces
+    // the rest across frames, so rapid blocked clicks become a rate-
+    // limited stream instead of silent losses. Stale entries (>2.6 s =
+    // longer than any reload) are swept. Gated exactly like onFireDown.
+    if (this.shotQueue.length) {
+      const nowMs = performance.now();
+      while (this.shotQueue.length && nowMs - this.shotQueue[0].born > 2600) this.shotQueue.shift();
+      const bw = this.weapons.currentWeapon;
+      if (this.shotQueue.length && bw && bw.canFire &&
+        this.player.controller.inputEnabled && this.player.controller.isLocked &&
+        !this.player.isDowned && !this.player.isDead && this.shotQueue[0].due <= nowMs) {
+        this.shotQueue.shift();
+        if (bw.fire(bw.muzzlePosition(), this.player.controller.forward)) {
+          this.player.controller.addRecoil(0.006);
+          inputProbe.note({ e: 'fire', ok: true, w: bw.name, ads: this.player.controller.isAds, buf: 1 });
+        }
+      }
+    }
     // RECAPTURE SHOT (user 2026-12-04: "holding right click... clicking
     // left click to shoot" → no shot on AK/shotgun/MG): a trigger click
     // that lands while the capture is DOWN is the re-capture click itself
@@ -2311,7 +2601,13 @@ export class Game {
 
   dispose(): void {
     this.canvas.removeEventListener('pointerdown', this.onFireDown);
+    window.removeEventListener('mousedown', this.onLegacyMouseDown, true);
+    window.removeEventListener('mouseup', this.onLegacyMouseUp, true);
     window.removeEventListener('pointerup', this.onFireUp);
+    window.removeEventListener('pointerdown', this.scopeTap, true);
+    window.removeEventListener('pointerup', this.scopeTap, true);
+    this.scopeDiv?.remove();
+    this.scopeDiv = null;
     if (this.onFirstGesture) {
       window.removeEventListener('pointerdown', this.onFirstGesture);
       window.removeEventListener('keydown', this.onFirstGesture);

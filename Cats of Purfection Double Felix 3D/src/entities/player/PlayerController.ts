@@ -191,6 +191,13 @@ export class PlayerController {
 
     canvas.addEventListener('click', this.onCanvasClick);
     canvas.addEventListener('pointerdown', this.onCanvasPointerDown);
+    // 12-17Q keydown recapture: an OS focus steal (Alt press → blur → the
+    // browser FORCE-drops pointer lock; 2026-12-17 user telemetry showed both
+    // mid-ADS lockouts were kd AltLeft→blur→unlock, and no page can prevent
+    // it) previously demanded a canvas CLICK to re-lock. A keydown IS a Chrome
+    // user activation, so any non-repeat key while unlocked + lockRequestable
+    // re-captures the mouse — press W to walk and you are instantly locked.
+    window.addEventListener('keydown', this.onKeyRecapture);
     document.addEventListener('pointerlockchange', this.onLockChange);
     document.addEventListener('pointerlockerror', this.onLockError);
     document.addEventListener('mousemove', this.onMouseMove);
@@ -467,7 +474,17 @@ export class PlayerController {
     // zoom the view — you can't aim without the capture, and the latch
     // below re-arms the real hold the moment the lock lands. Never
     // active during a slide (the slide owns the body) or in preview.
-    this.ads = this.inputEnabled && this.isLocked && this.input.isDown('ads') && !this.isSliding;
+    // 12-17S DRIVER-PROOF AIM: a hold-mode ADS ALSO counts when any of
+    // its keys sits in `userHeld` (moved ONLY by real press/release CODE
+    // events since 12-17S). The pointermove mask path can no longer
+    // poison that set, so a lying bitmask mid-chord can't kill the aim
+    // while the finger holds the button ("cannot ads and shoot at the
+    // same time", user telemetry 2026-12-17).
+    const adsBind = this.input.getBinding('ads');
+    const adsRawDown = this.input.isDown('ads') ||
+      (!!adsBind && adsBind.mode === 'hold' &&
+        adsBind.keys.some((k) => (this.input.isUserHeld ? this.input.isUserHeld(k) : false)));
+    this.ads = this.inputEnabled && this.isLocked && adsRawDown && !this.isSliding;
     // ADS cancels prone/dive (can't aim down sights while flat on the ground)
     if (this.ads && (this.prone || this.diving)) {
       this.prone = false;
@@ -654,9 +671,23 @@ export class PlayerController {
       if (this.colliders.length > 0) {
         for (const c of this.colliders) {
           const topY = c.center.y + c.half.y;
-          if (topY > this.groundY - 0.1 && topY <= this.groundY + 0.55 &&
-              Math.abs(this.position.x - c.center.x) <= c.half.x + 0.5 &&
-              Math.abs(this.position.z - c.center.z) <= c.half.z + 0.5) {
+          if (topY > this.groundY - 0.1 && topY <= this.groundY + 0.55) {
+            const dx = this.position.x - c.center.x;
+            const dz = this.position.z - c.center.z;
+            if (Math.abs(dx) > c.half.x + 0.5 || Math.abs(dz) > c.half.z + 0.5) continue;
+            // 12-17M ghost rule: a candidate OUTSIDE its physical footprint
+            // (reachable only via the loose ±0.5 detection tolerance) may lift
+            // the ground ONLY while the player moves TOWARD its center.
+            // Without it the U-turn landing's tolerance ghost re-glued
+            // descending walkers at landing height over the lower flight-A
+            // treads → float → eye point inside the deck-ring stub slab →
+            // resolver push-back livelock ("cannot go down the stairs",
+            // 12-17L). Plain closest-wins overcorrected and killed climbs
+            // (the scan-lift IS how ascent walks up treads). Approach-gated
+            // ghosts keep BOTH: lifts happen walking toward a step; ghosts
+            // left behind while descending are ignored.
+            const onFoot = Math.abs(dx) <= c.half.x + 0.05 && Math.abs(dz) <= c.half.z + 0.05;
+            if (!onFoot && (this.velocity.x * -dx + this.velocity.z * -dz) <= 0) continue;
             if (topY > bestGround) { bestGround = topY; foundGround = true; }
           }
         }
@@ -712,9 +743,11 @@ export class PlayerController {
     }
 
     // --- auto-step: small height differences (stairs) ---
-    // Only inside the building (stairs are interior). Prevents false
-    // triggers from stair colliders poking through exterior walls.
-    const insideBuilding = Math.abs(this.position.x) < 20 && Math.abs(this.position.z) < 20;
+    // 12-17M: gate widened to match the step-down gate — hotel stair lanes
+    // run to |x| 21.7 (the old |x|<20 "interior" gate cut off lane A/B at
+    // the U-turn landing). The +0.1..+0.55m window still confines snapping
+    // to step-sized surfaces.
+    const insideBuilding = Math.abs(this.position.x) < 24 && Math.abs(this.position.z) < 16;
     if (this.onGround && hasInput && this.diveRecovery <= 0 && this.colliders.length > 0 && insideBuilding) {
       const playerR = 0.45; // collision radius — expand check so auto-step triggers BEFORE collision blocks
       for (const c of this.colliders) {
@@ -745,6 +778,51 @@ export class PlayerController {
               this.position.z = c.center.z + Math.sign(this.position.z - c.center.z || 1) * Math.min(Math.abs(this.position.z - c.center.z), c.half.z * 0.8);
               next.x = this.position.x;
               next.z = this.position.z;
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    // --- auto-STEP-DOWN (12-17L): descending stairs must not free-fall.
+    // User playtest (hotel): walking DOWN a flight at walk speed (~5.5 m/s)
+    // carried the player PAST every tread's planar tolerance mid-fall
+    // (0.35 m spacing, 0.45 m riser, ±0.5 landing tolerance), so each
+    // step-off became a 2+ m plummet that skipped the whole flight, bounced
+    // off tread skirts/landings in the open shaft and ended the player on
+    // the floor below or pinned in a collider pocket ("still cannot go down
+    // the stairs"). The grounded window above only snaps UP (+0.55), so
+    // there was no step-down path at all. Mirror of the auto-step: while
+    // grounded and moving toward a box whose top is 0.1–0.55 m BELOW the
+    // current ground, snap down onto it. Instant + symmetric with the
+    // up-snap; jump/dive opt out naturally via onGround. Gate is wider
+    // than the up-step's: hotel stair lanes reach |x| 21.7 (> the 20 m
+    // interior gate), and a ≤0.55 m snap-down is harmless anywhere.
+    const insideStairsWide = Math.abs(this.position.x) < 24 && Math.abs(this.position.z) < 16;
+    if (this.onGround && hasInput && this.diveRecovery <= 0 && this.colliders.length > 0 && insideStairsWide) {
+      const playerR = 0.45;
+      for (const c of this.colliders) {
+        // NO half.y cap here (unlike the up-step): the 0.1–0.55 m drop window
+        // already guarantees the target top is just below the feet — a tall
+        // box (e.g. the hotel's solid-waist treads, half.y 0.9) qualifies, and
+        // capping it stranded players floating at landing height on the first
+        // lane-A tread (12-17L sim: stuck wp8, groundY = landing top).
+        const topY = c.center.y + c.half.y;
+        const diff = this.groundY - topY;
+        // Small step DOWN: 0.1m to 0.55m below current ground
+        if (diff > 0.1 && diff <= 0.55) {
+          const inX = Math.abs(next.x - c.center.x) <= c.half.x + playerR;
+          const inZ = Math.abs(next.z - c.center.z) <= c.half.z + playerR;
+          if (inX && inZ) {
+            // Must be moving TOWARD the box center (dot > 0.5)
+            const dx = c.center.x - this.position.x;
+            const dz = c.center.z - this.position.z;
+            const dot = this.velocity.x * dx + this.velocity.z * dz;
+            if (dot > 0.5) {
+              this.groundY = topY;
+              this.position.y = topY + this.eyeHeight();
+              next.y = this.position.y;
               break;
             }
           }
@@ -987,6 +1065,12 @@ export class PlayerController {
     if (!this.isLocked && this.lockRequestable) this.requestLock(false, 'pdown');
   };
 
+  // 12-17Q (see attach comment): keyboard re-capture path for OS focus steals.
+  private onKeyRecapture = (e: KeyboardEvent): void => {
+    if (e.repeat) return;
+    if (!this.isLocked && this.lockRequestable) this.requestLock(false, 'key');
+  };
+
   private onLockChange = (): void => {
     if (this.isLocked) {
       this.unlockedAt = 0;
@@ -1018,6 +1102,7 @@ export class PlayerController {
   dispose(): void {
     this.canvas.removeEventListener('click', this.onCanvasClick);
     this.canvas.removeEventListener('pointerdown', this.onCanvasPointerDown);
+    window.removeEventListener('keydown', this.onKeyRecapture);
     document.removeEventListener('pointerlockchange', this.onLockChange);
     document.removeEventListener('pointerlockerror', this.onLockError);
     document.removeEventListener('mousemove', this.onMouseMove);

@@ -493,38 +493,44 @@ export class Keybinds implements MovementSource {
   };
 
   private onPointerMove = (e: PointerEvent): void => {
-    // Moves flow whether locked or not and always carry the physical
-    // button state — the latch's ground truth.
+    // Moves flow whether locked or not and carry a physical `buttons`
+    // snapshot — USABLE FOR ADDITIONS, LYING FOR SUBTRACTIONS.
+    // 12-17S LAW (user telemetry 2026-12-17: "cannot ads and shoot at the
+    // same time"): this machine's mouse driver corrupts the bitmask
+    // MID-CHORD (measured 2026-12-04: lone RMB = buttons 2, not 4; while
+    // RMB+LMB chord, moves arrive with the RMB bit MISSING or the whole
+    // mask zeroed). The old code mirrored those ghosts into `down` AND
+    // `userHeld` — the one set the CODE-event law says is trustworthy —
+    // so holding RMB (ADS) + clicking LMB made a pointermove DELETE
+    // Mouse3 and drop the aim mid-hold (log t=...437717-437728: stray
+    // Pu b=0 → ADS=False eleven ms later on a zeroed mask).
+    // Therefore: the mask may ADD states (rescue presses the driver
+    // swallowed) but NEVER REMOVE them. Removal comes only from real
+    // pointerup/pointercancel (code-correct) or blur. A truly eaten
+    // release self-heals on the user's NEXT press+release pair.
     this.lastButtons = e.buttons;
-    // Chorded button detection: when a second button is pressed while the
-    // first is held, the browser delivers a pointermove (NOT pointerdown)
-    // with the updated `buttons` bitmask. Compare against the previous
-    // frame's state to catch the transition.
     if (e.pointerType !== 'touch') {
       for (let i = 0; i < 5; i++) {
         const bit = 1 << i;
-        const wasDown = this.prevButtons & bit;
-        const isDown = e.buttons & bit;
+        const isDown = (e.buttons & bit) !== 0;
+        const wasDown = (this.prevButtons & bit) !== 0;
         const code = mouseCodeForButton(i);
         if (!code) continue;
         if (isDown && !wasDown) {
           // Button just went down (arrived via pointermove, not pointerdown)
           this.down.add(code);
           this.userHeld.add(code);
-        } else if (!isDown && wasDown) {
-          // Button just went up
-          this.down.delete(code);
-          this.userHeld.delete(code);
         }
+        // (!isDown && wasDown): DELIBERATELY IGNORED — a corrupted mask
+        // must never delete a held state (12-17S).
       }
-      // Safety: if no buttons are physically down (e.button = -1 means
-      // the pointer is in "no button" mode), clear ANY stale codes that
-      // the pointerup handler missed (driver-eaten release). This is the
-      // last line of defence against a stuck ADS/sprint/fire.
-      if (e.button < 0 && e.buttons === 0) {
+      // Safety net, narrowed (12-17S): clear stale `down` codes ONLY when
+      // nothing is believed physically held (userHeld empty — real events
+      // own that set). While a real press stands unreleased the net stays
+      // quiet instead of wiping a live ADS/fire hold on a lying mask.
+      if (e.button < 0 && e.buttons === 0 && this.userHeld.size === 0) {
         for (const code of ['Mouse0', 'Mouse1', 'Mouse2', 'Mouse3', 'Mouse4']) {
           this.down.delete(code);
-          this.userHeld.delete(code);
         }
       }
     }

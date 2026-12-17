@@ -63,6 +63,14 @@ export abstract class WeaponBase {
     return 1 - this.reloadTimer / this.reloadTime;
   }
 
+  /** Ms until the reload completes (0 when not reloading). 12-17T: the
+   *  Game tap queue aims a reload-swallowed shot at the exact completion
+   *  moment so a trigger pull during an auto-reload still fires. */
+  get reloadRemainMs(): number {
+    if (!this.reloading || this.reloadTime <= 0) return 0;
+    return Math.max(0, this.reloadTimer) * 1000;
+  }
+
   /** Begin a reload (R). Only when the mag isn't full and one isn't
    *  already running. An EMPTY mag also auto-starts one after the last
    *  round (the gun never sits dry waiting for R). */
@@ -183,6 +191,19 @@ export abstract class WeaponBase {
       return false;
     }
     return this.cooldown <= 0 && (this.magSize <= 0 || this.mag > 0);
+  }
+
+  /** Seconds until the fire-rate gate reopens (0 = ready). 12-17S tap buffer. */
+  get cooldownLeft(): number {
+    return Math.max(0, this.cooldown);
+  }
+
+  /** True when a round IS available (mag/reload OK) but the fire-rate
+   *  cooldown is what blocks the shot — the tap-buffer precondition
+   *  (12-17S: clicks landing inside the cooldown died silently; "cannot
+   *  ads and shoot at the same time", user telemetry 2026-12-17). */
+  get blockedByCooldown(): boolean {
+    return !this.reloading && this.cooldown > 0 && (this.magSize <= 0 || this.mag > 0);
   }
 
   /** Consume one round (fire-rate cooldown + magazine). Subclass fire()

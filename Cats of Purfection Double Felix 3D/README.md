@@ -41,7 +41,11 @@ npm run preview    # serve the packaged build → http://localhost:4173
 > upgrade): headless validation may use browser screenshots for visual
 > checks, alongside console output + `window.__game` JS evaluation.
 
-## Current state (2026-12-11 — stairwell era; architecture entries 46–48)
+## Current state (2026-12-17 — hotel era + input rework; architecture entries 49–50)
+
+- **Hotel test map** (`?map=hotel` / MAP button): 8-storey staged build — 4 U-turn stair cores, central elevator shaft (ride-tested; car/suite doors pending go), 48 furnished suites, CC0 prop + texture kit
+- **Input rework (12-17):** "cannot ADS and shoot at the same time" RESOLVED — triple-channel trigger (pointerdown + legacy mousedown + dup-chord detector), driver-proof ADS, shot queue through reload/cooldown, real reload/dryfire sounds
+- **Diagnostics:** telemetry ON/OFF admin button + the INPUT SCOPE overlay (top-right, shows every event the game receives and what it did)
 
 - **Displays:** any resolution — 1080p, 1440p, **3440×1440 ultrawide**
   (21:9) all render edge-to-edge undistorted (camera derives aspect from

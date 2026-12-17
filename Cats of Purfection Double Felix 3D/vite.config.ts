@@ -13,10 +13,14 @@ export default defineConfig({
   },
   server: {
     host: true,
-    port: 5173
+    port: 5173,
+    // 12-17L: revalidate every load — users were stuck on STALE bundles
+    // ("still broken" reports that were pre-fix builds). Cheap 304s.
+    headers: { 'Cache-Control': 'no-cache' }
   },
   preview: {
     host: true,
-    port: 4173
+    port: 4173,
+    headers: { 'Cache-Control': 'no-cache' }
   }
 });
